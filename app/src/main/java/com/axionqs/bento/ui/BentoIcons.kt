@@ -25,38 +25,39 @@ enum class BentoIcon {
 }
 
 fun iconForSpec(spec: String): BentoIcon {
-    val s = spec.lowercase()
+    val s = spec.lowercase().trim()
+    val cls = if (s.startsWith("custom(")) s.substringAfterLast(".").removeSuffix(")") else s
     return when {
         s == "wifi" || s == "internet" -> BentoIcon.WIFI
-        s.contains("bt") || s.contains("bluetooth") -> BentoIcon.BLUETOOTH
+        s == "bt" || s.contains("bluetooth") -> BentoIcon.BLUETOOTH
         s.contains("networkswitcher") || s.contains("networkmode") || s.contains("network_mode") -> BentoIcon.NETWORK_MODE
         s == "cell" || s.contains("mobile_data") -> BentoIcon.CELL
-        s.contains("vqe") || s.contains("enhance") || s.contains("message") -> BentoIcon.MESSAGE_ENHANCE
-        s.contains("soundsearch") || s.contains("songsearch") -> BentoIcon.SONG_SEARCH
-        s.contains("sharing") || s.contains("nearby") || s.contains("quickshare") -> BentoIcon.QUICK_SHARE
-        s.contains("dolby") || s.contains("spatial") || s.contains("audioeffect") -> BentoIcon.DOLBY
-        s.contains("datasaver") || s == "saver" -> BentoIcon.DATA_SAVER
-        s.contains("sync") -> BentoIcon.SYNC
-        s.contains("control") -> BentoIcon.HOME_CONTROLS
-        s.contains("wallet") -> BentoIcon.WALLET
-        s.contains("flash") || s.contains("torch") -> BentoIcon.FLASHLIGHT
-        s.contains("airplane") || s.contains("aeroplane") -> BentoIcon.AIRPLANE
-        s.contains("rotat") -> BentoIcon.ROTATION
-        s.contains("dark") || s.contains("inversion") -> BentoIcon.DARK_MODE
-        s.contains("dnd") || s.contains("zen") || s.contains("mode") -> BentoIcon.DND
-        s.contains("hotspot") || s.contains("tether") -> BentoIcon.HOTSPOT
-        s.contains("location") -> BentoIcon.LOCATION
-        s.contains("battery") -> BentoIcon.BATTERY
-        s.contains("screenrecord") || s.contains("record") -> BentoIcon.SCREEN_RECORD
-        s.contains("night") -> BentoIcon.NIGHT_LIGHT
-        s.contains("reduce_brightness") || s.contains("dim") -> BentoIcon.EXTRA_DIM
-        s.contains("cast") -> BentoIcon.CAST
-        s.contains("alarm") -> BentoIcon.ALARM
-        s.contains("auto_brightness") -> BentoIcon.AUTO_BRIGHTNESS
-        s.contains("camera") -> BentoIcon.CAMERA
-        s.contains("mic") -> BentoIcon.MIC
-        s.contains("sound") || s.contains("ringer") -> BentoIcon.SOUND
-        s.contains("qr") -> BentoIcon.QR
+        cls.contains("vqe") || cls.contains("enhance") || cls.contains("message") -> BentoIcon.MESSAGE_ENHANCE
+        cls.contains("soundsearch") || cls.contains("songsearch") -> BentoIcon.SONG_SEARCH
+        cls.contains("sharing") || cls.contains("nearby") || cls.contains("quickshare") -> BentoIcon.QUICK_SHARE
+        cls.contains("dolby") || cls.contains("spatial") || cls.contains("audioeffect") -> BentoIcon.DOLBY
+        s == "saver" || s == "datasaver" || cls.contains("datasaver") -> BentoIcon.DATA_SAVER
+        s == "sync" || cls.contains("sync") -> BentoIcon.SYNC
+        s == "controls" || s == "devicecontrols" || cls.contains("devicecontrols") -> BentoIcon.HOME_CONTROLS
+        s == "wallet" || cls.contains("wallet") -> BentoIcon.WALLET
+        s == "flashlight" || s == "torch" || cls.contains("flashlight") || cls.contains("torch") -> BentoIcon.FLASHLIGHT
+        s == "airplane" || s == "aeroplane" || cls.contains("airplane") -> BentoIcon.AIRPLANE
+        s == "rotation" || cls.contains("rotat") -> BentoIcon.ROTATION
+        s == "dark" || s == "inversion" || cls.contains("darkmode") || cls.contains("inversion") -> BentoIcon.DARK_MODE
+        s == "dnd" || s == "modes" || s == "zen" || cls.contains("dnd") || cls.contains("zen") -> BentoIcon.DND
+        s == "hotspot" || cls.contains("hotspot") || cls.contains("tether") -> BentoIcon.HOTSPOT
+        s == "location" || cls.contains("location") -> BentoIcon.LOCATION
+        s == "battery" || cls.contains("battery") -> BentoIcon.BATTERY
+        s == "screenrecord" || s == "screen_record" || cls.contains("screenrecord") -> BentoIcon.SCREEN_RECORD
+        s == "night" || s == "night_display" || cls.contains("nightlight") || cls.contains("nightdisplay") -> BentoIcon.NIGHT_LIGHT
+        s == "reduce_brightness" || cls.contains("extradim") || cls.contains("reduce_brightness") -> BentoIcon.EXTRA_DIM
+        s == "cast" || cls.contains("cast") -> BentoIcon.CAST
+        s == "alarm" || cls.contains("alarm") -> BentoIcon.ALARM
+        s == "auto_brightness" || cls.contains("autobrightness") -> BentoIcon.AUTO_BRIGHTNESS
+        s == "cameratoggle" || s == "camera" || cls.contains("cameratoggle") -> BentoIcon.CAMERA
+        s == "mictoggle" || s == "mic" || cls.contains("mictoggle") -> BentoIcon.MIC
+        s == "sound" || s == "ringer" || cls.contains("ringer") -> BentoIcon.SOUND
+        s == "qr" || s == "qr_code_scanner" || cls.contains("qrcode") || cls.contains("qrscanner") -> BentoIcon.QR
         else -> BentoIcon.GRID
     }
 }
@@ -65,7 +66,8 @@ class BentoIconDrawable(
     private val icon: BentoIcon,
     var iconTint: Int = Color.WHITE,
     private val strokeDp: Float = 1.85f,
-    private val density: Float = 2.5f
+    private val density: Float = 2.5f,
+    var cutoutColor: Int = 0
 ) : Drawable() {
 
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -96,7 +98,8 @@ class BentoIconDrawable(
         fillPaint.color = iconTint
         textPaint.color = iconTint
 
-        val bgContrast = if (Color.luminance(iconTint) > 0.5) Color.parseColor("#182227") else Color.parseColor("#B7DEFA")
+        val bgContrast = if (cutoutColor != 0) cutoutColor
+        else if (Color.luminance(iconTint) > 0.5) Color.parseColor("#182227") else Color.parseColor("#B7DEFA")
 
         canvas.save()
         canvas.translate(cx - 12f * u, cy - 12f * u)
@@ -434,13 +437,15 @@ class BentoIconDrawable(
             BentoIcon.DOLBY -> {
                 path.reset()
                 path.moveTo(3f, 7f); path.lineTo(6f, 7f)
-                path.arcTo(RectF(2.5f, 7f, 11f, 17f), -90f, 180f, false)
+                rect.set(2.5f, 7f, 11f, 17f)
+                path.arcTo(rect, -90f, 180f, false)
                 path.lineTo(3f, 17f); path.close()
                 canvas.drawPath(path, fillPaint)
 
                 path.reset()
                 path.moveTo(21f, 7f); path.lineTo(18f, 7f)
-                path.arcTo(RectF(13f, 7f, 21.5f, 17f), -90f, -180f, false)
+                rect.set(13f, 7f, 21.5f, 17f)
+                path.arcTo(rect, -90f, -180f, false)
                 path.lineTo(21f, 17f); path.close()
                 canvas.drawPath(path, fillPaint)
             }

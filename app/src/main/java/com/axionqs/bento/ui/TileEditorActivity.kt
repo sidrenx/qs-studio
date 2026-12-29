@@ -46,6 +46,8 @@ class TileEditorActivity : Activity() {
     private val fullItems = mutableListOf<BentoItem>()
     private val qqsItems = mutableListOf<BentoItem>()
     private var selectedIndex: Int = -1
+    private var isDirty: Boolean = false
+    private var lastGridWidthPx: Int = -1
 
     private lateinit var gridCanvas: FrameLayout
     private lateinit var gridWrapper: FrameLayout
@@ -53,6 +55,7 @@ class TileEditorActivity : Activity() {
     private lateinit var catalogContainer: LinearLayout
     private lateinit var tabFullBtn: Button
     private lateinit var tabQqsBtn: Button
+    private lateinit var saveBtn: Button
 
     private val density by lazy { resources.displayMetrics.density }
     private fun dp(v: Int): Int = (v * density).roundToInt()
@@ -141,7 +144,7 @@ class TileEditorActivity : Activity() {
         }
         val backBtn = FrameLayout(this).apply {
             background = roundBg("#162229", 999f)
-            setOnClickListener { finish() }
+            setOnClickListener { handleBack() }
         }
         backBtn.addView(TextView(this).apply {
             text = "←"
@@ -180,15 +183,17 @@ class TileEditorActivity : Activity() {
                         fullItems.addAll(BentoItem.defaultFullLayout(readSystemTileSpecs()))
                     }
                     selectedIndex = -1
+                    markDirty()
                     renderAll()
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginEnd = dp(6) })
 
-        topBar.addView(makePill("Save", "#B7DEFA", "#0E1A22") {
+        saveBtn = makePill("Save", "#B7DEFA", "#0E1A22") {
             saveAndApply()
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)))
+        }
+        topBar.addView(saveBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)))
         root.addView(topBar)
 
         // Segmented Tabs: Full QS | Short (1-Swipe)
@@ -221,6 +226,13 @@ class TileEditorActivity : Activity() {
                 setStroke(dp(1), Color.parseColor("#6EA4C4"))
             }
             setPadding(dp(12), dp(12), dp(12), dp(12))
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                val innerW = v.width - v.paddingLeft - v.paddingRight
+                if (innerW > dp(180) && innerW != lastGridWidthPx) {
+                    lastGridWidthPx = innerW
+                    v.post { renderGrid() }
+                }
+            }
         }
         gridCanvas = FrameLayout(this)
         gridWrapper.addView(gridCanvas, FrameLayout.LayoutParams(
@@ -273,6 +285,37 @@ class TileEditorActivity : Activity() {
         renderAll()
     }
 
+    private fun markDirty() {
+        isDirty = true
+        if (::saveBtn.isInitialized) saveBtn.text = "Save •"
+    }
+
+    private fun clearDirty() {
+        isDirty = false
+        if (::saveBtn.isInitialized) saveBtn.text = "Save"
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        handleBack()
+    }
+
+    private fun handleBack() {
+        if (!isDirty) {
+            finish()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Discard unsaved changes?")
+            .setMessage("Your tile layout edits haven't been saved yet.")
+            .setPositiveButton("Save & Exit") { _, _ ->
+                if (saveAndApply()) finish()
+            }
+            .setNeutralButton("Discard") { _, _ -> finish() }
+            .setNegativeButton("Keep editing", null)
+            .show()
+    }
+
     private fun dedupeItems(raw: List<BentoItem>): List<BentoItem> {
         val seen = HashSet<String>()
         return raw.filter { seen.add(BentoItem.canonicalKey(it.id)) }
@@ -301,12 +344,22 @@ class TileEditorActivity : Activity() {
     private fun renderGrid() {
         gridCanvas.removeAllViews()
         val cols = config.columns.coerceIn(3, 5)
-        val screenW = resources.displayMetrics.widthPixels
-        val innerW = (screenW - dp(14 * 2 + 12 * 2)).coerceAtLeast(dp(220))
+        val measured = if (::gridWrapper.isInitialized && gridWrapper.width > 0) {
+            gridWrapper.width - gridWrapper.paddingLeft - gridWrapper.paddingRight
+        } else 0
+        val baseW = if (measured > dp(180)) measured else resources.displayMetrics.widthPixels - dp(14 * 2 + 12 * 2)
+        val innerW = baseW.coerceAtLeast(dp(220))
         val gap = dp(8)
         val cellW = ((innerW - gap * (cols - 1)) / cols.toFloat()).roundToInt()
-        // Match real QS aspect ratio: 1:1 square unit when locked so circles & capsules are true!
-        val cellH = if (config.tileSquareLock) cellW else (cellW * 0.90f).roundToInt().coerceAtLeast(dp(56))
+        // Match real QS proportions: Short QS uses pillHeight ratio, Full QS uses square/tileHeight
+        val cellH = if (editingQqs) {
+            val scale = innerW / 432f
+            (config.pillHeight * scale).roundToInt().coerceAtLeast(dp(48))
+        } else if (config.tileSquareLock) {
+            cellW
+        } else {
+            (cellW * 0.90f).roundToInt().coerceAtLeast(dp(56))
+        }
 
         val packed = BentoGridPacker.pack(activeList, cols)
         val totalH = if (packed.totalRows > 0) {
@@ -362,8 +415,8 @@ class TileEditorActivity : Activity() {
             }
 
             // Crisp size badge positioned cleanly away from center icon
-            val badgeBgHex = if (isSel) "#B7DEFA" else "#88081116"
-            val badgeTxtColor = if (isSel) Color.parseColor("#0E1A22") else Color.parseColor("#D5E7F1")
+            val badgeBg = if (isSel) accent else Color.parseColor("#88081116")
+            val badgeTxtColor = if (isSel) activeIcon else Color.parseColor("#D5E7F1")
             val badgeGravity = if (p.colSpan == 1 && p.rowSpan == 1) {
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             } else {
@@ -374,7 +427,10 @@ class TileEditorActivity : Activity() {
                 setTextColor(badgeTxtColor)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f)
                 setPadding(dp(4), dp(1), dp(4), dp(1))
-                background = roundBg(badgeBgHex, 999f)
+                background = GradientDrawable().apply {
+                    setColor(badgeBg)
+                    cornerRadius = 999f
+                }
             }
             card.addView(
                 sizeBadge,
@@ -530,9 +586,15 @@ class TileEditorActivity : Activity() {
         })
 
         if (p.colSpan >= 2 || p.rowSpan >= 2) {
+            val pctTop = dp(24)
+            val fillCoversTop = !isHoriz && hPx * (1f - prog) <= pctTop + dp(12)
             val pctTv = TextView(this).apply {
                 text = if (p.item.isVolume) "Vol ${(prog * 100).roundToInt()}%" else "Bright ${(prog * 100).roundToInt()}%"
-                setTextColor(if (isSel) accent else primaryText)
+                setTextColor(when {
+                    fillCoversTop -> activeIcon
+                    isSel -> accent
+                    else -> primaryText
+                })
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
                 gravity = Gravity.CENTER
             }
@@ -542,7 +604,7 @@ class TileEditorActivity : Activity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 pctGrav
             ).apply {
-                if (isHoriz) rightMargin = dp(14) else topMargin = dp(24)
+                if (isHoriz) rightMargin = dp(14) else topMargin = pctTop
             })
         }
     }
@@ -568,7 +630,9 @@ class TileEditorActivity : Activity() {
                 background = GradientDrawable().apply { setColor(accent); cornerRadius = 999f }
             }
             badge.addView(ImageView(this@TileEditorActivity).apply {
-                setImageDrawable(BentoIconDrawable.forContext(this@TileEditorActivity, iconForSpec(p.item.id), activeIcon))
+                setImageDrawable(BentoIconDrawable.forContext(this@TileEditorActivity, iconForSpec(p.item.id), activeIcon).apply {
+                    cutoutColor = accent
+                })
             }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
             addView(badge, LinearLayout.LayoutParams(badgeSz, badgeSz))
 
@@ -618,7 +682,9 @@ class TileEditorActivity : Activity() {
         }
         val iconSz = dp(if (p.colSpan >= 2 && p.rowSpan >= 2) 28 else 22).coerceAtMost(minOf(wPx, hPx) - dp(24))
         inner.addView(ImageView(this).apply {
-            setImageDrawable(BentoIconDrawable.forContext(this@TileEditorActivity, iconForSpec(p.item.id), if (isSel) accent else primaryText))
+            setImageDrawable(BentoIconDrawable.forContext(this@TileEditorActivity, iconForSpec(p.item.id), if (isSel) accent else primaryText).apply {
+                cutoutColor = Color.parseColor("#1B252B")
+            })
         }, LinearLayout.LayoutParams(iconSz, iconSz))
 
         if (!isSingle) {
@@ -679,6 +745,7 @@ class TileEditorActivity : Activity() {
         val dest = (if (insertAfter) adjustedTarget + 1 else adjustedTarget).coerceIn(0, list.size)
         list.add(dest, item)
         selectedIndex = dest
+        markDirty()
         renderGrid()
         renderInspector()
     }
@@ -716,6 +783,7 @@ class TileEditorActivity : Activity() {
         head.addView(makePill("Remove", "#4A2328", "#FFB4B4") {
             list.removeAt(selectedIndex)
             selectedIndex = -1
+            markDirty()
             renderAll()
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)))
         inspectorCard.addView(head)
@@ -746,6 +814,7 @@ class TileEditorActivity : Activity() {
             list[selectedIndex - 1] = list[selectedIndex]
             list[selectedIndex] = tmp
             selectedIndex--
+            markDirty()
             renderGrid()
             renderInspector()
         }
@@ -760,6 +829,7 @@ class TileEditorActivity : Activity() {
             list[selectedIndex + 1] = list[selectedIndex]
             list[selectedIndex] = tmp
             selectedIndex++
+            markDirty()
             renderGrid()
             renderInspector()
         }
@@ -777,9 +847,12 @@ class TileEditorActivity : Activity() {
                 if (isCur) "#B7DEFA" else "#203038",
                 if (isCur) "#0E1A22" else "#DCEBF2"
             ) {
-                list[selectedIndex] = item.copy(colSpan = clampedCs, rowSpan = rs)
-                renderGrid()
-                renderInspector()
+                if (!isCur) {
+                    list[selectedIndex] = item.copy(colSpan = clampedCs, rowSpan = rs)
+                    markDirty()
+                    renderGrid()
+                    renderInspector()
+                }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply { marginEnd = dp(6) })
         }
 
@@ -790,7 +863,9 @@ class TileEditorActivity : Activity() {
             "H+" to { list[selectedIndex] = item.copy(rowSpan = (item.rowSpan + 1).coerceAtMost(2)) }
         ).forEach { (lbl, action) ->
             sizeRow.addView(makePill(lbl, "#2A3E48", "#B7DEFA") {
+                val before = list[selectedIndex]
                 action()
+                if (list[selectedIndex] != before) markDirty()
                 renderGrid()
                 renderInspector()
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply { marginEnd = dp(5) })
@@ -799,7 +874,7 @@ class TileEditorActivity : Activity() {
         sizeScroll.addView(sizeRow)
         inspectorCard.addView(sizeScroll)
 
-        // Row 3: 2x2 Sub-Slot Split Helpers
+        // Row 3: 2x2 Sub-Slot Split Helpers (strictly duplicate-free!)
         if (item.colSpan == 2 && item.rowSpan == 2) {
             val splitScroll = HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
@@ -816,25 +891,31 @@ class TileEditorActivity : Activity() {
                 setPadding(0, 0, dp(8), 0)
             })
             splitRow.addView(makePill("2× Pills (2×1)", "#1D323C", "#B7DEFA") {
-                splitSelectedSlot(listOf(
-                    pickUnusedOr("wifi", 2, 1),
-                    pickUnusedOr("bt", 2, 1)
-                ))
+                val picks = pickUnusedBatch(
+                    preferred = listOf("wifi", "bt"),
+                    fallbacks = listOf("cell", "hotspot", "flashlight", "dnd", "rotation", "dark", "sound", "location"),
+                    cs = 2, rs = 1
+                )
+                if (picks.size == 2) splitSelectedSlot(picks)
+                else toast("Not enough unused tiles left — remove some first")
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)).apply { marginEnd = dp(6) })
 
             splitRow.addView(makePill("2× Sliders (1×2)", "#1D323C", "#B7DEFA") {
-                splitSelectedSlot(listOf(
-                    pickUnusedOr(BentoItem.ID_VOLUME, 1, 2),
-                    pickUnusedOr(BentoItem.ID_BRIGHTNESS, 1, 2)
-                ))
+                val picks = pickUnusedBatch(
+                    preferred = listOf(BentoItem.ID_VOLUME, BentoItem.ID_BRIGHTNESS),
+                    fallbacks = listOf("wifi", "bt", "cell", "hotspot", "flashlight", "dnd", "rotation", "dark", "sound"),
+                    cs = 1, rs = 2
+                )
+                if (picks.size == 2) splitSelectedSlot(picks)
+                else toast("Not enough unused tiles left — remove some first")
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)).apply { marginEnd = dp(6) })
 
             splitRow.addView(makePill("4× Icons (1×1)", "#1D323C", "#B7DEFA") {
-                val presentKeys = list.map { BentoItem.canonicalKey(it.id) }.toSet()
-                val picks = listOf("flashlight", "airplane", "rotation", "dnd", "hotspot", "battery", "dark", "location", "sound")
-                    .filterNot { id -> presentKeys.contains(BentoItem.canonicalKey(id)) }
-                    .take(4)
-                    .map { BentoItem(it, 1, 1) }
+                val picks = pickUnusedBatch(
+                    preferred = emptyList(),
+                    fallbacks = listOf("flashlight", "airplane", "rotation", "dnd", "hotspot", "battery", "dark", "location", "sound", "cast", "night"),
+                    cs = 1, rs = 1, count = 4
+                )
                 if (picks.size == 4) splitSelectedSlot(picks)
                 else toast("Not enough unused tiles left — remove some first")
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)))
@@ -844,12 +925,23 @@ class TileEditorActivity : Activity() {
         }
     }
 
-    private fun pickUnusedOr(preferred: String, cs: Int, rs: Int): BentoItem {
-        val presentKeys = activeList.map { BentoItem.canonicalKey(it.id) }.toSet()
-        if (!presentKeys.contains(BentoItem.canonicalKey(preferred))) return BentoItem(preferred, cs, rs)
-        val fallback = listOf("wifi", "bt", "cell", "hotspot", "flashlight", "dnd", "rotation", "dark", "sound")
-            .firstOrNull { cand -> !presentKeys.contains(BentoItem.canonicalKey(cand)) } ?: preferred
-        return BentoItem(fallback, cs, rs)
+    private fun pickUnusedBatch(
+        preferred: List<String>,
+        fallbacks: List<String>,
+        cs: Int,
+        rs: Int,
+        count: Int = preferred.size.coerceAtLeast(1)
+    ): List<BentoItem> {
+        val usedKeys = activeList.map { BentoItem.canonicalKey(it.id) }.toMutableSet()
+        val result = mutableListOf<BentoItem>()
+        for (cand in preferred + fallbacks) {
+            if (result.size >= count) break
+            val key = BentoItem.canonicalKey(cand)
+            if (usedKeys.add(key)) {
+                result.add(BentoItem(cand, cs, rs))
+            }
+        }
+        return result
     }
 
     private fun splitSelectedSlot(replacements: List<BentoItem>) {
@@ -858,6 +950,7 @@ class TileEditorActivity : Activity() {
         activeList.removeAt(idx)
         activeList.addAll(idx, replacements)
         selectedIndex = idx
+        markDirty()
         renderAll()
     }
 
@@ -907,7 +1000,9 @@ class TileEditorActivity : Activity() {
                                 setImageDrawable(BentoIconDrawable.forContext(
                                     this@TileEditorActivity, bi,
                                     Color.parseColor(if (added) "#566872" else "#F2F7FA")
-                                ))
+                                ).apply {
+                                    cutoutColor = Color.parseColor(if (added) "#172025" else "#202D34")
+                                })
                             }
                             box.addView(iv, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
                             addView(box, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
@@ -926,6 +1021,7 @@ class TileEditorActivity : Activity() {
                                 if (!added) {
                                     activeList.add(item)
                                     selectedIndex = activeList.lastIndex
+                                    markDirty()
                                     renderAll()
                                     toast("Added ${BentoItem.friendlyName(item.id)} (${item.colSpan}×${item.rowSpan})")
                                 } else {
@@ -965,22 +1061,24 @@ class TileEditorActivity : Activity() {
         }
     }
 
-    private fun saveAndApply() {
+    private fun saveAndApply(): Boolean {
         if (fullItems.isEmpty()) {
             toast("Add at least 1 tile to Full QS before saving")
-            return
+            return false
         }
         if (qqsItems.isEmpty()) {
             toast("Add at least 1 tile to Short QS before saving")
-            return
+            return false
         }
         val updated = config.copy(
             qsLayoutJson = BentoItem.encodeList(fullItems),
             qqsLayoutJson = BentoItem.encodeList(qqsItems)
         )
         config = updated
-        ConfigStore.saveConfig(this, updated, notifySystemUi = true)
+        ConfigStore.saveConfig(this, updated, notifySystemUi = true, syncCommit = true)
+        clearDirty()
         toast("Layout saved & applied live!")
+        return true
     }
 
     private fun readSystemTileSpecs(): List<String> {

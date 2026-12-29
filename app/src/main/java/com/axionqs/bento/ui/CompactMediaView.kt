@@ -4,8 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -44,6 +42,7 @@ class CompactMediaView(
             artistView.setTextColor(Color.argb(185, Color.red(value), Color.green(value), Color.blue(value)))
             refreshIcons()
         }
+    var hapticsEnabled: Boolean = true
 
     var onPrevClick: (() -> Unit)? = null
     var onPlayPauseClick: (() -> Unit)? = null
@@ -65,6 +64,12 @@ class CompactMediaView(
     private var playing = false
     private var albumArt: Bitmap? = null
     private var processedArt: MediaArtUtils.ProcessedArt? = null
+    private var lastTitle: String? = null
+    private var lastArtist: String? = null
+    private var lastArtId: Int = 0
+    private var lastArtGen: Int = 0
+    private var hasInitialized = false
+
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = surfaceColor }
     private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         isDither = true
@@ -72,14 +77,17 @@ class CompactMediaView(
     private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val clipPath = Path()
     private val rect = RectF()
+    private val srcRect = Rect()
     private val dstRect = Rect()
+
+    private val placeholderBadgeBg = GradientDrawable().apply {
+        setColor(Color.argb(65, 255, 255, 255))
+        cornerRadius = dp(10f)
+    }
 
     private val artBadge = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
-        background = GradientDrawable().apply {
-            setColor(Color.argb(65, 255, 255, 255))
-            cornerRadius = dp(10f)
-        }
+        background = placeholderBadgeBg
         clipToOutline = true
     }
     private val titleView = TextView(context).apply {
@@ -103,12 +111,13 @@ class CompactMediaView(
 
     init {
         setWillNotDraw(false)
+        BentoMotion.attachSpringPress(this, 0.96f, { hapticsEnabled }, BentoMotion.HapticKind.TICK)
         setOnClickListener {
-            BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+            if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
             onCardClick?.invoke()
         }
         setOnLongClickListener {
-            BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+            if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
             onCardClick?.invoke()
             true
         }
@@ -167,29 +176,50 @@ class CompactMediaView(
     }
 
     fun updateMedia(title: String?, artist: String?, isPlaying: Boolean, art: Bitmap?) {
-        titleView.text = if (title.isNullOrBlank()) "No media" else title
-        if (colSpan >= 4 && !artist.isNullOrBlank()) {
-            artistView.text = artist
-            artistView.visibility = View.VISIBLE
-        } else {
-            artistView.visibility = View.GONE
+        val artId = if (art != null) System.identityHashCode(art) else 0
+        val artGen = if (art != null && !art.isRecycled) runCatching { art.generationId }.getOrDefault(artId) else 0
+        val artChanged = !hasInitialized || artId != lastArtId || artGen != lastArtGen
+        val playChanged = !hasInitialized || isPlaying != playing
+        val textChanged = !hasInitialized || title != lastTitle || artist != lastArtist
+        if (!artChanged && !playChanged && !textChanged) return
+
+        hasInitialized = true
+        lastTitle = title
+        lastArtist = artist
+        lastArtId = artId
+        lastArtGen = artGen
+
+        if (textChanged) {
+            titleView.text = if (title.isNullOrBlank()) "No media" else title
+            if (colSpan >= 4 && !artist.isNullOrBlank()) {
+                artistView.text = artist
+                artistView.visibility = View.VISIBLE
+            } else {
+                artistView.visibility = View.GONE
+            }
         }
         playing = isPlaying
-        albumArt = art
-        processedArt = if (art != null && !art.isRecycled) {
-            MediaArtUtils.process(art, trimLetterbox, surfaceColor)
-        } else null
-        applyProcessedArt()
-        refreshIcons()
-        invalidate()
+        if (artChanged) {
+            albumArt = art
+            processedArt = if (art != null && !art.isRecycled) {
+                MediaArtUtils.process(art, trimLetterbox, surfaceColor)
+            } else null
+            applyProcessedArt()
+            invalidate()
+        }
+        if (playChanged) {
+            playBtn.setImageDrawable(BentoIconDrawable.forContext(context, if (playing) BentoIcon.PAUSE else BentoIcon.PLAY, primaryTextColor))
+        }
     }
 
     private fun applyProcessedArt() {
         val proc = processedArt
         if (proc != null && !proc.croppedThumb.isRecycled) {
+            artBadge.background = null
             artBadge.setPadding(0, 0, 0, 0)
             artBadge.setImageBitmap(proc.croppedThumb)
         } else {
+            artBadge.background = placeholderBadgeBg
             val pad = dp(8f).toInt()
             artBadge.setPadding(pad, pad, pad, pad)
             artBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, primaryTextColor))
@@ -215,10 +245,10 @@ class CompactMediaView(
         canvas.drawRect(rect, bgPaint)
         val proc = processedArt
         if (proc != null && !proc.softBackdrop.isRecycled) {
-            val src = MediaArtUtils.computeCenterCropSrc(proc.softBackdrop.width, proc.softBackdrop.height, w, h)
+            MediaArtUtils.computeCenterCropSrc(proc.softBackdrop.width, proc.softBackdrop.height, w, h, srcRect)
             dstRect.set(0, 0, w.toInt(), h.toInt())
             artPaint.alpha = 185
-            canvas.drawBitmap(proc.softBackdrop, src, dstRect, artPaint)
+            canvas.drawBitmap(proc.softBackdrop, srcRect, dstRect, artPaint)
             val dimA = ((artDimPercent / 100f) * 200f).toInt().coerceIn(25, 220)
             scrimPaint.color = Color.argb(dimA, 10, 18, 22)
             canvas.drawRect(rect, scrimPaint)
@@ -230,10 +260,10 @@ class CompactMediaView(
         scaleType = ImageView.ScaleType.CENTER_INSIDE
         val p = dp(5f).toInt()
         setPadding(p, p, p, p)
-        BentoMotion.attachSpringPress(this, 0.85f, { true }, BentoMotion.HapticKind.TICK)
+        BentoMotion.attachSpringPress(this, 0.85f, { hapticsEnabled }, BentoMotion.HapticKind.TICK)
         setOnClickListener {
             BentoMotion.pulsePop(this)
-            BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+            if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
             onClick()
         }
     }

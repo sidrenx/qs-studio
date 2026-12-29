@@ -50,15 +50,20 @@ object QsBentoHook {
     private var loggedFirstExpansion = false
     private var loggedMinHeight = false
     private var loggedTopPadding = false
+    private var lastStockMediaHidden: Boolean? = null
+    private var keyguardManager: android.app.KeyguardManager? = null
+    private val savedMediaViewStates = java.util.WeakHashMap<View, Pair<Int, Float>>()
 
     private val configReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             runCatching {
                 when (intent.action) {
                     QsConfig.ACTION_CONFIG_UPDATED -> {
-                        val json = intent.getStringExtra(QsConfig.KEY_CONFIG_JSON)
-                        config = if (!json.isNullOrBlank()) QsConfig.fromJson(json) else ConfigStore.loadInSystemUi(context)
+                        // Always reload from our ConfigProvider/XSharedPreferences rather than
+                        // blindly trusting arbitrary broadcast extras from third-party apps.
+                        config = ConfigStore.loadInSystemUi(context)
                         sessionBypass = config.forceBypass
+                        bridgeRef?.hapticsEnabled = config.sliderHaptics
                         mainHandler.post {
                             bentoViewRef?.get()?.updateConfig(config, forceRebuild = true)
                             qqsBarRef?.get()?.updateConfig(config, forceRebuild = true)
@@ -67,11 +72,18 @@ object QsBentoHook {
                     }
 
                     QsConfig.ACTION_RESET_SAFE_MODE -> {
-                        CrashGuard.reset(context)
-                        sessionBypass = false
-                        config = ConfigStore.loadInSystemUi(context)
-                        reportStatus(context, "Active (Safe Mode reset)")
-                        mainHandler.post { applyVisibility() }
+                        if (CrashGuard.safeModeActive || sessionBypass) {
+                            CrashGuard.reset(context)
+                            sessionBypass = false
+                            config = ConfigStore.loadInSystemUi(context)
+                            reportStatus(context, "Active (Safe Mode reset)")
+                            mainHandler.post { applyVisibility() }
+                        }
+                    }
+
+                    Intent.ACTION_SCREEN_OFF -> {
+                        stopMediaTicker()
+                        com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
                     }
 
                     "android.media.VOLUME_CHANGED_ACTION" -> {
@@ -99,8 +111,11 @@ object QsBentoHook {
         // Wire live MediaData callback straight to both BentoQsView and BentoQqsBarView
         SystemUiRegistry.onMediaChanged = {
             mainHandler.post {
-                bentoViewRef?.get()?.refreshMedia()
-                qqsBarRef?.get()?.refreshMedia()
+                val snap = bridgeRef?.readMediaState()
+                if (snap != null) {
+                    bentoViewRef?.get()?.applyMediaState(snap)
+                    qqsBarRef?.get()?.applyMediaState(snap)
+                }
             }
         }
 
@@ -177,6 +192,7 @@ object QsBentoHook {
                             editModeBypass = false
                             lastQsExpansion = 0f
                             lastPanelExpansion = 0f
+                            com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
                         } else {
                             if (lastQsExpansion < 0.9f) lastQsExpansion = 1f
                             mainHandler.post {
@@ -199,6 +215,7 @@ object QsBentoHook {
                     if (!visible) {
                         lastQsExpansion = 0f
                         lastPanelExpansion = 0f
+                        com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
                         applyVisibility()
                     }
                 }
@@ -252,12 +269,19 @@ object QsBentoHook {
                         if (param.thisObject?.javaClass != qsClass) return
                         runCatching {
                             stopMediaTicker()
+                            com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
+                            setStockMediaHidden(null, false)
                             bentoViewRef?.get()?.let { (it.parent as? ViewGroup)?.removeView(it) }
                             qqsBarRef?.get()?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                            bridgeRef?.destroy()
+                            bridgeRef = null
                             bentoViewRef = null
                             qqsBarRef = null
                             stockComposeRef = null
                             rootFrameRef = null
+                            scannedRootForMedia = false
+                            lastStockMediaHidden = null
+                            SystemUiRegistry.pruneStockMediaViews()
                         }
                     }
                 })
@@ -272,10 +296,9 @@ object QsBentoHook {
         if (CrashGuard.safeModeActive || editModeBypass || sessionBypass) return false
         if (qqsBarRef?.get() == null) return false
         val ctx = appContextRef?.get() ?: return false
-        val locked = runCatching {
-            val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
-            km?.isKeyguardLocked == true
-        }.getOrDefault(false)
+        val km = keyguardManager ?: (ctx.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager)
+            ?.also { keyguardManager = it }
+        val locked = runCatching { km?.isKeyguardLocked == true }.getOrDefault(false)
         return !locked
     }
 
@@ -311,7 +334,16 @@ object QsBentoHook {
         rootFrameRef = WeakReference(frame)
         stockComposeRef = stockCompose?.let { WeakReference(it) }
 
-        val bridge = SystemUiBridge(ctx, fragment)
+        bridgeRef?.destroy()
+        val bridge = SystemUiBridge(ctx, fragment).apply {
+            hapticsEnabled = config.sliderHaptics
+            onTileStateChanged = { spec ->
+                mainHandler.post {
+                    bentoViewRef?.get()?.refreshTilePublic(spec)
+                    qqsBarRef?.get()?.refreshAll()
+                }
+            }
+        }
         bridgeRef = bridge
 
         // Remove any previous instances before mounting
@@ -368,6 +400,8 @@ object QsBentoHook {
 
         bentoViewRef = WeakReference(bento)
         qqsBarRef = WeakReference(qqsBar)
+        scannedRootForMedia = false
+        lastStockMediaHidden = null
 
         registerObservers(ctx)
         reportStatus(ctx, "Active on QSFragmentCompose")
@@ -429,7 +463,7 @@ object QsBentoHook {
                 bento.refreshAllStates()
             }
             bento.alpha = mappedAlpha
-            bento.translationY = (1f - mappedAlpha) * -24f
+            bento.translationY = (1f - mappedAlpha) * (-10f * bento.resources.displayMetrics.density)
 
             if (qqs != null) {
                 qqs.alpha = 0f
@@ -445,6 +479,7 @@ object QsBentoHook {
         } else if (showCompactQqs && qqs != null) {
             val qqsAlpha = ((lastPanelExpansion - 0.15f) / 0.35f).coerceIn(0f, 1f)
             bento.alpha = 0f
+            bento.translationY = 0f
             if (bento.visibility != View.GONE) bento.visibility = View.GONE
 
             if (qqs.visibility != View.VISIBLE) {
@@ -462,6 +497,7 @@ object QsBentoHook {
             startMediaTicker()
         } else {
             bento.alpha = 0f
+            bento.translationY = 0f
             if (bento.visibility != View.GONE) bento.visibility = View.GONE
             if (qqs != null) {
                 qqs.alpha = 0f
@@ -482,9 +518,16 @@ object QsBentoHook {
             if (!tickerRunning) return
             runCatching {
                 val bento = bentoViewRef?.get()
-                if (bento != null && bento.visibility == View.VISIBLE) bento.refreshMedia()
                 val qqs = qqsBarRef?.get()
-                if (qqs != null && qqs.visibility == View.VISIBLE) qqs.refreshMedia()
+                val bentoVis = bento != null && bento.visibility == View.VISIBLE
+                val qqsVis = qqs != null && qqs.visibility == View.VISIBLE
+                if (bentoVis || qqsVis) {
+                    val snap = bridgeRef?.readMediaState()
+                    if (snap != null) {
+                        if (bentoVis) bento?.applyMediaState(snap)
+                        if (qqsVis) qqs?.applyMediaState(snap)
+                    }
+                }
             }
             mainHandler.postDelayed(this, 1000L)
         }
@@ -509,15 +552,29 @@ object QsBentoHook {
             scannedRootForMedia = true
             scanAndRegisterStockMedia(rootView, 0)
         }
-        val targetVis = if (hide) View.INVISIBLE else View.VISIBLE
-        val targetAlpha = if (hide) 0f else 1f
-        val iter = SystemUiRegistry.stockMediaViews.iterator()
-        while (iter.hasNext()) {
-            val v = iter.next().get() ?: continue
-            if (v.tag == "axion_bento_qs_root" || v.tag == "axion_bento_qqs_bar") continue
-            runCatching {
-                v.alpha = targetAlpha
-                if (v.visibility != targetVis) v.visibility = targetVis
+        if (lastStockMediaHidden == hide) return
+        lastStockMediaHidden = hide
+
+        if (hide) {
+            for (ref in SystemUiRegistry.stockMediaViews) {
+                val v = ref.get() ?: continue
+                if (v.tag == "axion_bento_qs_root" || v.tag == "axion_bento_qqs_bar") continue
+                runCatching {
+                    if (!savedMediaViewStates.containsKey(v)) {
+                        savedMediaViewStates[v] = v.visibility to v.alpha
+                    }
+                    v.alpha = 0f
+                    if (v.visibility != View.INVISIBLE) v.visibility = View.INVISIBLE
+                }
+            }
+        } else {
+            val entries = savedMediaViewStates.entries.toList()
+            savedMediaViewStates.clear()
+            for ((v, orig) in entries) {
+                runCatching {
+                    v.alpha = orig.second
+                    if (v.visibility != orig.first) v.visibility = orig.first
+                }
             }
         }
     }
@@ -532,7 +589,6 @@ object QsBentoHook {
                 if (child.id != View.NO_ID) child.resources.getResourceEntryName(child.id) else ""
             }.getOrDefault("")
             val isMediaHost = name.contains("MediaScrollView", true) ||
-                name.contains("UniqueObjectHostView", true) ||
                 resName.contains("media_carousel", true) ||
                 resName.contains("qs_media_controls", true)
             if (isMediaHost) {
@@ -552,9 +608,14 @@ object QsBentoHook {
             val filter = IntentFilter().apply {
                 addAction(QsConfig.ACTION_CONFIG_UPDATED)
                 addAction(QsConfig.ACTION_RESET_SAFE_MODE)
+                addAction(Intent.ACTION_SCREEN_OFF)
                 addAction("android.media.VOLUME_CHANGED_ACTION")
             }
-            ctx.applicationContext.registerReceiver(configReceiver, filter, Context.RECEIVER_EXPORTED)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                ctx.applicationContext.registerReceiver(configReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                ctx.applicationContext.registerReceiver(configReceiver, filter)
+            }
         }
         runCatching {
             ctx.contentResolver.registerContentObserver(

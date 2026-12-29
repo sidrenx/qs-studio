@@ -36,6 +36,7 @@ class BentoQqsBarView(
 
     private data class Holder(
         val spec: String,
+        val isVertical: Boolean,
         val root: View,
         val badge: View?,
         val iconView: ImageView,
@@ -55,6 +56,8 @@ class BentoQqsBarView(
     private var lastWidthPx = -1
     private var lastConfigJson = ""
     private var lastPackedHeightPx = 0
+    private var cachedGridHeightPx = -1
+    private var cachedGridConfigKey = ""
 
     init {
         setBackgroundColor(Color.TRANSPARENT)
@@ -65,6 +68,7 @@ class BentoQqsBarView(
         if (!forceRebuild && json == lastConfigJson) return
         config = newConfig
         lastConfigJson = json
+        cachedGridHeightPx = -1
         val w = if (width > 0) width else resources.displayMetrics.widthPixels
         if (w > 0) rebuild(w)
     }
@@ -82,6 +86,17 @@ class BentoQqsBarView(
             runCatching { return context.getColor(android.R.color.system_accent1_200) }
         }
         return QsConfig.parseColorSafe(config.accentColor, Color.parseColor("#B7DEFA"))
+    }
+
+    private fun resolvedQqsItems(cols: Int): List<com.axionqs.bento.config.BentoItem> {
+        val base = config.resolvedQqsLayout()
+        if (!config.qqsShowIconRow) return base
+        val usedKeys = base.map { com.axionqs.bento.config.BentoItem.canonicalKey(it.id) }.toMutableSet()
+        val extras = bridge.getTileOrderFromSystem(config.tileOrder)
+            .filter { usedKeys.add(com.axionqs.bento.config.BentoItem.canonicalKey(it)) }
+            .take(cols)
+            .map { com.axionqs.bento.config.BentoItem(it, 1, 1) }
+        return if (extras.isNotEmpty()) base + extras else base
     }
 
     private fun rebuild(totalW: Int) {
@@ -102,6 +117,7 @@ class BentoQqsBarView(
         val usableW = (totalW - padH * 2).coerceAtLeast(dp(220))
         val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).roundToInt()
         val rowUnitH = dp(config.pillHeight) // crisp compact unit height matching pills
+        val extraIconRowH = dp(config.qqsTileHeight)
 
         val accent = resolveAccent()
         val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
@@ -115,17 +131,31 @@ class BentoQqsBarView(
         val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
         val secondaryText = QsConfig.parseColorSafe(config.secondaryTextColor, Color.parseColor("#A9BBC4"))
 
-        val packed = BentoGridPacker.pack(config.resolvedQqsLayout(), cols)
-        lastPackedHeightPx = if (packed.totalRows > 0) {
-            packed.totalRows * rowUnitH + (packed.totalRows - 1) * gapV
-        } else 0
+        val packed = BentoGridPacker.pack(resolvedQqsItems(cols), cols)
+        val rowHeights = IntArray(packed.totalRows) { r ->
+            val onlySingleIcons = packed.placements.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 && it.row == r } &&
+                packed.placements.none { (it.item.isWidget || it.colSpan >= 2 || it.rowSpan >= 2) && it.row <= r && r < it.row + it.rowSpan }
+            if (onlySingleIcons && config.qqsShowIconRow) extraIconRowH else rowUnitH
+        }
+        val rowTops = IntArray(packed.totalRows)
+        var cursorY = 0
+        for (r in 0 until packed.totalRows) {
+            rowTops[r] = cursorY
+            cursorY += rowHeights[r] + if (r < packed.totalRows - 1) gapV else 0
+        }
+        lastPackedHeightPx = cursorY
+        cachedGridHeightPx = cursorY
+        cachedGridConfigKey = "${config.qqsLayoutJson}|${config.columns}|${config.pillHeight}|${config.gapV}|${config.qqsShowIconRow}|${config.qqsTileHeight}"
 
         val gridBox = FrameLayout(context)
         packed.placements.forEach { p ->
             val boxW = p.colSpan * cellW + (p.colSpan - 1) * gapH
-            val boxH = p.rowSpan * rowUnitH + (p.rowSpan - 1) * gapV
+            var boxH = (p.rowSpan - 1) * gapV
+            for (rr in p.row until (p.row + p.rowSpan).coerceAtMost(packed.totalRows)) {
+                boxH += rowHeights[rr]
+            }
             val left = p.col * (cellW + gapH)
-            val top = p.row * (rowUnitH + gapV)
+            val top = if (p.row < packed.totalRows) rowTops[p.row] else 0
             val item = p.item
 
             val view: View = when {
@@ -157,6 +187,7 @@ class BentoQqsBarView(
                             surfaceColor = mediaSurface
                             trimLetterbox = config.mediaTrimLetterbox
                             artDimPercent = config.mediaArtDim
+                            hapticsEnabled = config.sliderHaptics
                             this.primaryTextColor = primaryText
                             onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
                             onPlayPauseClick = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) }
@@ -181,6 +212,9 @@ class BentoQqsBarView(
                             if (fromUser) {
                                 if (isVol) bridge.setVolumeProgress(prog) else bridge.setBrightnessProgress(prog)
                             }
+                        }
+                        onProgressCommit = { prog ->
+                            if (!isVol) bridge.setBrightnessProgress(prog, forceWrite = true)
                         }
                         onIconTap = {
                             if (isVol) { bridge.toggleVolumeMute(); postDelayed({ refreshAll() }, 60) }
@@ -235,7 +269,7 @@ class BentoQqsBarView(
             }
             val iv = ImageView(context).apply { setImageDrawable(d) }
             btn.addView(iv, LayoutParams(iconSize, iconSize, Gravity.CENTER))
-            holders.add(Holder(spec, btn, null, iv, null, null, d, 0, r))
+            holders.add(Holder(spec, false, btn, null, iv, null, null, d, 0, r))
             return btn
         }
 
@@ -273,6 +307,11 @@ class BentoQqsBarView(
                 postDelayed({ refreshAll() }, 200)
                 postDelayed({ refreshAll() }, 560)
             }
+            setOnLongClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+                bridge.longClickTile(spec)
+                true
+            }
         }
         val iv = ImageView(context).apply { setImageDrawable(d) }
         badge.addView(iv, LayoutParams(iconSize, iconSize, Gravity.CENTER))
@@ -303,7 +342,7 @@ class BentoQqsBarView(
             if (isVertical) LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             else LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         )
-        holders.add(Holder(spec, root, badge, iv, titleTv, subTv, d, badgeSize, radius))
+        holders.add(Holder(spec, isVertical, root, badge, iv, titleTv, subTv, d, badgeSize, radius))
         return root
     }
 
@@ -319,12 +358,27 @@ class BentoQqsBarView(
 
     fun getDesiredBottomPx(): Int {
         val padTop = resolveQqsTopPaddingPx()
-        val gapV = dp(config.gapV)
-        val rowUnitH = dp(config.pillHeight)
-        val packed = BentoGridPacker.pack(config.resolvedQqsLayout(), config.columns)
-        val gridH = if (packed.totalRows > 0) packed.totalRows * rowUnitH + (packed.totalRows - 1) * gapV else 0
+        val key = "${config.qqsLayoutJson}|${config.columns}|${config.pillHeight}|${config.gapV}|${config.qqsShowIconRow}|${config.qqsTileHeight}"
+        val gridH = if (cachedGridHeightPx >= 0 && cachedGridConfigKey == key) {
+            cachedGridHeightPx
+        } else {
+            val cols = config.columns.coerceIn(3, 5)
+            val gapV = dp(config.gapV)
+            val rowUnitH = dp(config.pillHeight)
+            val extraIconRowH = dp(config.qqsTileHeight)
+            val packed = BentoGridPacker.pack(resolvedQqsItems(cols), cols)
+            var cursorY = 0
+            for (r in 0 until packed.totalRows) {
+                val onlySingleIcons = packed.placements.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 && it.row == r } &&
+                    packed.placements.none { (it.item.isWidget || it.colSpan >= 2 || it.rowSpan >= 2) && it.row <= r && r < it.row + it.rowSpan }
+                cursorY += (if (onlySingleIcons && config.qqsShowIconRow) extraIconRowH else rowUnitH) + if (r < packed.totalRows - 1) gapV else 0
+            }
+            cachedGridHeightPx = cursorY
+            cachedGridConfigKey = key
+            cursorY
+        }
         val computed = padTop + gridH + dp(config.qqsBottomGap)
-        return if (measuredHeight > dp(100)) maxOf(measuredHeight - dp(10) + dp(config.qqsBottomGap), computed) else computed
+        return if (measuredHeight > dp(100) && visibility == View.VISIBLE) maxOf(measuredHeight - dp(10) + dp(config.qqsBottomGap), computed) else computed
     }
 
     fun refreshAll() {
@@ -344,16 +398,19 @@ class BentoQqsBarView(
                 val badgeBg = if (state.active) accent else QsConfig.applyAlpha(Color.WHITE, 38)
                 h.badge.background = makeRipple(badgeBg, h.badgeSizePx / 2f)
                 h.drawable.iconTint = if (state.active) activeIcon else primaryText
+                h.drawable.cutoutColor = if (state.active) accent else Color.parseColor("#2A353B")
                 h.titleView?.text = state.label
-                if (config.pillShowSubtitle && state.subtitle.isNotBlank()) {
+                if (!h.isVertical && config.pillShowSubtitle && state.subtitle.isNotBlank()) {
                     h.subtitleView?.text = state.subtitle
                     h.subtitleView?.visibility = View.VISIBLE
                 } else {
                     h.subtitleView?.visibility = View.GONE
                 }
             } else {
-                h.root.background = makeRipple(if (state.active) accent else inactiveSurface, h.cornerRadiusPx)
+                val bgColor = if (state.active) accent else inactiveSurface
+                h.root.background = makeRipple(bgColor, h.cornerRadiusPx)
                 h.drawable.iconTint = if (state.active) activeIcon else primaryText
+                h.drawable.cutoutColor = bgColor
             }
             h.iconView.invalidate()
         }
@@ -365,7 +422,10 @@ class BentoQqsBarView(
     }
 
     fun refreshMedia() {
-        val m = bridge.readMediaState()
+        applyMediaState(bridge.readMediaState())
+    }
+
+    fun applyMediaState(m: com.axionqs.bento.hook.MediaUiState) {
         mediaCards.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art, m.positionMs, m.durationMs, m.packageName) }
         compactMedias.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art) }
     }

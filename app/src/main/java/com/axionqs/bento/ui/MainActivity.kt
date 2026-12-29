@@ -46,6 +46,8 @@ class MainActivity : Activity() {
     private lateinit var preview: BentoPreviewView
     private lateinit var statusText: TextView
     private lateinit var controlsContainer: LinearLayout
+    private val saveHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var pendingSaveRunnable: Runnable? = null
 
     private val density by lazy { resources.displayMetrics.density }
     private fun dp(v: Int): Int = (v * density).roundToInt()
@@ -182,12 +184,30 @@ class MainActivity : Activity() {
                     applyConfig(
                         presetCfg.copy(
                             enabled = config.enabled,
+                            crashGuardEnabled = config.crashGuardEnabled,
+                            forceBypass = config.forceBypass,
+                            tileOrder = config.tileOrder,
+                            showBentoQqs = config.showBentoQqs,
+                            qqsTopPadding = config.qqsTopPadding,
+                            qqsBottomGap = config.qqsBottomGap,
+                            qqsShowIconRow = config.qqsShowIconRow,
+                            qqsCollapseEmptySpace = config.qqsCollapseEmptySpace,
+                            autoClearHeader = config.autoClearHeader,
+                            extraTopOffset = config.extraTopOffset,
+                            outerPaddingTop = config.outerPaddingTop,
+                            outerPaddingBottom = config.outerPaddingBottom,
+                            mediaStyle = config.mediaStyle,
+                            mediaArtDim = config.mediaArtDim,
+                            mediaShowSeekBar = config.mediaShowSeekBar,
+                            mediaTrimLetterbox = config.mediaTrimLetterbox,
+                            sliderHaptics = config.sliderHaptics,
                             qsLayoutJson = config.qsLayoutJson,
                             qqsLayoutJson = config.qqsLayoutJson
-                        )
+                        ),
+                        immediateSave = true
                     )
                     rebuildControls()
-                    toast("Preset: $name (kept your tile layout)")
+                    toast("Preset: $name (kept layout & prefs)")
                 },
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -239,6 +259,15 @@ class MainActivity : Activity() {
         refreshStatus()
     }
 
+    override fun onPause() {
+        super.onPause()
+        pendingSaveRunnable?.let {
+            saveHandler.removeCallbacks(it)
+            pendingSaveRunnable = null
+            ConfigStore.saveConfig(this, config, notifySystemUi = true, syncCommit = true)
+        }
+    }
+
     private fun readSystemTileSpecs(): List<String> {
         val raw = runCatching {
             Settings.Secure.getString(contentResolver, "sysui_qs_tiles")
@@ -273,13 +302,27 @@ class MainActivity : Activity() {
     private fun refreshStatus() {
         val (status, _, ts) = ConfigStore.getLastStatus(this)
         val time = if (ts > 0L) SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(ts)) else ""
-        statusText.text = if (time.isNotEmpty()) "$status • $time" else status
+        val base = if (time.isNotEmpty()) "$status • $time" else status
+        statusText.text = if (config.forceBypass) "STOCK BYPASS ON · $base" else base
+        statusText.setTextColor(Color.parseColor(if (config.forceBypass) "#FFB4B4" else "#9BAEB8"))
     }
 
-    private fun applyConfig(newCfg: QsConfig) {
+    private fun applyConfig(newCfg: QsConfig, immediateSave: Boolean = false) {
         config = newCfg
         preview.config = newCfg
-        ConfigStore.saveConfig(this, newCfg, notifySystemUi = true)
+        refreshStatus()
+        pendingSaveRunnable?.let { saveHandler.removeCallbacks(it) }
+        if (immediateSave) {
+            pendingSaveRunnable = null
+            ConfigStore.saveConfig(this, newCfg, notifySystemUi = true)
+        } else {
+            val task = Runnable {
+                pendingSaveRunnable = null
+                ConfigStore.saveConfig(this, config, notifySystemUi = true)
+            }
+            pendingSaveRunnable = task
+            saveHandler.postDelayed(task, 35L)
+        }
     }
 
     private fun rebuildControls() {
@@ -358,7 +401,7 @@ class MainActivity : Activity() {
             addSlider(card, "Background Tint Alpha", config.panelTintAlpha, 0, 255, "") {
                 applyConfig(config.copy(panelTintAlpha = it))
             }
-            addSlider(card, "Bottom Icon Tile Rows", config.maxIconTileRows, 1, 6, "") {
+            addSlider(card, "Bottom Icon Tile Rows (default)", config.maxIconTileRows, 1, 6, "") {
                 applyConfig(config.copy(maxIconTileRows = it))
             }
         }
@@ -377,7 +420,7 @@ class MainActivity : Activity() {
             addSlider(card, "Button Size", config.headerBtnSize, 28, 52, "dp") {
                 applyConfig(config.copy(headerBtnSize = it))
             }
-            addSlider(card, "Button Border Radius", config.headerBtnRadius.coerceAtMost(40), 0, 40, "dp") {
+            addSlider(card, "Button Border Radius (38+ = Circle)", config.headerBtnRadius.coerceAtMost(40), 0, 40, "dp", circleAt = 38) {
                 applyConfig(config.copy(headerBtnRadius = if (it >= 38) 999 else it))
             }
             addSlider(card, "Header Bottom Gap", config.headerBottomGap, 4, 36, "dp") {
@@ -414,9 +457,10 @@ class MainActivity : Activity() {
             }
             QsConfig.mediaStyleNames.forEachIndexed { idx, name ->
                 val btn = makeChipButton(name, if (idx == config.mediaStyle) "#B7DEFA" else "#203038", if (idx == config.mediaStyle) "#0E1A22" else "#DCEBF2") {
-                    applyConfig(config.copy(mediaStyle = idx))
+                    applyConfig(config.copy(mediaStyle = idx), immediateSave = true)
                     updateStyleButtons(idx)
                 }
+                BentoMotion.attachSpringPress(btn, 0.92f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 styleButtons.add(btn)
                 styleRow.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)).apply {
                     marginEnd = dp(8)
@@ -453,7 +497,7 @@ class MainActivity : Activity() {
             addSlider(card, "Pill Height", config.pillHeight, 56, 110, "dp") {
                 applyConfig(config.copy(pillHeight = it))
             }
-            addSlider(card, "Pill Border Radius", config.pillRadius.coerceAtMost(60), 0, 60, "dp") {
+            addSlider(card, "Pill Border Radius (56+ = Pill)", config.pillRadius.coerceAtMost(60), 0, 60, "dp", circleAt = 56) {
                 applyConfig(config.copy(pillRadius = if (it >= 56) 999 else it))
             }
             addSlider(card, "Icon Badge Size", config.pillBadgeSize, 32, 64, "dp") {
@@ -464,6 +508,9 @@ class MainActivity : Activity() {
             }
             addSlider(card, "Title Font Size", config.pillTitleSize, 11, 18, "sp") {
                 applyConfig(config.copy(pillTitleSize = it))
+            }
+            addSlider(card, "Subtitle Font Size", config.pillSubtitleSize, 9, 15, "sp") {
+                applyConfig(config.copy(pillSubtitleSize = it))
             }
             addSwitch(card, "Show Subtitle", "SSID / status under pill title", config.pillShowSubtitle) {
                 applyConfig(config.copy(pillShowSubtitle = it))
@@ -481,7 +528,7 @@ class MainActivity : Activity() {
             addSlider(card, "Slider Length (Height)", config.sliderHeight, 120, 260, "dp") {
                 applyConfig(config.copy(sliderHeight = it))
             }
-            addSlider(card, "Border Radius", config.sliderRadius.coerceAtMost(60), 0, 60, "dp") {
+            addSlider(card, "Border Radius (56+ = Capsule)", config.sliderRadius.coerceAtMost(60), 0, 60, "dp", circleAt = 56) {
                 applyConfig(config.copy(sliderRadius = if (it >= 56) 999 else it))
             }
             addSlider(card, "Icon Size", config.sliderIconSize, 14, 32, "dp") {
@@ -506,7 +553,7 @@ class MainActivity : Activity() {
             addSlider(card, "Tile Width Scale", config.tileWidthPercent, 65, 100, "%") {
                 applyConfig(config.copy(tileWidthPercent = it))
             }
-            addSlider(card, "Border Radius (56+ = Circle)", config.tileRadius.coerceAtMost(60), 0, 60, "dp") {
+            addSlider(card, "Border Radius (56+ = Circle)", config.tileRadius.coerceAtMost(60), 0, 60, "dp", circleAt = 56) {
                 applyConfig(config.copy(tileRadius = if (it >= 56) 999 else it))
             }
             addSlider(card, "Icon Size", config.tileIconSize, 14, 32, "dp") {
@@ -617,8 +664,12 @@ class MainActivity : Activity() {
         min: Int,
         max: Int,
         unit: String,
+        circleAt: Int = -1,
         onChange: (Int) -> Unit
     ) {
+        fun formatVal(v: Int): String =
+            if (circleAt > 0 && v >= circleAt) "Circle" else "$v$unit"
+
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(6), 0, dp(2))
@@ -629,7 +680,7 @@ class MainActivity : Activity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         val valueTv = TextView(this).apply {
-            text = "$current$unit"
+            text = formatVal(current)
             setTextColor(Color.parseColor("#B7DEFA"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
         }
@@ -642,7 +693,7 @@ class MainActivity : Activity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, p: Int, fromUser: Boolean) {
                     val v = min + p
-                    valueTv.text = "$v$unit"
+                    valueTv.text = formatVal(v)
                     if (fromUser) onChange(v)
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
@@ -712,12 +763,21 @@ class MainActivity : Activity() {
 
     private fun showDiagnosticsDialog() {
         val (status, diag, _) = ConfigStore.getLastStatus(this)
+        val fullReport = "$status\n\n$diag"
+        val scroll = ScrollView(this).apply { setPadding(dp(18), dp(10), dp(18), dp(6)) }
+        scroll.addView(TextView(this).apply {
+            text = fullReport
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#DCEBF2"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextIsSelectable(true)
+        })
         AlertDialog.Builder(this)
             .setTitle("SystemUI Hook Diagnostics")
-            .setMessage("$status\n\n$diag")
+            .setView(scroll)
             .setPositiveButton("Copy") { _, _ ->
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("Axion QS Diagnostics", diag))
+                cm.setPrimaryClip(ClipData.newPlainText("Axion QS Diagnostics", fullReport))
                 toast("Diagnostics copied")
             }
             .setNegativeButton("Close", null)
@@ -733,23 +793,34 @@ class MainActivity : Activity() {
             .setTitle("Import JSON Preset")
             .setView(input)
             .setPositiveButton("Import") { _, _ ->
-                val imported = QsConfig.fromJson(input.text.toString())
-                applyConfig(imported)
-                rebuildControls()
-                toast("Imported preset")
+                val imported = QsConfig.fromJsonOrNull(input.text.toString())
+                if (imported == null) {
+                    toast("Invalid JSON config — nothing changed")
+                } else {
+                    applyConfig(imported, immediateSave = true)
+                    rebuildControls()
+                    toast("Imported preset")
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
     private fun restartSystemUi() {
-        runCatching {
-            val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "killall com.android.systemui"))
-            val code = p.waitFor()
-            toast(if (code == 0) "SystemUI restarting..." else "Root command failed (code $code)")
-        }.onFailure {
-            toast("Grant root permission to restart SystemUI from app")
-        }
+        toast("Restarting SystemUI...")
+        Thread {
+            val result = runCatching {
+                val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "killall com.android.systemui"))
+                val code = p.waitFor()
+                p.destroy()
+                if (code == 0) "SystemUI restarting..." else "Root command failed (code $code)"
+            }.getOrElse {
+                "Grant root permission to restart SystemUI from app"
+            }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) toast(result)
+            }
+        }.start()
     }
 
     private fun toast(msg: String) =

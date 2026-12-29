@@ -48,19 +48,28 @@ class BentoQsView(
         private var startY = 0f
         private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
 
+        private fun isChildControlDragging(): Boolean =
+            volumeSliders.any { it.isUserDragging } ||
+                brightnessSliders.any { it.isUserDragging } ||
+                mediaCards.any { it.isSeekDragging }
+
         override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
             when (ev.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
                     startY = ev.y
-                    if (canScrollVertically(1) || canScrollVertically(-1)) {
+                    if (canScrollVertically(1) || canScrollVertically(-1) || isChildControlDragging()) {
                         parent?.requestDisallowInterceptTouchEvent(true)
                     }
                 }
                 android.view.MotionEvent.ACTION_MOVE -> {
-                    val dy = ev.y - startY
-                    if (kotlin.math.abs(dy) > touchSlop) {
-                        val canMove = if (dy < 0) canScrollVertically(1) else canScrollVertically(-1)
-                        parent?.requestDisallowInterceptTouchEvent(canMove)
+                    if (isChildControlDragging()) {
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    } else {
+                        val dy = ev.y - startY
+                        if (kotlin.math.abs(dy) > touchSlop) {
+                            val canMove = if (dy < 0) canScrollVertically(1) else canScrollVertically(-1)
+                            parent?.requestDisallowInterceptTouchEvent(canMove)
+                        }
                     }
                 }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
@@ -226,20 +235,43 @@ class BentoQsView(
 
         // ---- 2) Dynamic 2D Bento Grid ----
         val availableSpecs = bridge.getTileOrderFromSystem(config.tileOrder)
-        val layoutItems = config.resolvedFullLayout(availableSpecs).filter { item ->
+        val isCustomLayout = config.qsLayoutJson.isNotBlank()
+        val rawLayout = config.resolvedFullLayout(availableSpecs).filter { item ->
             when {
                 item.isMedia -> config.showMediaCard
                 item.isSlider -> config.showVerticalSliders
                 else -> true
             }
         }
-        val packed = BentoGridPacker.pack(layoutItems, cols)
+        val packedRaw = BentoGridPacker.pack(rawLayout, cols)
+        val layoutItems = if (!isCustomLayout) {
+            // Respect maxIconTileRows for the default layout without truncating custom TileEditor layouts
+            val widgets = rawLayout.filter { it.isWidget }
+            val tiles = rawLayout.filter { !it.isWidget }
+            val maxExtra = (config.maxIconTileRows * cols + 4).coerceAtLeast(cols)
+            widgets + tiles.take(maxExtra)
+        } else {
+            rawLayout
+        }
+        val packed = if (!isCustomLayout && layoutItems.size != rawLayout.size) {
+            BentoGridPacker.pack(layoutItems, cols)
+        } else {
+            packedRaw
+        }
 
         val gridCanvas = FrameLayout(context)
         val rowHeights = IntArray(packed.totalRows) { r ->
-            val rowHasCircle = packed.placements.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 && it.row <= r && r < it.row + it.rowSpan }
-            val rowHasPill = packed.placements.any { !it.item.isWidget && it.colSpan >= 2 && it.rowSpan == 1 && it.row <= r && r < it.row + it.rowSpan }
-            if (rowHasPill && !rowHasCircle) dp(config.pillHeight) else rowUnitH
+            val overlapping = packed.placements.filter { it.row <= r && r < it.row + it.rowSpan }
+            val hasCircle = overlapping.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 }
+            val hasPill = overlapping.any { !it.item.isWidget && it.colSpan >= 2 && it.rowSpan == 1 }
+            val hasMedia2x2 = overlapping.any { it.item.isMedia && it.rowSpan >= 2 }
+            val hasSlider1x2 = overlapping.any { it.item.isSlider && it.rowSpan >= 2 }
+            when {
+                hasPill && !hasCircle -> dp(config.pillHeight)
+                hasMedia2x2 && !hasCircle && !hasPill -> ((dp(config.mediaHeight) - gapV) / 2).coerceAtLeast(dp(56))
+                hasSlider1x2 && !hasCircle && !hasPill && !hasMedia2x2 -> ((dp(config.sliderHeight) - gapV) / 2).coerceAtLeast(dp(56))
+                else -> rowUnitH
+            }
         }
         val rowTops = IntArray(packed.totalRows)
         var cursorY = 0
@@ -248,7 +280,10 @@ class BentoQsView(
             cursorY += rowHeights[r] + if (r < packed.totalRows - 1) gapV else 0
         }
         val gridHeightPx = cursorY
-        val safeBot = padBot.coerceAtLeast(dp(56))
+        val navInsetBot = runCatching {
+            rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
+        }.getOrDefault(0)
+        val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(24))
         if (rootColumn.paddingBottom != safeBot) {
             rootColumn.setPadding(padH, padTop, padH, safeBot)
         }
@@ -297,6 +332,7 @@ class BentoQsView(
                             surfaceColor = mediaSurface
                             trimLetterbox = config.mediaTrimLetterbox
                             artDimPercent = config.mediaArtDim
+                            hapticsEnabled = config.sliderHaptics
                             this.primaryTextColor = primaryText
                             onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
                             onPlayPauseClick = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) }
@@ -325,6 +361,9 @@ class BentoQsView(
                             if (fromUser) {
                                 if (isVol) bridge.setVolumeProgress(prog) else bridge.setBrightnessProgress(prog)
                             }
+                        }
+                        onProgressCommit = { prog ->
+                            if (!isVol) bridge.setBrightnessProgress(prog, forceWrite = true)
                         }
                         onIconTap = {
                             if (isVol) {
@@ -464,6 +503,11 @@ class BentoQsView(
                     postDelayed({ refreshTile(spec) }, 200)
                     postDelayed({ refreshTile(spec) }, 560)
                 }
+                setOnLongClickListener {
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+                    bridge.longClickTile(spec)
+                    true
+                }
             }
             val iv = ImageView(context).apply { setImageDrawable(iconDrawable) }
             badge.addView(iv, LayoutParams(iconSize, iconSize, Gravity.CENTER))
@@ -529,6 +573,11 @@ class BentoQsView(
                 postDelayed({ refreshTile(spec) }, 200)
                 postDelayed({ refreshTile(spec) }, 560)
             }
+            setOnLongClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+                bridge.longClickTile(spec)
+                true
+            }
         }
         val iv = ImageView(context).apply { setImageDrawable(iconDrawable) }
         badge.addView(iv, LayoutParams(iconSize, iconSize, Gravity.CENTER))
@@ -575,7 +624,7 @@ class BentoQsView(
         }
         val iconSize = (sizePx * 0.46f).roundToInt()
         val iv = ImageView(context).apply {
-            setImageDrawable(BentoIconDrawable.forContext(context, icon, iconColor))
+            setImageDrawable(BentoIconDrawable.forContext(context, icon, iconColor).apply { cutoutColor = bgColor })
         }
         container.addView(iv, LayoutParams(iconSize, iconSize, Gravity.CENTER))
         return container
@@ -595,7 +644,7 @@ class BentoQsView(
                     2 -> bridge.openCustomizerApp()
                     3 -> onRequestToggleStock()
                     4 -> bridge.openPowerMenu()
-                    5 -> { bridge.discoverSystemUiGraph(); refreshAllStates() }
+                    5 -> { bridge.discoverSystemUiGraph(force = true); refreshAllStates() }
                 }
                 true
             }
@@ -614,6 +663,8 @@ class BentoQsView(
         refreshMedia()
     }
 
+    private val tmpLoc = IntArray(2)
+
     private fun resolveTopPaddingPx(): Int {
         val fallback = dp(config.outerPaddingTop)
         if (!config.autoClearHeader) return fallback
@@ -629,7 +680,9 @@ class BentoQsView(
         runCatching {
             val rv = rootView
             if (rv is ViewGroup) {
-                val hb = findHeaderBottom(rv, 0)
+                getLocationOnScreen(tmpLoc)
+                val selfY = tmpLoc[1]
+                val hb = findHeaderBottom(rv, 0, selfY)
                 if (hb > detectedBottom) detectedBottom = hb
             }
         }
@@ -637,7 +690,7 @@ class BentoQsView(
         return maxOf(fallback, withExtra)
     }
 
-    private fun findHeaderBottom(group: ViewGroup, depth: Int): Int {
+    private fun findHeaderBottom(group: ViewGroup, depth: Int, selfY: Int): Int {
         if (depth > 6) return 0
         var maxBottom = 0
         val maxAllowedH = (resources.displayMetrics.heightPixels * 0.20f).roundToInt()
@@ -654,16 +707,17 @@ class BentoQsView(
                 resName.contains("shade_header", true) ||
                 resName.contains("qs_header", true)
             if (isHeader && child.height in dp(28)..maxAllowedH) {
-                val loc = IntArray(2)
-                child.getLocationOnScreen(loc)
-                val bottom = loc[1] + child.height
+                child.getLocationOnScreen(tmpLoc)
+                val bottom = (tmpLoc[1] - selfY) + child.height
                 if (bottom in dp(32)..maxAllowedH) maxBottom = maxOf(maxBottom, bottom)
             } else if (child is ViewGroup) {
-                maxBottom = maxOf(maxBottom, findHeaderBottom(child, depth + 1))
+                maxBottom = maxOf(maxBottom, findHeaderBottom(child, depth + 1, selfY))
             }
         }
         return maxBottom
     }
+
+    fun refreshTilePublic(spec: String) = refreshTile(spec)
 
     private fun refreshTile(spec: String) {
         val state = bridge.readTileState(spec)
@@ -683,6 +737,7 @@ class BentoQsView(
             val badgeBg = if (state.active) accent else QsConfig.applyAlpha(Color.WHITE, 38)
             holder.badge.background = makeRipple(badgeBg, holder.badgeSizePx / 2f)
             holder.drawable.iconTint = if (state.active) activeIcon else primaryText
+            holder.drawable.cutoutColor = if (state.active) accent else Color.parseColor("#2A353B")
             holder.titleView?.text = state.label
             if (config.pillShowSubtitle && state.subtitle.isNotBlank() && (holder.rowSpan == 1 || holder.colSpan >= 2)) {
                 holder.subtitleView?.text = state.subtitle
@@ -694,6 +749,7 @@ class BentoQsView(
             val bgColor = if (state.active) accent else inactiveSurface
             holder.root.background = makeRipple(bgColor, holder.cornerRadiusPx)
             holder.drawable.iconTint = if (state.active) activeIcon else primaryText
+            holder.drawable.cutoutColor = bgColor
             holder.titleView?.text = state.label
             holder.titleView?.setTextColor(if (state.active) activeIcon else primaryText)
         }
@@ -708,7 +764,10 @@ class BentoQsView(
     }
 
     fun refreshMedia() {
-        val m = bridge.readMediaState()
+        applyMediaState(bridge.readMediaState())
+    }
+
+    fun applyMediaState(m: com.axionqs.bento.hook.MediaUiState) {
         mediaCards.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art, m.positionMs, m.durationMs, m.packageName) }
         compactMedias.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art) }
     }

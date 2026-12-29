@@ -189,8 +189,10 @@ data class QsConfig(
         const val ACTION_RESET_SAFE_MODE = "com.axionqs.bento.ACTION_RESET_SAFE_MODE"
         const val PROVIDER_AUTHORITY = "com.axionqs.bento.config"
 
-        fun fromJson(raw: String?): QsConfig {
-            if (raw.isNullOrBlank()) return QsConfig()
+        fun fromJson(raw: String?): QsConfig = fromJsonOrNull(raw) ?: QsConfig()
+
+        fun fromJsonOrNull(raw: String?): QsConfig? {
+            if (raw.isNullOrBlank()) return null
             return runCatching {
                 val j = JSONObject(raw)
                 val d = QsConfig()

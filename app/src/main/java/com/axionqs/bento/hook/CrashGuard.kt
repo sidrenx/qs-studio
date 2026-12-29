@@ -30,6 +30,15 @@ object CrashGuard {
         return File(dp.filesDir, GUARD_FILE)
     }
 
+    private fun writeAtomic(file: File, content: String) {
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        tmp.writeText(content)
+        if (!tmp.renameTo(file)) {
+            file.writeText(content)
+            tmp.delete()
+        }
+    }
+
     fun checkAndRecordStart(context: Context, enabled: Boolean): Boolean {
         if (!enabled) {
             safeModeActive = false
@@ -38,7 +47,9 @@ object CrashGuard {
         return runCatching {
             val file = guardFile(context)
             val now = System.currentTimeMillis()
-            val prev = if (file.exists()) JSONObject(file.readText()) else JSONObject()
+            val prev = if (file.exists()) {
+                runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+            } else JSONObject()
 
             if (prev.optBoolean("tripped", false)) {
                 safeModeActive = true
@@ -63,7 +74,7 @@ object CrashGuard {
                 val reason = "SystemUI restarted ${recent.length()}x within ${WINDOW_MS / 1000}s"
                 out.put("tripped", true)
                 out.put("reason", reason)
-                file.writeText(out.toString())
+                writeAtomic(file, out.toString())
                 safeModeActive = true
                 lastReason = reason
                 XposedBridge.log("[AxionQsBento] CrashGuard TRIPPED: $reason")
@@ -71,7 +82,7 @@ object CrashGuard {
             }
 
             out.put("tripped", false)
-            file.writeText(out.toString())
+            writeAtomic(file, out.toString())
             safeModeActive = false
             true
         }.getOrElse {
@@ -90,7 +101,7 @@ object CrashGuard {
                     put("starts", JSONArray())
                     put("lastHealthyAt", System.currentTimeMillis())
                 }
-                file.writeText(obj.toString())
+                writeAtomic(file, obj.toString())
             }
         }
     }
@@ -104,7 +115,7 @@ object CrashGuard {
                 put("reason", reason)
                 put("starts", JSONArray())
             }
-            guardFile(context).writeText(obj.toString())
+            writeAtomic(guardFile(context), obj.toString())
         }
         XposedBridge.log("[AxionQsBento] CrashGuard manual trip: $reason")
     }

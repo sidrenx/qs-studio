@@ -70,6 +70,12 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         }
 
     var hapticsEnabled: Boolean = true
+        set(value) {
+            field = value
+            seekBarView.hapticsEnabled = value
+        }
+
+    val isSeekDragging: Boolean get() = seekBarView.isDragging
 
     var mediaStyle: Int = 0
         set(value) {
@@ -109,25 +115,27 @@ class MediaCardView(context: Context) : FrameLayout(context) {
 
     var isPlaying: Boolean = false
         set(value) {
+            val changed = field != value
             field = value
             seekBarView.isPlaying = value
-            updatePlayButtonAppearance()
+            if (changed) updatePlayButtonAppearance()
         }
 
     var primaryTextColor: Int = Color.parseColor("#F2F7FA")
         set(value) {
             field = value
-            titleView.setTextColor(value)
-            prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, value))
-            nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, value))
-            outputBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, value))
+            val iconCol = if (mediaStyle == 0) Color.WHITE else value
+            titleView.setTextColor(iconCol)
+            prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, iconCol))
+            nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, iconCol))
+            outputBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, iconCol))
             updatePlayButtonAppearance()
         }
 
     var secondaryTextColor: Int = Color.parseColor("#A9BBC4")
         set(value) {
             field = value
-            artistView.setTextColor(value)
+            artistView.setTextColor(if (mediaStyle == 0) Color.argb(225, 240, 245, 248) else value)
             elapsedView.setTextColor(value)
             durationView.setTextColor(value)
         }
@@ -144,7 +152,12 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     private var albumArt: Bitmap? = null
     private var processedArt: MediaArtUtils.ProcessedArt? = null
     private var currentPackageName: String? = null
-    private val appIconCache = HashMap<String, Drawable?>()
+    private var lastTitle: String? = null
+    private var lastArtist: String? = null
+    private var lastArtId: Int = 0
+    private var lastArtGen: Int = 0
+    private var lastVibrantColor: Int = 0
+    private var mediaInitialized: Boolean = false
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = surfaceColor }
     private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -153,13 +166,22 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     private val clipPath = Path()
     private val rect = RectF()
     private val bannerRect = RectF()
+    private val srcRect = Rect()
     private val dstRect = Rect()
     private val spindlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var lastGradientH = -1f
+    private var lastGradientW = -1f
     private var lastGradientDim = -1
     private var lastGradientStyle = -1
+    private var lastGradientSurface = 0
+    private var lastVinylDom = 0
     private var topGradient: LinearGradient? = null
     private var bottomGradient: LinearGradient? = null
+    private var vinylGradient: LinearGradient? = null
+
+    companion object {
+        private val sharedAppIconCache = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
+    }
 
     private val rootFrame = FrameLayout(context)
 
@@ -607,8 +629,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
 
     private fun updateSeekVisibility() {
         if (mediaStyle == 0) {
-            // In Pixel Squiggly, keep the sleek bottom progress bar visible (dimmed/idle if no duration)
-            seekBarView.visibility = if (showSeekBar) View.VISIBLE else View.INVISIBLE
+            seekBarView.visibility = if (showSeekBar) View.VISIBLE else View.GONE
         } else {
             seekRow.visibility = if (showSeekBar && hasTrack && currentDurationMs > 0L) View.VISIBLE else View.GONE
         }
@@ -623,46 +644,81 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         durationMs: Long = 0L,
         packageName: String? = null
     ) {
+        val artId = if (art != null) System.identityHashCode(art) else 0
+        val artGen = if (art != null && !art.isRecycled) runCatching { art.generationId }.getOrDefault(artId) else 0
+        val artChanged = !mediaInitialized || artId != lastArtId || artGen != lastArtGen
+        val textChanged = !mediaInitialized || title != lastTitle || artist != lastArtist
+        val pkgChanged = !mediaInitialized || packageName != currentPackageName
+        val durChanged = !mediaInitialized || durationMs != currentDurationMs
+        val playChanged = !mediaInitialized || playing != isPlaying
+
+        mediaInitialized = true
         hasTrack = !title.isNullOrBlank()
-        titleView.text = if (hasTrack) title else "No media playing"
-        if (artist.isNullOrBlank()) {
-            artistView.visibility = View.GONE
-        } else {
-            artistView.text = artist
-            artistView.visibility = View.VISIBLE
+
+        if (textChanged) {
+            lastTitle = title
+            lastArtist = artist
+            titleView.text = if (hasTrack) title else "No media playing"
+            if (artist.isNullOrBlank()) {
+                artistView.visibility = View.GONE
+            } else {
+                artistView.text = artist
+                artistView.visibility = View.VISIBLE
+            }
         }
-        albumArt = art
-        currentDurationMs = durationMs
-        if (packageName != currentPackageName) {
+
+        if (pkgChanged) {
             currentPackageName = packageName
             updateAppIconBadge(packageName)
         }
 
-        processedArt = if (art != null && !art.isRecycled) {
-            MediaArtUtils.process(art, trimLetterbox, surfaceColor)
-        } else null
+        if (artChanged) {
+            lastArtId = artId
+            lastArtGen = artGen
+            albumArt = art
+            processedArt = if (art != null && !art.isRecycled) {
+                MediaArtUtils.process(art, trimLetterbox, surfaceColor)
+            } else null
+            applyCurrentArt()
+            val newVib = processedArt?.vibrantColor ?: Color.parseColor("#C95035")
+            if (newVib != lastVibrantColor) {
+                lastVibrantColor = newVib
+                updatePlayButtonAppearance()
+            }
+            invalidate()
+        }
 
-        isPlaying = playing
+        if (playChanged) {
+            isPlaying = playing
+        }
 
+        currentDurationMs = durationMs
         if (hasTrack && durationMs > 0L) {
             val frac = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
             if (!seekBarView.isDragging) {
                 seekBarView.progress = frac
                 elapsedView.text = formatTime(positionMs)
             }
-            durationView.text = formatTime(durationMs)
+            if (durChanged) {
+                durationView.text = formatTime(durationMs)
+            }
         } else if (!seekBarView.isDragging) {
             seekBarView.progress = 0f
+            if (durChanged || textChanged) {
+                elapsedView.text = "0:00"
+                durationView.text = "0:00"
+            }
         }
-        updateSeekVisibility()
-        applyCurrentArt()
-        invalidate()
+        if (textChanged || durChanged) {
+            updateSeekVisibility()
+        }
     }
 
     private fun updateAppIconBadge(pkg: String?) {
         if (pkg.isNullOrBlank()) {
             appIconBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, Color.WHITE))
             appIconBadge.background = null
+            appIconBadge.setPadding(0, 0, 0, 0)
             return
         }
         // Crisp iconic YouTube badge when playing from YouTube
@@ -676,9 +732,9 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             appIconBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PLAY, Color.WHITE))
             return
         }
-        val cached = appIconCache.getOrPut(pkg) {
-            runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull()
-        }
+        val cached = sharedAppIconCache[pkg] ?: runCatching {
+            context.packageManager.getApplicationIcon(pkg).also { sharedAppIconCache[pkg] = it }
+        }.getOrNull()
         if (cached != null) {
             appIconBadge.background = null
             appIconBadge.setPadding(0, 0, 0, 0)
@@ -723,10 +779,10 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             0 -> {
                 canvas.drawRect(rect, bgPaint)
                 if (proc != null && !proc.croppedThumb.isRecycled) {
-                    val src = MediaArtUtils.computeCenterCropSrc(proc.croppedThumb.width, proc.croppedThumb.height, w, h)
+                    MediaArtUtils.computeCenterCropSrc(proc.croppedThumb.width, proc.croppedThumb.height, w, h, srcRect)
                     dstRect.set(0, 0, w.roundToInt(), h.roundToInt())
                     artPaint.alpha = 255
-                    canvas.drawBitmap(proc.croppedThumb, src, dstRect, artPaint)
+                    canvas.drawBitmap(proc.croppedThumb, srcRect, dstRect, artPaint)
                 }
                 if (topGradient == null || bottomGradient == null || lastGradientH != h || lastGradientDim != dimAlpha || lastGradientStyle != 0) {
                     lastGradientH = h
@@ -757,10 +813,10 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             1 -> {
                 canvas.drawRect(rect, bgPaint)
                 if (proc != null && !proc.croppedThumb.isRecycled) {
-                    val src = MediaArtUtils.computeCenterCropSrc(proc.croppedThumb.width, proc.croppedThumb.height, w, h)
+                    MediaArtUtils.computeCenterCropSrc(proc.croppedThumb.width, proc.croppedThumb.height, w, h, srcRect)
                     dstRect.set(0, 0, w.roundToInt(), h.roundToInt())
                     artPaint.alpha = 255
-                    canvas.drawBitmap(proc.croppedThumb, src, dstRect, artPaint)
+                    canvas.drawBitmap(proc.croppedThumb, srcRect, dstRect, artPaint)
 
                     if (bottomGradient == null || lastGradientH != h || lastGradientDim != dimAlpha || lastGradientStyle != 1) {
                         lastGradientH = h
@@ -792,13 +848,14 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 val bannerH = (h * 0.48f).coerceAtLeast(dp(56f))
                 bannerRect.set(0f, 0f, w, bannerH)
                 if (proc != null && !proc.croppedThumb.isRecycled) {
-                    val src = MediaArtUtils.computeCenterCropSrc(proc.croppedThumb.width, proc.croppedThumb.height, w, bannerH)
+                    MediaArtUtils.computeCenterCropSrc(proc.croppedThumb.width, proc.croppedThumb.height, w, bannerH, srcRect)
                     dstRect.set(0, 0, w.roundToInt(), bannerH.roundToInt())
                     artPaint.alpha = 255
-                    canvas.drawBitmap(proc.croppedThumb, src, dstRect, artPaint)
-                    if (bottomGradient == null || lastGradientH != bannerH || lastGradientStyle != 2) {
+                    canvas.drawBitmap(proc.croppedThumb, srcRect, dstRect, artPaint)
+                    if (bottomGradient == null || lastGradientH != bannerH || lastGradientStyle != 2 || lastGradientSurface != surfaceColor) {
                         lastGradientH = bannerH
                         lastGradientStyle = 2
+                        lastGradientSurface = surfaceColor
                         bottomGradient = LinearGradient(
                             0f, bannerH * 0.62f, 0f, bannerH,
                             Color.TRANSPARENT,
@@ -819,10 +876,10 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             3 -> {
                 canvas.drawRect(rect, bgPaint)
                 if (proc != null && !proc.softBackdrop.isRecycled) {
-                    val src = MediaArtUtils.computeCenterCropSrc(proc.softBackdrop.width, proc.softBackdrop.height, w, h)
+                    MediaArtUtils.computeCenterCropSrc(proc.softBackdrop.width, proc.softBackdrop.height, w, h, srcRect)
                     dstRect.set(0, 0, w.roundToInt(), h.roundToInt())
                     softPaint.alpha = 205
-                    canvas.drawBitmap(proc.softBackdrop, src, dstRect, softPaint)
+                    canvas.drawBitmap(proc.softBackdrop, srcRect, dstRect, softPaint)
                     overlayPaint.color = Color.argb((dimAlpha * 0.85f + 45).roundToInt().coerceAtMost(215), 10, 16, 20)
                     canvas.drawRect(rect, overlayPaint)
                 }
@@ -833,13 +890,18 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 canvas.drawRect(rect, bgPaint)
                 if (proc != null) {
                     val dom = proc.dominantColor
-                    val grad = LinearGradient(
-                        0f, 0f, w, h,
-                        Color.argb(120, Color.red(dom), Color.green(dom), Color.blue(dom)),
-                        Color.argb(20, 0, 0, 0),
-                        Shader.TileMode.CLAMP
-                    )
-                    overlayPaint.shader = grad
+                    if (vinylGradient == null || lastGradientW != w || lastGradientH != h || lastVinylDom != dom) {
+                        lastGradientW = w
+                        lastGradientH = h
+                        lastVinylDom = dom
+                        vinylGradient = LinearGradient(
+                            0f, 0f, w, h,
+                            Color.argb(120, Color.red(dom), Color.green(dom), Color.blue(dom)),
+                            Color.argb(20, 0, 0, 0),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    overlayPaint.shader = vinylGradient
                     canvas.drawRect(rect, overlayPaint)
                     overlayPaint.shader = null
                 }
@@ -853,10 +915,10 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                     canvas.drawRect(rect, bgPaint)
                     bgPaint.color = surfaceColor
                     if (!proc.softBackdrop.isRecycled) {
-                        val src = MediaArtUtils.computeCenterCropSrc(proc.softBackdrop.width, proc.softBackdrop.height, w, h)
+                        MediaArtUtils.computeCenterCropSrc(proc.softBackdrop.width, proc.softBackdrop.height, w, h, srcRect)
                         dstRect.set(0, 0, w.roundToInt(), h.roundToInt())
                         softPaint.alpha = 95
-                        canvas.drawBitmap(proc.softBackdrop, src, dstRect, softPaint)
+                        canvas.drawBitmap(proc.softBackdrop, srcRect, dstRect, softPaint)
                     }
                     overlayPaint.color = Color.argb((dimAlpha * 0.55f).roundToInt().coerceAtMost(140), 0, 0, 0)
                     canvas.drawRect(rect, overlayPaint)
@@ -891,11 +953,12 @@ class MediaCardView(context: Context) : FrameLayout(context) {
 
     /**
      * Dual-mode seek bar:
-     *  - Wavy / squiggly animated Material 3 path when useWave=true & playing
+     *  - Wavy / squiggly animated Material 3 path when useWave=true & playing & visibly shown
      *  - Clean flat track when paused or in non-squiggly styles
      */
     private class WavySeekBar(context: Context) : View(context) {
         private val d = context.resources.displayMetrics.density
+        var hapticsEnabled: Boolean = true
         var progress: Float = 0f
             set(value) {
                 val c = value.coerceIn(0f, 1f)
@@ -938,13 +1001,21 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor }
         private val wavePath = Path()
 
+        private fun thumbRadius(): Float = (if (isDragging) 6.2f else if (useWave) 5.0f else 4.2f) * d
+
+        private fun touchToProgress(x: Float): Float {
+            val padX = thumbRadius() + 1f
+            val usableW = (width.toFloat() - padX * 2f).coerceAtLeast(1f)
+            return ((x - padX) / usableW).coerceIn(0f, 1f)
+        }
+
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat()
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
             val cy = h / 2f
             val stroke = (if (useWave) 3.1f else 3.0f) * d
-            val thumbR = (if (isDragging) 6.2f else if (useWave) 5.0f else 4.2f) * d
+            val thumbR = thumbRadius()
             val padX = thumbR + 1f
             val usableW = (w - padX * 2f).coerceAtLeast(1f)
             val fx = padX + usableW * progress
@@ -957,7 +1028,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 canvas.drawLine(fx, cy, padX + usableW, cy, trackPaint)
             }
 
-            // Active elapsed track (animated squiggly sine wave when playing!)
+            // Active elapsed track (animated squiggly sine wave when playing & actually shown!)
             if (fx > padX) {
                 if (useWave && isPlaying) {
                     val amp = (2.6f * d).coerceAtMost(h * 0.24f)
@@ -979,7 +1050,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                     val endY = cy + amp * sin(((fx - padX) / wavelength) * 2f * PI.toFloat() - phase)
                     wavePath.lineTo(fx, endY)
                     canvas.drawPath(wavePath, wavePaint)
-                    if (isAttachedToWindow && visibility == VISIBLE) {
+                    if (isAttachedToWindow && isShown && windowVisibility == VISIBLE) {
                         postInvalidateOnAnimation()
                     }
                 } else {
@@ -996,19 +1067,24 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 MotionEvent.ACTION_DOWN -> {
                     isDragging = true
                     parent?.requestDisallowInterceptTouchEvent(true)
-                    BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
-                    progress = (event.x / width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                    progress = touchToProgress(event.x)
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    progress = (event.x / width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    progress = touchToProgress(event.x)
                     return true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_UP -> {
                     isDragging = false
-                    val p = (event.x / width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val p = touchToProgress(event.x)
                     progress = p
                     onSeekRelease?.invoke(p)
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    isDragging = false
                     parent?.requestDisallowInterceptTouchEvent(false)
                     return true
                 }

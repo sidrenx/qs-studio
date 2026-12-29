@@ -27,18 +27,24 @@ object ConfigStore {
         }
     }
 
-    fun saveConfig(context: Context, config: QsConfig, notifySystemUi: Boolean = true) {
+    fun saveConfig(
+        context: Context,
+        config: QsConfig,
+        notifySystemUi: Boolean = true,
+        syncCommit: Boolean = false
+    ) {
         val json = config.toJson()
         val prefs = getAppPrefs(context)
-        prefs.edit().putString(QsConfig.KEY_CONFIG_JSON, json).commit()
+        val editor = prefs.edit().putString(QsConfig.KEY_CONFIG_JSON, json)
+        if (syncCommit) editor.commit() else editor.apply()
 
         // Also mirror to device-protected storage so Direct Boot / early SystemUI can read it.
         runCatching {
             val dpCtx = context.createDeviceProtectedStorageContext()
-            dpCtx.getSharedPreferences(QsConfig.PREFS_NAME, Context.MODE_PRIVATE)
+            val dpEditor = dpCtx.getSharedPreferences(QsConfig.PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(QsConfig.KEY_CONFIG_JSON, json)
-                .commit()
+            if (syncCommit) dpEditor.commit() else dpEditor.apply()
         }
 
         if (notifySystemUi) {

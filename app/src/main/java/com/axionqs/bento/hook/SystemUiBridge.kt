@@ -70,23 +70,38 @@ class SystemUiBridge(
 
     private var torchEnabled = false
     private var torchCameraId: String? = null
+    private var torchCallback: CameraManager.TorchCallback? = null
     private var lastNonZeroVolume = 5
 
-    private val discoveredTiles = HashMap<String, Any>()
+    private val discoveredTiles = HashMap<String, java.lang.ref.WeakReference<Any>>()
     private var discoveredViewModel: Any? = null
+    private var graphScannedOnce = false
     private var lastMediaDebug = "uninitialized"
+    var hapticsEnabled: Boolean = true
+    var onTileStateChanged: ((String) -> Unit)? = null
     var diagnosticSummary: String = "Scanning..."
         private set
 
     init {
         SystemUiRegistry.appContext = context.applicationContext
         initTorch()
-        discoverSystemUiGraph()
+    }
+
+    fun destroy() {
+        torchCallback?.let { cb ->
+            runCatching { cameraManager?.unregisterTorchCallback(cb) }
+        }
+        torchCallback = null
+        cachedMediaController = null
+        cachedMediaToken = null
+        discoveredTiles.clear()
+        discoveredViewModel = null
+        onTileStateChanged = null
     }
 
     private fun getTile(spec: String): Any? {
         SystemUiRegistry.tiles[spec]?.get()?.let { return it }
-        discoveredTiles[spec]?.let { return it }
+        discoveredTiles[spec]?.get()?.let { return it }
 
         val s = spec.lowercase()
         val aliases = when (s) {
@@ -102,7 +117,7 @@ class SystemUiBridge(
 
         val maps = listOf(
             SystemUiRegistry.tiles.entries.mapNotNull { (k, v) -> v.get()?.let { k to it } },
-            discoveredTiles.entries.map { it.key to it.value }
+            discoveredTiles.entries.mapNotNull { (k, v) -> v.get()?.let { k to it } }
         )
 
         for (entries in maps) {
@@ -132,7 +147,7 @@ class SystemUiBridge(
                 }
             }
             val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-            cm.registerTorchCallback(object : CameraManager.TorchCallback() {
+            val cb = object : CameraManager.TorchCallback() {
                 override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
                     if (cameraId == torchCameraId || torchCameraId == null) {
                         torchEnabled = enabled
@@ -141,7 +156,9 @@ class SystemUiBridge(
                 override fun onTorchModeUnavailable(cameraId: String) {
                     if (cameraId == torchCameraId) torchEnabled = false
                 }
-            }, mainHandler)
+            }
+            torchCallback = cb
+            cm.registerTorchCallback(cb, mainHandler)
         }
     }
 
@@ -175,7 +192,9 @@ class SystemUiBridge(
         return torchEnabled
     }
 
-    fun discoverSystemUiGraph() {
+    fun discoverSystemUiGraph(force: Boolean = false) {
+        if (graphScannedOnce && !force) return
+        graphScannedOnce = true
         val report = StringBuilder()
         report.append("Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n")
         report.append("Fragment: ${fragment.javaClass.name}\n")
@@ -204,7 +223,7 @@ class SystemUiBridge(
                             value.javaClass.methods.firstOrNull { it.name == "getTileSpec" && it.parameterCount == 0 }
                                 ?.invoke(value)?.toString()
                         }.getOrNull()
-                        if (!spec.isNullOrBlank()) discoveredTiles[spec] = value
+                        if (!spec.isNullOrBlank()) discoveredTiles[spec] = java.lang.ref.WeakReference(value)
                     }
                     if (value is Collection<*> && value.size in 1..60) {
                         value.forEach { item ->
@@ -317,8 +336,8 @@ class SystemUiBridge(
                             runCatching {
                                 @Suppress("DEPRECATION")
                                 val ssid = wifiManager?.connectionInfo?.ssid?.replace("\"", "")
-                                if (ssid.isNullOrBlank() || ssid == "<unknown ssid>") rawSec ?: "On" else ssid
-                            }.getOrDefault(rawSec ?: "On")
+                                if (ssid.isNullOrBlank() || ssid == "<unknown ssid>") "On" else ssid
+                            }.getOrDefault("On")
                         } else "Off"
                     } else rawSec.orEmpty()
                     val active = if (isWifiAlias && rawLabel.equals("Internet", ignoreCase = true)) {
@@ -340,7 +359,7 @@ class SystemUiBridge(
                     runCatching {
                         @Suppress("DEPRECATION")
                         val raw = wifiManager?.connectionInfo?.ssid?.replace("\"", "")
-                        if (raw.isNullOrBlank() || raw == "<unknown ssid>") "Connected" else raw
+                        if (raw.isNullOrBlank() || raw == "<unknown ssid>") "On" else raw
                     }.getOrDefault("On")
                 } else "Off"
                 TileUiState(spec, friendly, ssid, active = enabled)
@@ -351,11 +370,17 @@ class SystemUiBridge(
                 TileUiState(spec, "Bluetooth", if (on) "On" else "Off", active = on)
             }
             s == "cell" -> {
-                val on = runCatching { Settings.Global.getInt(context.contentResolver, "mobile_data", 0) == 1 }.getOrDefault(false)
+                val on = runCatching {
+                    telephonyManager?.isDataEnabled
+                        ?: (Settings.Global.getInt(context.contentResolver, "mobile_data", 0) == 1)
+                }.getOrDefault(false)
                 val op = runCatching { telephonyManager?.networkOperatorName }.getOrNull().orEmpty()
                 TileUiState(spec, "Mobile data", if (on && op.isNotBlank()) op else if (on) "On" else "Off", active = on)
             }
-            s == "flashlight" -> TileUiState(spec, "Torch", if (torchEnabled) "On" else "Off", active = torchEnabled)
+            s == "flashlight" -> {
+                val on = isTorchCurrentlyOn()
+                TileUiState(spec, "Torch", if (on) "On" else "Off", active = on)
+            }
             s == "airplane" -> {
                 val on = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1 }.getOrDefault(false)
                 TileUiState(spec, "Aeroplane mode", if (on) "On" else "Off", active = on)
@@ -487,7 +512,9 @@ class SystemUiBridge(
                         context = context,
                         wifiManager = wifiManager,
                         accentColor = accent,
-                        onOpenWifiSettings = { collapsePanelsAndLaunch(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+                        hapticsEnabled = hapticsEnabled,
+                        onOpenWifiSettings = { collapsePanelsAndLaunch(Intent(Settings.ACTION_WIFI_SETTINGS)) },
+                        onStateChanged = { onTileStateChanged?.invoke("wifi") }
                     )
                     true
                 }.getOrDefault(false)
@@ -548,7 +575,8 @@ class SystemUiBridge(
         val tile = getTile(spec) ?: return false
         return runCatching {
             val m = tile.javaClass.methods.firstOrNull {
-                it.name == methodName && (it.parameterCount == 0 || it.parameterCount == 1)
+                it.name == methodName && (it.parameterCount == 0 ||
+                    (it.parameterCount == 1 && !it.parameterTypes[0].isPrimitive))
             } ?: return@runCatching false
             if (m.parameterCount == 0) m.invoke(tile) else m.invoke(tile, null)
             true
@@ -702,7 +730,11 @@ class SystemUiBridge(
                     flashlightController = SystemUiRegistry.flashlightControllerRef?.get(),
                     initialOn = isTorchCurrentlyOn(),
                     accentColor = accent,
-                    onStateChanged = { on -> torchEnabled = on }
+                    hapticsEnabled = hapticsEnabled,
+                    onStateChanged = { on ->
+                        torchEnabled = on
+                        onTileStateChanged?.invoke("flashlight")
+                    }
                 )
                 true
             }.getOrDefault(false)
@@ -748,7 +780,7 @@ class SystemUiBridge(
 
     private var lastBrightnessWriteMs = 0L
 
-    fun setBrightnessProgress(progress: Float) {
+    fun setBrightnessProgress(progress: Float, forceWrite: Boolean = false) {
         val linear = progress.coerceIn(0.01f, 1f).pow(2.2f).coerceIn(0.01f, 1f)
         runCatching {
             val dm = displayManager ?: return@runCatching
@@ -757,7 +789,7 @@ class SystemUiBridge(
             }?.invoke(dm, Display.DEFAULT_DISPLAY, linear)
         }
         val now = System.currentTimeMillis()
-        if (now - lastBrightnessWriteMs >= 45L) {
+        if (forceWrite || now - lastBrightnessWriteMs >= 45L) {
             lastBrightnessWriteMs = now
             runCatching {
                 val value = (linear * 255f).roundToInt().coerceIn(1, 255)
@@ -808,13 +840,28 @@ class SystemUiBridge(
 
     // ---- Active Media (MediaData pipeline + MediaSessionManager ALL users) ----
 
+    private var cachedMediaToken: android.media.session.MediaSession.Token? = null
+    private var cachedMediaController: MediaController? = null
+
+    private fun controllerForToken(tok: android.media.session.MediaSession.Token): MediaController? {
+        if (cachedMediaToken === tok && cachedMediaController != null) return cachedMediaController
+        return runCatching {
+            MediaController(context, tok).also {
+                cachedMediaToken = tok
+                cachedMediaController = it
+            }
+        }.getOrNull()
+    }
+
     fun getActiveMediaController(): MediaController? {
-        // 1) Token captured directly from SystemUI MediaDataManager
-        SystemUiRegistry.capturedMedia?.token?.let { tok ->
-            return runCatching { MediaController(context, tok) }.getOrNull()
+        // 1) Token captured directly from SystemUI MediaDataManager (return immediately if actively playing)
+        val capController = SystemUiRegistry.capturedMedia?.token?.let { controllerForToken(it) }
+        val capState = capController?.playbackState?.state
+        if (capState == PlaybackState.STATE_PLAYING || capState == PlaybackState.STATE_BUFFERING) {
+            return capController
         }
 
-        // 2) Privileged getActiveSessionsForUser(null, UserHandle.ALL)
+        // 2) Check live sessions across all users so a newer playing app always beats a stale paused token
         val forAll = runCatching {
             val msm = mediaSessionManager ?: return@runCatching null
             val m = msm.javaClass.methods.firstOrNull {
@@ -824,20 +871,39 @@ class SystemUiBridge(
             @Suppress("UNCHECKED_CAST")
             val list = m.invoke(msm, null, userAll) as? List<MediaController> ?: return@runCatching null
             lastMediaDebug = "allUsers=${list.size}"
-            list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: list.firstOrNull()
+            list.firstOrNull {
+                val st = it.playbackState?.state
+                st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
+            } ?: list.firstOrNull()
         }.onFailure {
             lastMediaDebug = "allUsersErr=${it.message}"
         }.getOrNull()
-        if (forAll != null) return forAll
+        if (forAll != null && (forAll.playbackState?.state == PlaybackState.STATE_PLAYING ||
+                forAll.playbackState?.state == PlaybackState.STATE_BUFFERING ||
+                capController == null)
+        ) {
+            return forAll
+        }
 
         // 3) Standard getActiveSessions(null)
-        return runCatching {
-            val sessions = mediaSessionManager?.getActiveSessions(null) ?: return null
+        val def = runCatching {
+            val sessions = mediaSessionManager?.getActiveSessions(null) ?: return@runCatching null
             lastMediaDebug = "defaultSessions=${sessions.size}"
-            sessions.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: sessions.firstOrNull()
+            sessions.firstOrNull {
+                val st = it.playbackState?.state
+                st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
+            } ?: sessions.firstOrNull()
         }.onFailure {
             lastMediaDebug = "defaultErr=${it.message}"
         }.getOrNull()
+        if (def != null && (def.playbackState?.state == PlaybackState.STATE_PLAYING ||
+                def.playbackState?.state == PlaybackState.STATE_BUFFERING ||
+                capController == null)
+        ) {
+            return def
+        }
+
+        return capController ?: forAll ?: def
     }
 
     fun readMediaState(): MediaUiState {
@@ -973,13 +1039,23 @@ class SystemUiBridge(
         launchIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC))
     }
 
-    private fun collapsePanelsOnly() {
-        runCatching {
+    private var cachedStatusBarSvc: Any? = null
+
+    private fun statusBarService(): Any? {
+        cachedStatusBarSvc?.let { return it }
+        return runCatching {
             val svcMgr = Class.forName("android.os.ServiceManager")
             val binder = svcMgr.getMethod("getService", String::class.java).invoke(null, "statusbar")
             val stub = Class.forName("com.android.internal.statusbar.IStatusBarService\$Stub")
-            val svc = stub.getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)
-            svc?.javaClass?.getMethod("collapsePanels")?.invoke(svc)
+            stub.getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)
+                ?.also { cachedStatusBarSvc = it }
+        }.getOrNull()
+    }
+
+    private fun collapsePanelsOnly() {
+        runCatching {
+            val svc = statusBarService() ?: return
+            svc.javaClass.getMethod("collapsePanels").invoke(svc)
         }
     }
 
@@ -993,13 +1069,14 @@ class SystemUiBridge(
             }
             context.sendBroadcast(i)
         }.onFailure {
-            launchIntent(Intent(Settings.ACTION_SOUND_SETTINGS))
+            collapsePanelsAndLaunch(Intent(Settings.ACTION_SOUND_SETTINGS))
         }
     }
 
-    fun openSettings() = launchIntent(Intent(Settings.ACTION_SETTINGS))
+    fun openSettings() = collapsePanelsAndLaunch(Intent(Settings.ACTION_SETTINGS))
 
     fun openCustomizerApp() {
+        collapsePanelsOnly()
         runCatching {
             val pm: PackageManager = context.packageManager
             val i = pm.getLaunchIntentForPackage("com.axionqs.bento")
@@ -1011,6 +1088,7 @@ class SystemUiBridge(
     }
 
     fun openTileEditorApp() {
+        collapsePanelsOnly()
         runCatching {
             val i = Intent().apply {
                 setClassName("com.axionqs.bento", "com.axionqs.bento.ui.TileEditorActivity")
@@ -1024,22 +1102,13 @@ class SystemUiBridge(
 
     fun openPowerMenu() {
         runCatching {
-            val svcMgr = Class.forName("android.os.ServiceManager")
-            val binder = svcMgr.getMethod("getService", String::class.java).invoke(null, "statusbar")
-            val stub = Class.forName("com.android.internal.statusbar.IStatusBarService\$Stub")
-            val svc = stub.getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)
-            svc?.javaClass?.getMethod("showPowerMenu")?.invoke(svc)
+            val svc = statusBarService() ?: return
+            svc.javaClass.getMethod("showPowerMenu").invoke(svc)
         }
     }
 
     private fun collapsePanelsAndLaunch(intent: Intent) {
-        runCatching {
-            val svcMgr = Class.forName("android.os.ServiceManager")
-            val binder = svcMgr.getMethod("getService", String::class.java).invoke(null, "statusbar")
-            val stub = Class.forName("com.android.internal.statusbar.IStatusBarService\$Stub")
-            val svc = stub.getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)
-            svc?.javaClass?.getMethod("collapsePanels")?.invoke(svc)
-        }
+        collapsePanelsOnly()
         launchIntent(intent)
     }
 

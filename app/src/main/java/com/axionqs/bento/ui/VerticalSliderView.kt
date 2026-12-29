@@ -6,10 +6,11 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Adaptive AxionOS / iOS-style capsule slider (Volume & Brightness).
@@ -73,7 +74,10 @@ class VerticalSliderView(
     var hapticsEnabled: Boolean = true
     var showPercentOnLarge: Boolean = false
     var onProgressChange: ((Float, Boolean) -> Unit)? = null
+    var onProgressCommit: ((Float) -> Unit)? = null
     var onIconTap: (() -> Unit)? = null
+    var isUserDragging: Boolean = false
+        private set
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = trackColor }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor }
@@ -84,6 +88,7 @@ class VerticalSliderView(
     private val clipPath = Path()
     private val rect = RectF()
     private val iconDrawable = BentoIconDrawable(icon, iconColorOnFill, density = context.resources.displayMetrics.density)
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     private var downX = 0f
     private var downY = 0f
@@ -129,7 +134,7 @@ class VerticalSliderView(
             iconDrawable.draw(canvas)
 
             if (showPercentOnLarge) {
-                val pct = "${(progress * 100).toInt()}%"
+                val pct = "${(progress * 100f).roundToInt()}%"
                 val tx = w - h * 0.55f
                 textPaint.color = if (fillRight >= tx) iconColorOnFill else iconColorOnTrack
                 canvas.drawText(pct, tx, iconCenterY + textPaint.textSize * 0.35f, textPaint)
@@ -140,9 +145,9 @@ class VerticalSliderView(
             if (fillTop < h) {
                 canvas.drawRect(0f, fillTop, w, h, fillPaint)
             }
-            val isSquare = abs(w - h) < minOf(w, h) * 0.2f
+            val isSmallSquare = abs(w - h) < minOf(w, h) * 0.2f && !showPercentOnLarge
             val iconCenterX = w / 2f
-            val iconCenterY = if (isSquare) {
+            val iconCenterY = if (isSmallSquare) {
                 h / 2f
             } else {
                 val iconBottomMargin = (minOf(w, h) - iconSize) / 2f
@@ -155,9 +160,9 @@ class VerticalSliderView(
             )
             iconDrawable.draw(canvas)
 
-            if (showPercentOnLarge && !isSquare) {
-                val pct = "${(progress * 100).toInt()}%"
-                val ty = iconCenterY - iconSize * 0.95f
+            if (showPercentOnLarge) {
+                val pct = "${(progress * 100f).roundToInt()}%"
+                val ty = (h * 0.24f).coerceAtLeast(textPaint.textSize + 8f)
                 textPaint.color = if (fillTop <= ty) iconColorOnFill else iconColorOnTrack
                 canvas.drawText(pct, iconCenterX, ty, textPaint)
             }
@@ -173,6 +178,8 @@ class VerticalSliderView(
                 downX = event.x
                 downY = event.y
                 dragging = false
+                isUserDragging = true
+                animate().cancel()
                 animate().scaleX(0.97f).scaleY(0.985f).setDuration(70L).start()
                 if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
                 parent?.requestDisallowInterceptTouchEvent(true)
@@ -180,31 +187,42 @@ class VerticalSliderView(
             }
             MotionEvent.ACTION_MOVE -> {
                 val delta = if (isHorizontal) abs(event.x - downX) else abs(event.y - downY)
-                if (!dragging && delta > 6f) dragging = true
+                if (!dragging && delta > touchSlop) dragging = true
                 if (dragging) updateFromTouch(event.x, event.y, true)
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                animate().cancel()
                 animate().scaleX(1f).scaleY(1f).setDuration(180L).start()
                 if (dragging) {
                     updateFromTouch(event.x, event.y, true)
+                    onProgressCommit?.invoke(progress)
                 } else {
-                    val onIconZone = if (isHorizontal) event.x < height * 0.85f else event.y > height * 0.65f
+                    val onIconZone = if (isHorizontal) {
+                        event.x <= height.coerceAtMost((width * 0.30f).toInt())
+                    } else {
+                        val iconZoneH = minOf(width.toFloat(), height * 0.24f).coerceAtLeast(iconSizePx * 1.4f)
+                        event.y >= height - iconZoneH
+                    }
                     if (onIconZone && onIconTap != null) {
                         onIconTap?.invoke()
                         if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
                     } else {
                         updateFromTouch(event.x, event.y, true)
+                        onProgressCommit?.invoke(progress)
                     }
                 }
                 dragging = false
+                isUserDragging = false
                 lastHapticStep = -1
                 parent?.requestDisallowInterceptTouchEvent(false)
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                animate().cancel()
                 animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
                 dragging = false
+                isUserDragging = false
                 lastHapticStep = -1
                 parent?.requestDisallowInterceptTouchEvent(false)
                 return true
@@ -223,7 +241,7 @@ class VerticalSliderView(
         onProgressChange?.invoke(p, fromUser)
 
         if (hapticsEnabled) {
-            val step = (p * 10).toInt()
+            val step = (p * 10f).toInt()
             if (step != lastHapticStep && (step == 0 || step == 10)) {
                 BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
             } else if (step != lastHapticStep && step == 5) {

@@ -53,15 +53,24 @@ object SystemUiRegistry {
     val stockMediaViews = java.util.concurrent.CopyOnWriteArrayList<WeakReference<View>>()
 
     @Volatile var capturedMedia: CapturedMedia? = null
+    @Volatile var capturedMediaKey: String? = null
     @Volatile var onMediaChanged: (() -> Unit)? = null
     @Volatile var appContext: Context? = null
 
-    val hookStatusLog = mutableListOf<String>()
+    val hookStatusLog: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
 
     fun registerStockMediaView(v: View?) {
         if (v == null) return
+        // Prune dead references safely (CopyOnWriteArrayList forbids iterator.remove())
+        val dead = stockMediaViews.filter { it.get() == null }
+        if (dead.isNotEmpty()) stockMediaViews.removeAll(dead)
         if (stockMediaViews.any { it.get() === v }) return
         stockMediaViews.add(WeakReference(v))
+    }
+
+    fun pruneStockMediaViews() {
+        val dead = stockMediaViews.filter { it.get() == null }
+        if (dead.isNotEmpty()) stockMediaViews.removeAll(dead)
     }
 
     fun install(lpparam: XC_LoadPackage.LoadPackageParam) {
@@ -117,6 +126,7 @@ object SystemUiRegistry {
         }
 
         // 5) Capture stock MediaCarouselController / MediaHierarchyManager views to hide duplicate floating player
+        // (Avoid blindly hiding every UniqueObjectHostView since SystemUI reuses it outside media.)
         listOf(
             "com.android.systemui.media.controls.ui.controller.MediaCarouselController",
             "com.android.systemui.media.controls.ui.controller.MediaHierarchyManager",
@@ -139,9 +149,6 @@ object SystemUiRegistry {
         hookConstructors(cl, "com.android.systemui.media.controls.ui.view.MediaScrollView") { obj ->
             if (obj is View) registerStockMediaView(obj)
         }
-        hookConstructors(cl, "com.android.systemui.util.animation.UniqueObjectHostView") { obj ->
-            if (obj is View) registerStockMediaView(obj)
-        }
 
         // 6) Capture real MediaData straight from SystemUI's Media pipeline (A14-A17)
         val mediaClasses = listOf(
@@ -156,15 +163,22 @@ object SystemUiRegistry {
         mediaClasses.forEach { clsName ->
             hookMethodAll(cl, clsName, "onMediaDataLoaded") { param ->
                 val data = param.args.firstOrNull { it != null && it.javaClass.name.contains("MediaData") }
-                if (data != null) captureFromMediaData(data)
+                val key = param.args.firstOrNull() as? String
+                if (data != null) captureFromMediaData(data, key)
             }
             hookMethodAll(cl, clsName, "bindPlayer") { param ->
                 val data = param.args.firstOrNull { it != null && it.javaClass.name.contains("MediaData") }
-                if (data != null) captureFromMediaData(data)
+                if (data != null) captureFromMediaData(data, null)
             }
-            hookMethodAll(cl, clsName, "onMediaDataRemoved") { _ ->
-                capturedMedia = null
-                onMediaChanged?.invoke()
+            hookMethodAll(cl, clsName, "onMediaDataRemoved") { param ->
+                val removedKey = param.args.firstOrNull() as? String
+                val curKey = capturedMediaKey
+                // Only clear if the removed session matches our currently captured session (or no key tracked)
+                if (removedKey == null || curKey == null || removedKey == curKey) {
+                    capturedMedia = null
+                    capturedMediaKey = null
+                    onMediaChanged?.invoke()
+                }
             }
         }
 
@@ -182,7 +196,7 @@ object SystemUiRegistry {
         }
     }
 
-    private fun captureFromMediaData(data: Any) {
+    private fun captureFromMediaData(data: Any, key: String?) {
         runCatching {
             val title = readString(data, "getSong", "song")
             val artist = readString(data, "getArtist", "artist")
@@ -193,7 +207,14 @@ object SystemUiRegistry {
             val artIcon = readFieldOrGetter(data, "getArtwork", "artwork") as? Icon
             val artBmp = artIcon?.let { iconToBitmap(it) }
 
+            // Avoid clobbering an actively playing track with a different paused track
+            val prev = capturedMedia
+            if (prev != null && prev.playing && !playing && prev.token != null && token != null && prev.token != token) {
+                return@runCatching
+            }
+
             capturedMedia = CapturedMedia(title, artist, playing, artBmp, token, clickIntent, pkg)
+            if (!key.isNullOrBlank()) capturedMediaKey = key
             onMediaChanged?.invoke()
         }.onFailure {
             XposedBridge.log("[AxionQsBento] MediaData capture error: ${it.message}")

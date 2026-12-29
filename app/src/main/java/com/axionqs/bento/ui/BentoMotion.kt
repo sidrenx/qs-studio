@@ -19,6 +19,8 @@ object BentoMotion {
 
     private val pressInterpolator = DecelerateInterpolator(1.8f)
     private val releaseInterpolator = OvershootInterpolator(2.6f)
+    private val popInterpolator = OvershootInterpolator(3.0f)
+    @Volatile private var cachedVibrator: Vibrator? = null
 
     enum class HapticKind {
         TAP,
@@ -75,22 +77,28 @@ object BentoMotion {
         }
     }
 
-    /** Triggers a crisp click pop animation right after a tap/toggle event. */
-    fun pulsePop(view: View, peakScale: Float = 1.05f) {
+    /** Triggers a crisp click pop animation right after a tap/toggle event without snapping back down. */
+    fun pulsePop(view: View, peakScale: Float = 1.045f) {
         view.animate().cancel()
-        view.scaleX = 0.93f
-        view.scaleY = 0.93f
         view.animate()
-            .scaleX(1f)
-            .scaleY(1f)
-            .setDuration(240L)
-            .setInterpolator(OvershootInterpolator(3.0f))
+            .scaleX(peakScale)
+            .scaleY(peakScale)
+            .setDuration(90L)
+            .setInterpolator(pressInterpolator)
+            .withEndAction {
+                view.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(190L)
+                    .setInterpolator(popInterpolator)
+                    .start()
+            }
             .start()
     }
 
     /**
-     * Plays crisp tactile haptic feedback using HapticFeedbackConstants plus a
-     * Vibrator.vibrate(VibrationEffect) fallback so ROM toggles never mute QS feel.
+     * Plays crisp single-shot tactile haptic feedback using HapticFeedbackConstants,
+     * falling back to Vibrator.vibrate(VibrationEffect) only when the view feedback fails.
      */
     fun performHaptic(view: View, kind: HapticKind) {
         val flag = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or
@@ -103,20 +111,20 @@ object BentoMotion {
             HapticKind.TAP -> if (Build.VERSION.SDK_INT >= 23) HapticFeedbackConstants.CONTEXT_CLICK else HapticFeedbackConstants.VIRTUAL_KEY
         }
         val ok = runCatching { view.performHapticFeedback(constant, flag) }.getOrDefault(false)
-        if (!ok || kind == HapticKind.TOGGLE_ON || kind == HapticKind.LONG_PRESS) {
+        if (!ok) {
             vibrateEffect(view.context, kind)
         }
     }
 
     private fun vibrateEffect(context: Context, kind: HapticKind) {
         runCatching {
-            val vib: Vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                vm?.defaultVibrator ?: return
+            val vib = cachedVibrator ?: (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.applicationContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator
             } else {
                 @Suppress("DEPRECATION")
-                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
-            }
+                context.applicationContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            })?.also { cachedVibrator = it } ?: return
             if (!vib.hasVibrator()) return
             val effect = when (kind) {
                 HapticKind.TICK -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)

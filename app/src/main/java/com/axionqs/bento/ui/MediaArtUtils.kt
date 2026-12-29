@@ -23,48 +23,90 @@ object MediaArtUtils {
         val vibrantColor: Int
     )
 
-    private var lastSourceId: Int = -1
-    private var lastWidth: Int = -1
-    private var lastHeight: Int = -1
-    private var lastTrimEnabled: Boolean = true
-    private var lastProcessed: ProcessedArt? = null
+    private data class CacheKey(
+        val idHash: Int,
+        val genId: Int,
+        val width: Int,
+        val height: Int,
+        val trim: Boolean,
+        val fallbackColor: Int
+    )
+
+    private val cache = object : LinkedHashMap<CacheKey, ProcessedArt>(6, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, ProcessedArt>?): Boolean =
+            size > 4
+    }
 
     fun process(bmp: Bitmap, trimLetterbox: Boolean, fallbackColor: Int = Color.parseColor("#1A2A33")): ProcessedArt {
-        val id = System.identityHashCode(bmp)
-        val gen = runCatching { bmp.generationId }.getOrDefault(id)
-        val cached = lastProcessed
-        if (cached != null && !cached.croppedThumb.isRecycled && !cached.softBackdrop.isRecycled &&
-            lastSourceId == gen && lastWidth == bmp.width && lastHeight == bmp.height &&
-            lastTrimEnabled == trimLetterbox
-        ) {
-            return cached
-        }
+        val safeFallback = ProcessedArt(
+            contentRect = Rect(0, 0, bmp.width.coerceAtLeast(1), bmp.height.coerceAtLeast(1)),
+            croppedThumb = bmp,
+            softBackdrop = bmp,
+            dominantColor = fallbackColor,
+            vibrantColor = Color.parseColor("#C95035")
+        )
+        if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return safeFallback
 
-        val contentRect = if (trimLetterbox) trimLetterboxRect(bmp) else Rect(0, 0, bmp.width, bmp.height)
-        val cw = contentRect.width().coerceAtLeast(1)
-        val ch = contentRect.height().coerceAtLeast(1)
+        return runCatching {
+            val idHash = System.identityHashCode(bmp)
+            val gen = runCatching { bmp.generationId }.getOrDefault(idHash)
+            val key = CacheKey(idHash, gen, bmp.width, bmp.height, trimLetterbox, fallbackColor)
 
-        // Safe cropped thumbnail bitmap (capped to 320px max side for crisp edge-to-edge art)
-        val scale = (320f / maxOf(cw, ch)).coerceAtMost(1f)
-        val tw = (cw * scale).roundToInt().coerceAtLeast(1)
-        val th = (ch * scale).roundToInt().coerceAtLeast(1)
-        val thumb = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
-        Canvas(thumb).drawBitmap(bmp, contentRect, Rect(0, 0, tw, th), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            synchronized(cache) {
+                cache[key]?.let { cached ->
+                    if (!cached.croppedThumb.isRecycled && !cached.softBackdrop.isRecycled) {
+                        return@runCatching cached
+                    }
+                }
+            }
 
-        // Silky-smooth soft backdrop via bilinear downscale (no RenderScript!)
-        val tiny = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
-        Canvas(tiny).drawBitmap(bmp, contentRect, Rect(0, 0, 20, 20), Paint(Paint.FILTER_BITMAP_FLAG))
+            // Software Canvas/getPixel crash on Bitmap.Config.HARDWARE (Android 8–17).
+            val readableBmp = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                bmp.config == Bitmap.Config.HARDWARE
+            ) {
+                bmp.copy(Bitmap.Config.ARGB_8888, false) ?: return@runCatching safeFallback
+            } else {
+                bmp
+            }
 
-        val domColor = extractDominantColor(tiny, fallbackColor)
-        val vibColor = extractVibrantColor(tiny, Color.parseColor("#C95035"))
+            try {
+                val contentRect = if (trimLetterbox) trimLetterboxRect(readableBmp) else Rect(0, 0, readableBmp.width, readableBmp.height)
+                val cw = contentRect.width().coerceAtLeast(1)
+                val ch = contentRect.height().coerceAtLeast(1)
 
-        val result = ProcessedArt(contentRect, thumb, tiny, domColor, vibColor)
-        lastSourceId = gen
-        lastWidth = bmp.width
-        lastHeight = bmp.height
-        lastTrimEnabled = trimLetterbox
-        lastProcessed = result
-        return result
+                // Safe cropped thumbnail bitmap (capped to 320px max side for crisp edge-to-edge art)
+                val scale = (320f / maxOf(cw, ch)).coerceAtMost(1f)
+                val tw = (cw * scale).roundToInt().coerceAtLeast(1)
+                val th = (ch * scale).roundToInt().coerceAtLeast(1)
+                val thumb = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+                Canvas(thumb).drawBitmap(
+                    readableBmp,
+                    contentRect,
+                    Rect(0, 0, tw, th),
+                    Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                )
+
+                // Silky-smooth soft backdrop via bilinear downscale (no RenderScript!)
+                val tiny = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
+                Canvas(tiny).drawBitmap(
+                    readableBmp,
+                    contentRect,
+                    Rect(0, 0, 20, 20),
+                    Paint(Paint.FILTER_BITMAP_FLAG)
+                )
+
+                val domColor = extractDominantColor(tiny, fallbackColor)
+                val vibColor = extractVibrantColor(tiny, Color.parseColor("#C95035"))
+
+                val result = ProcessedArt(contentRect, thumb, tiny, domColor, vibColor)
+                synchronized(cache) { cache[key] = result }
+                result
+            } finally {
+                if (readableBmp !== bmp && !readableBmp.isRecycled) {
+                    readableBmp.recycle()
+                }
+            }
+        }.getOrDefault(safeFallback)
     }
 
     /** Detects near-black letterbox/pillarbox borders (common in YouTube / YT Music thumbs). */
@@ -184,20 +226,26 @@ object MediaArtUtils {
     }
 
     fun computeCenterCropSrc(srcW: Int, srcH: Int, dstW: Float, dstH: Float, baseRect: Rect? = null): Rect {
+        val out = Rect()
+        computeCenterCropSrc(srcW, srcH, dstW, dstH, out, baseRect)
+        return out
+    }
+
+    fun computeCenterCropSrc(srcW: Int, srcH: Int, dstW: Float, dstH: Float, out: Rect, baseRect: Rect? = null) {
         val bx = baseRect?.left ?: 0
         val by = baseRect?.top ?: 0
         val bw = baseRect?.width()?.coerceAtLeast(1) ?: srcW.coerceAtLeast(1)
         val bh = baseRect?.height()?.coerceAtLeast(1) ?: srcH.coerceAtLeast(1)
         val viewRatio = dstW / dstH.coerceAtLeast(1f)
         val bmpRatio = bw.toFloat() / bh.toFloat()
-        return if (bmpRatio > viewRatio) {
+        if (bmpRatio > viewRatio) {
             val cropW = (bh * viewRatio).toInt().coerceAtLeast(1)
             val left = bx + (bw - cropW) / 2
-            Rect(left, by, left + cropW, by + bh)
+            out.set(left, by, left + cropW, by + bh)
         } else {
             val cropH = (bw / viewRatio).toInt().coerceAtLeast(1)
             val top = by + (bh - cropH) / 2
-            Rect(bx, top, bx + bw, top + cropH)
+            out.set(bx, top, bx + bw, top + cropH)
         }
     }
 }
