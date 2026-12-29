@@ -813,6 +813,14 @@ class SystemUiBridge(
         }
     }
 
+    fun isAutoBrightnessEnabled(): Boolean = runCatching {
+        Settings.System.getInt(
+            context.contentResolver,
+            Settings.System.SCREEN_BRIGHTNESS_MODE,
+            Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+        ) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+    }.getOrDefault(false)
+
     // ---- Media Volume ----
 
     fun getVolumeProgress(): Float {
@@ -821,6 +829,11 @@ class SystemUiBridge(
         val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
         if (cur > 0) lastNonZeroVolume = cur
         return (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+    }
+
+    fun isVolumeMuted(): Boolean {
+        val am = audioManager ?: return false
+        return runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) <= 0 }.getOrDefault(false)
     }
 
     fun setVolumeProgress(progress: Float) {
@@ -836,6 +849,54 @@ class SystemUiBridge(
         val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
         val next = if (cur > 0) 0 else lastNonZeroVolume.coerceAtLeast(1)
         runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0) }
+    }
+
+    // ---- Ringer Mode (AxionOS 2.8 3-way slider: 0=Silent, 1=Vibrate, 2=Ring) ----
+
+    fun getRingerModeIndex(): Int {
+        val am = audioManager ?: return 2
+        return runCatching {
+            when (am.ringerMode) {
+                AudioManager.RINGER_MODE_SILENT -> 0
+                AudioManager.RINGER_MODE_VIBRATE -> 1
+                else -> 2
+            }
+        }.getOrDefault(2)
+    }
+
+    fun isZenMuted(): Boolean {
+        val nm = notificationManager ?: return false
+        return runCatching {
+            val filter = nm.currentInterruptionFilter
+            filter == NotificationManager.INTERRUPTION_FILTER_NONE ||
+                filter == NotificationManager.INTERRUPTION_FILTER_ALARMS
+        }.getOrDefault(false)
+    }
+
+    fun setRingerModeIndex(index: Int) {
+        val am = audioManager ?: return
+        val target = when (index.coerceIn(0, 2)) {
+            0 -> AudioManager.RINGER_MODE_SILENT
+            1 -> AudioManager.RINGER_MODE_VIBRATE
+            else -> AudioManager.RINGER_MODE_NORMAL
+        }
+        val ok = runCatching {
+            am.ringerMode = target
+            true
+        }.getOrDefault(false)
+        if (!ok && target == AudioManager.RINGER_MODE_SILENT) {
+            runCatching { am.ringerMode = AudioManager.RINGER_MODE_VIBRATE }
+        }
+    }
+
+    fun openForegroundServicesDialog() {
+        // Fallback opens Running Services / App Info cleanly across ROMs if FgsManager is uncaptured
+        runCatching {
+            val i = Intent(Settings.ACTION_SETTINGS).apply {
+                putExtra(":settings:show_fragment", "com.android.settings.applications.RunningServices")
+            }
+            collapsePanelsAndLaunch(i)
+        }
     }
 
     // ---- Active Media (MediaData pipeline + MediaSessionManager ALL users) ----

@@ -51,6 +51,7 @@ class BentoQsView(
         private fun isChildControlDragging(): Boolean =
             volumeSliders.any { it.isUserDragging } ||
                 brightnessSliders.any { it.isUserDragging } ||
+                ringerSliders.any { it.isUserDragging } ||
                 mediaCards.any { it.isSeekDragging }
 
         override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
@@ -92,6 +93,9 @@ class BentoQsView(
     private val compactMedias = mutableListOf<CompactMediaView>()
     private val volumeSliders = mutableListOf<VerticalSliderView>()
     private val brightnessSliders = mutableListOf<VerticalSliderView>()
+    private val ringerSliders = mutableListOf<RingerSliderView>()
+    private val autoBrightControls = mutableListOf<Pair<View, BentoIconDrawable>>()
+    private val volMuteControls = mutableListOf<Pair<View, BentoIconDrawable>>()
     private var dateTextView: TextView? = null
     private val tileHolders = mutableListOf<TileHolder>()
 
@@ -148,9 +152,31 @@ class BentoQsView(
         return QsConfig.parseColorSafe(config.accentColor, Color.parseColor("#B7DEFA"))
     }
 
+    private fun resolveInactiveSurface(): Int =
+        QsConfig.resolveGlassSurface(context, config.inactiveSurfaceColor, config.tileBgAlpha, config.useAxionGlassTint)
+
     private fun applyPanelBackground() {
         val base = QsConfig.parseColorSafe(config.panelTintColor, Color.parseColor("#0C181D"))
         setBackgroundColor(QsConfig.applyAlpha(base, config.panelTintAlpha))
+    }
+
+    private fun openExpandedMediaPopup(accent: Int, activeIcon: Int) {
+        SystemUiDialogs.showExpandedMediaDialog(
+            context = context,
+            readMedia = { bridge.readMediaState() },
+            readVolume = { bridge.getVolumeProgress() },
+            onVolumeChange = { bridge.setVolumeProgress(it) },
+            onPrev = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) },
+            onPlayPause = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) },
+            onNext = { bridge.mediaNext(); postDelayed({ refreshMedia() }, 200) },
+            onSeekTo = { pos -> bridge.seekMedia(pos); postDelayed({ refreshMedia() }, 180) },
+            onOutput = { bridge.openMediaOutput() },
+            onOpenApp = { bridge.openMediaApp() },
+            accentColor = accent,
+            activeIconColor = activeIcon,
+            trimLetterbox = config.mediaTrimLetterbox,
+            hapticsEnabled = config.sliderHaptics
+        )
     }
 
     private fun rebuildLayout(totalWidthPx: Int) {
@@ -160,6 +186,9 @@ class BentoQsView(
         compactMedias.clear()
         volumeSliders.clear()
         brightnessSliders.clear()
+        ringerSliders.clear()
+        autoBrightControls.clear()
+        volMuteControls.clear()
         dateTextView = null
 
         val padH = dp(config.outerPaddingH)
@@ -178,9 +207,9 @@ class BentoQsView(
         val accent = resolveAccentColor()
         val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
         val surfaceBase = QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1A2328"))
-        val inactiveSurface = QsConfig.applyAlpha(surfaceBase, config.tileBgAlpha)
-        val mediaSurface = QsConfig.applyAlpha(surfaceBase, config.mediaBgAlpha)
-        val sliderTrack = QsConfig.applyAlpha(
+        val inactiveSurface = resolveInactiveSurface()
+        val mediaSurface = if (config.useAxionGlassTint) inactiveSurface else QsConfig.applyAlpha(surfaceBase, config.mediaBgAlpha)
+        val sliderTrack = if (config.useAxionGlassTint && config.sliderStyle == 1) inactiveSurface else QsConfig.applyAlpha(
             QsConfig.parseColorSafe(config.sliderTrackColor, Color.parseColor("#10171B")),
             config.sliderTrackAlpha
         )
@@ -263,7 +292,7 @@ class BentoQsView(
         val rowHeights = IntArray(packed.totalRows) { r ->
             val overlapping = packed.placements.filter { it.row <= r && r < it.row + it.rowSpan }
             val hasCircle = overlapping.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 }
-            val hasPill = overlapping.any { !it.item.isWidget && it.colSpan >= 2 && it.rowSpan == 1 }
+            val hasPill = overlapping.any { (!it.item.isWidget || it.item.isRinger) && it.colSpan >= 2 && it.rowSpan == 1 }
             val hasMedia2x2 = overlapping.any { it.item.isMedia && it.rowSpan >= 2 }
             val hasSlider1x2 = overlapping.any { it.item.isSlider && it.rowSpan >= 2 }
             when {
@@ -303,6 +332,14 @@ class BentoQsView(
 
             when {
                 item.isMedia -> {
+                    val tapAction: () -> Unit = {
+                        if (config.mediaPopupOnLongPress) bridge.openMediaApp()
+                        else openExpandedMediaPopup(accent, activeIcon)
+                    }
+                    val longAction: () -> Unit = {
+                        if (config.mediaPopupOnLongPress) openExpandedMediaPopup(accent, activeIcon)
+                        else bridge.openMediaApp()
+                    }
                     if (p.colSpan >= 2 && p.rowSpan >= 2) {
                         val mc = MediaCardView(context).apply {
                             cornerRadiusPx = dpF(config.mediaRadius)
@@ -322,7 +359,8 @@ class BentoQsView(
                             onNextClick = { bridge.mediaNext(); postDelayed({ refreshMedia() }, 200) }
                             onSeekTo = { pos -> bridge.seekMedia(pos); postDelayed({ refreshMedia() }, 180) }
                             onOutputClick = { bridge.openMediaOutput() }
-                            onCardClick = { bridge.openMediaApp() }
+                            onCardClick = tapAction
+                            onCardLongClick = longAction
                         }
                         mediaCards.add(mc)
                         view = mc
@@ -337,7 +375,8 @@ class BentoQsView(
                             onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
                             onPlayPauseClick = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) }
                             onNextClick = { bridge.mediaNext(); postDelayed({ refreshMedia() }, 200) }
-                            onCardClick = { bridge.openMediaApp() }
+                            onCardClick = tapAction
+                            onCardLongClick = longAction
                         }
                         compactMedias.add(cm)
                         view = cm
@@ -349,6 +388,7 @@ class BentoQsView(
                     val isVol = item.isVolume
                     val sl = VerticalSliderView(context, if (isVol) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS).apply {
                         cornerRadiusPx = dpF(config.sliderRadius)
+                        sliderStyle = config.sliderStyle
                         trackColor = sliderTrack
                         fillColor = accent
                         iconColorOnFill = activeIcon
@@ -371,6 +411,7 @@ class BentoQsView(
                                 postDelayed({ refreshSliders() }, 60)
                             } else {
                                 bridge.toggleAutoBrightness()
+                                postDelayed({ refreshControls() }, 60)
                             }
                         }
                     }
@@ -383,6 +424,56 @@ class BentoQsView(
                         leftMargin = left + offsetX
                         topMargin = top
                     }
+                }
+
+                item.isRinger -> {
+                    val rs = RingerSliderView(context).apply {
+                        surfaceColor = inactiveSurface
+                        activeColor = accent
+                        activeIconColor = activeIcon
+                        inactiveIconColor = primaryText
+                        cornerRadiusPx = dpF(config.pillRadius)
+                        hapticsEnabled = config.sliderHaptics
+                        setModeImmediate(bridge.getRingerModeIndex())
+                        zenMuted = bridge.isZenMuted()
+                        onModeSelected = { idx ->
+                            bridge.setRingerModeIndex(idx)
+                            postDelayed({ refreshControls() }, 120)
+                        }
+                    }
+                    ringerSliders.add(rs)
+                    view = rs
+                    lp = LayoutParams(boxW, boxH).apply { leftMargin = left; topMargin = top }
+                }
+
+                item.isAutoBrightness || item.isVolumeMute -> {
+                    val isAuto = item.isAutoBrightness
+                    val isSingleCircle = p.colSpan == 1 && p.rowSpan == 1
+                    val actualW = if (isSingleCircle) tileW else boxW
+                    val actualH = if (isSingleCircle && config.tileSquareLock) tileW else boxH
+                    val offX = (boxW - actualW) / 2
+                    val offY = (boxH - actualH) / 2
+                    val radius = dpF(config.tileRadius).coerceAtMost(minOf(actualW, actualH) / 2f)
+                    val iconSize = dp(config.tileIconSize).coerceAtMost(minOf(actualW, actualH) - dp(12))
+                    val drawable = BentoIconDrawable.forContext(
+                        context,
+                        if (isAuto) BentoIcon.AUTO_BRIGHTNESS else BentoIcon.VOLUME_MUTE,
+                        primaryText
+                    )
+                    val btn = FrameLayout(context).apply {
+                        background = makeRipple(inactiveSurface, radius)
+                        BentoMotion.attachAxionPress(this, 0.90f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+                        setOnClickListener {
+                            BentoMotion.pulsePop(this)
+                            if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                            if (isAuto) bridge.toggleAutoBrightness() else bridge.toggleVolumeMute()
+                            postDelayed({ refreshControls(); refreshSliders() }, 90)
+                        }
+                    }
+                    btn.addView(ImageView(context).apply { setImageDrawable(drawable) }, LayoutParams(iconSize, iconSize, Gravity.CENTER))
+                    if (isAuto) autoBrightControls.add(btn to drawable) else volMuteControls.add(btn to drawable)
+                    view = btn
+                    lp = LayoutParams(actualW, actualH).apply { leftMargin = left + offX; topMargin = top + offY }
                 }
 
                 else -> {
@@ -439,7 +530,7 @@ class BentoQsView(
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 background = makeRipple(inactiveSurface, radius)
-                BentoMotion.attachSpringPress(this, 0.90f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+                BentoMotion.attachAxionPress(this, 0.90f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 setOnClickListener {
                     BentoMotion.pulsePop(this)
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
@@ -480,7 +571,7 @@ class BentoQsView(
                 val padStart = ((hPx - badgeSize) / 2).coerceAtLeast(dp(8))
                 setPadding(padStart, 0, dp(14), 0)
                 background = makeRipple(inactiveSurface, radius)
-                BentoMotion.attachSpringPress(this, 0.95f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+                BentoMotion.attachAxionPress(this, 0.95f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 setOnClickListener {
                     BentoMotion.pulsePop(this)
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
@@ -495,7 +586,7 @@ class BentoQsView(
             }
             val badge = FrameLayout(context).apply {
                 background = makeRipple(accent, badgeSize / 2f)
-                BentoMotion.attachSpringPress(this, 0.86f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+                BentoMotion.attachAxionPress(this, 0.86f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 setOnClickListener {
                     BentoMotion.pulsePop(this)
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
@@ -549,7 +640,7 @@ class BentoQsView(
             val pad = dp(if (isBigCard) 16 else 10)
             setPadding(pad, pad, pad, pad)
             background = makeRipple(inactiveSurface, radius)
-            BentoMotion.attachSpringPress(this, 0.94f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+            BentoMotion.attachAxionPress(this, 0.94f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
             setOnClickListener {
                 BentoMotion.pulsePop(this)
                 if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
@@ -565,7 +656,7 @@ class BentoQsView(
         }
         val badge = FrameLayout(context).apply {
             background = makeRipple(accent, badgeSize / 2f)
-            BentoMotion.attachSpringPress(this, 0.86f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+            BentoMotion.attachAxionPress(this, 0.86f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
             setOnClickListener {
                 BentoMotion.pulsePop(this)
                 if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
@@ -615,7 +706,7 @@ class BentoQsView(
     ): View {
         val container = FrameLayout(context).apply {
             background = makeRipple(bgColor, radiusPx.coerceAtMost(sizePx / 2f))
-            BentoMotion.attachSpringPress(this, 0.88f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+            BentoMotion.attachAxionPress(this, 0.88f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
             setOnClickListener {
                 BentoMotion.pulsePop(this)
                 if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
@@ -635,13 +726,15 @@ class BentoQsView(
             val menu = PopupMenu(context, anchor)
             menu.menu.add(0, 1, 0, "Edit Tiles & Layout")
             menu.menu.add(0, 2, 1, "Customize Sizes & Colors")
-            menu.menu.add(0, 3, 2, "Switch to Stock QS")
-            menu.menu.add(0, 4, 3, "Power Menu")
-            menu.menu.add(0, 5, 4, "Refresh Tiles")
+            menu.menu.add(0, 6, 2, "Running Services")
+            menu.menu.add(0, 3, 3, "Switch to Stock QS")
+            menu.menu.add(0, 4, 4, "Power Menu")
+            menu.menu.add(0, 5, 5, "Refresh Tiles")
             menu.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     1 -> onRequestEditMode()
                     2 -> bridge.openCustomizerApp()
+                    6 -> bridge.openForegroundServicesDialog()
                     3 -> onRequestToggleStock()
                     4 -> bridge.openPowerMenu()
                     5 -> { bridge.discoverSystemUiGraph(force = true); refreshAllStates() }
@@ -659,8 +752,40 @@ class BentoQsView(
         }
         dateTextView?.text = if (config.showHeaderDate) formatToday() else ""
         tileHolders.forEach { applyTileState(it, bridge.readTileState(it.spec)) }
+        refreshControls()
         refreshSliders()
         refreshMedia()
+    }
+
+    private fun refreshControls() {
+        val accent = resolveAccentColor()
+        val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
+        val inactiveSurface = resolveInactiveSurface()
+        val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
+
+        val rm = bridge.getRingerModeIndex()
+        val zen = bridge.isZenMuted()
+        ringerSliders.forEach { it.ringerModeIndex = rm; it.zenMuted = zen }
+
+        val autoOn = bridge.isAutoBrightnessEnabled()
+        autoBrightControls.forEach { (v, dr) ->
+            val r = dpF(config.tileRadius).coerceAtMost(minOf(v.width.takeIf { it > 0 } ?: dp(68), v.height.takeIf { it > 0 } ?: dp(68)) / 2f)
+            val bg = if (autoOn) accent else inactiveSurface
+            v.background = makeRipple(bg, r)
+            dr.iconTint = if (autoOn) activeIcon else primaryText
+            dr.cutoutColor = bg
+            dr.invalidateSelf()
+        }
+
+        val muted = bridge.isVolumeMuted()
+        volMuteControls.forEach { (v, dr) ->
+            val r = dpF(config.tileRadius).coerceAtMost(minOf(v.width.takeIf { it > 0 } ?: dp(68), v.height.takeIf { it > 0 } ?: dp(68)) / 2f)
+            val bg = if (muted) accent else inactiveSurface
+            v.background = makeRipple(bg, r)
+            dr.iconTint = if (muted) activeIcon else primaryText
+            dr.cutoutColor = bg
+            dr.invalidateSelf()
+        }
     }
 
     private val tmpLoc = IntArray(2)
@@ -727,10 +852,7 @@ class BentoQsView(
     private fun applyTileState(holder: TileHolder, state: TileUiState) {
         val accent = resolveAccentColor()
         val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
-        val inactiveSurface = QsConfig.applyAlpha(
-            QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1A2328")),
-            config.tileBgAlpha
-        )
+        val inactiveSurface = resolveInactiveSurface()
         val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
 
         if (holder.badge != null) {
@@ -764,6 +886,7 @@ class BentoQsView(
     }
 
     fun refreshMedia() {
+        if (!isShown) return
         applyMediaState(bridge.readMediaState())
     }
 

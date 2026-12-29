@@ -20,7 +20,8 @@ enum class BentoIcon {
     HOTSPOT, LOCATION, BATTERY, SCREEN_RECORD, NIGHT_LIGHT, EXTRA_DIM,
     CAST, QUICK_SHARE, ALARM, AUTO_BRIGHTNESS, CAMERA, MIC,
     SOUND, MESSAGE_ENHANCE, SONG_SEARCH, DATA_SAVER, SYNC, HOME_CONTROLS, WALLET,
-    VOLUME, BRIGHTNESS, MUSIC, PHONE_DEVICE, PREV, PLAY, PAUSE, NEXT,
+    VOLUME, VOLUME_MUTE, BRIGHTNESS, MUSIC, PHONE_DEVICE, PREV, PLAY, PAUSE, NEXT,
+    VIBRATE, SILENT, EXPAND,
     EDIT, SETTINGS, MORE, QR, DOLBY, GRID
 }
 
@@ -415,6 +416,51 @@ class BentoIconDrawable(
                 path.lineTo(11.6f, 8.7f)
                 path.close()
                 canvas.drawPath(path, fillPaint)
+            }
+
+            BentoIcon.VOLUME_MUTE -> {
+                path.reset()
+                path.moveTo(4f, 9.2f); path.lineTo(7.8f, 9.2f)
+                path.lineTo(12.2f, 5.5f); path.lineTo(12.2f, 18.5f)
+                path.lineTo(7.8f, 14.8f); path.lineTo(4f, 14.8f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+                canvas.drawLine(15.2f, 9.5f, 20.2f, 14.5f, strokePaint)
+                canvas.drawLine(20.2f, 9.5f, 15.2f, 14.5f, strokePaint)
+            }
+
+            BentoIcon.VIBRATE -> {
+                rect.set(8.2f, 4.5f, 15.8f, 19.5f)
+                canvas.drawRoundRect(rect, 1.8f, 1.8f, strokePaint)
+                path.reset()
+                path.moveTo(5.2f, 8.2f); path.lineTo(3.6f, 10.6f); path.lineTo(5.2f, 13.0f); path.lineTo(3.6f, 15.4f)
+                path.moveTo(18.8f, 8.2f); path.lineTo(20.4f, 10.6f); path.lineTo(18.8f, 13.0f); path.lineTo(20.4f, 15.4f)
+                canvas.drawPath(path, strokePaint)
+            }
+
+            BentoIcon.SILENT -> {
+                path.reset()
+                path.moveTo(6.5f, 15.8f)
+                path.lineTo(6.5f, 11.2f)
+                path.cubicTo(6.5f, 7.8f, 8.8f, 5.4f, 12f, 5.4f)
+                path.cubicTo(15.2f, 5.4f, 17.5f, 7.8f, 17.5f, 11.2f)
+                path.lineTo(17.5f, 15.8f)
+                path.lineTo(19.2f, 17.4f)
+                path.lineTo(4.8f, 17.4f)
+                path.close()
+                canvas.drawPath(path, strokePaint)
+                rect.set(9.8f, 16.4f, 14.2f, 20.6f)
+                canvas.drawArc(rect, 0f, 180f, false, strokePaint)
+                canvas.drawLine(4.5f, 4.5f, 19.5f, 19.5f, strokePaint)
+            }
+
+            BentoIcon.EXPAND -> {
+                path.reset()
+                path.moveTo(14.5f, 5f); path.lineTo(19f, 5f); path.lineTo(19f, 9.5f)
+                path.moveTo(19f, 5f); path.lineTo(13.5f, 10.5f)
+                path.moveTo(9.5f, 19f); path.lineTo(5f, 19f); path.lineTo(5f, 14.5f)
+                path.moveTo(5f, 19f); path.lineTo(10.5f, 13.5f)
+                canvas.drawPath(path, strokePaint)
             }
 
             BentoIcon.SOUND -> {

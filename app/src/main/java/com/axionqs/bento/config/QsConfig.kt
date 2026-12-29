@@ -41,10 +41,11 @@ data class QsConfig(
 
     // 2x2 Media Card
     val showMediaCard: Boolean = true,
-    val mediaStyle: Int = 0,          // 0=Showcase, 1=Split Banner, 2=Minimal Glass, 3=Vinyl Disc, 4=Ambient Glow
+    val mediaStyle: Int = 0,          // 0=Pixel Squiggly, 1=Showcase, 2=Split Banner, 3=Minimal Glass, 4=Vinyl Disc, 5=Ambient Glow
     val mediaArtDim: Int = 42,        // 0..90% backdrop dim/scrim strength
     val mediaShowSeekBar: Boolean = true,
     val mediaTrimLetterbox: Boolean = true, // auto-crop baked-in black bars on YT/YT Music thumbs
+    val mediaPopupOnLongPress: Boolean = true, // true=long-press opens expanded popup, false=single-tap opens popup (Axion 2.9)
     val mediaHeight: Int = 167,       // dp (= pillHeight * 2 + gapV)
     val mediaRadius: Int = 28,        // dp
     val mediaPadding: Int = 16,       // dp
@@ -61,11 +62,13 @@ data class QsConfig(
 
     // 1x2 Vertical Capsule Sliders (Volume & Brightness)
     val showVerticalSliders: Boolean = true,
+    val sliderStyle: Int = 0,         // 0=Capsule (Platform), 1=M3 Expressive (Axion 2.8 segmented track + thumb)
     val sliderWidthPercent: Int = 78, // sleek AxionOS 2.8 capsule width
     val sliderHeight: Int = 175,      // dp (aligns with 2x2 circle grid)
     val sliderRadius: Int = 999,      // dp (999 = capsule)
     val sliderIconSize: Int = 21,     // dp
     val sliderHaptics: Boolean = true,
+    val areaPressScale: Boolean = true, // Axion 2.8 area-interpolated press scale (0.92..0.98)
     val sliderTrackAlpha: Int = 225,  // 0..255
 
     // 1x1 Icon Tiles
@@ -79,6 +82,7 @@ data class QsConfig(
 
     // Colors
     val useMonetAccent: Boolean = false,
+    val useAxionGlassTint: Boolean = false, // Axion 2.8 lStar 6/98 @ 52% glass tint (accent2 fallback when blur off)
     val accentColor: String = "#B7DEFA",
     val activeIconColor: String = "#0E1A22",
     val inactiveSurfaceColor: String = "#1A2328",
@@ -130,6 +134,7 @@ data class QsConfig(
         put("mediaArtDim", mediaArtDim)
         put("mediaShowSeekBar", mediaShowSeekBar)
         put("mediaTrimLetterbox", mediaTrimLetterbox)
+        put("mediaPopupOnLongPress", mediaPopupOnLongPress)
         put("mediaHeight", mediaHeight)
         put("mediaRadius", mediaRadius)
         put("mediaPadding", mediaPadding)
@@ -144,11 +149,13 @@ data class QsConfig(
         put("pillShowSubtitle", pillShowSubtitle)
 
         put("showVerticalSliders", showVerticalSliders)
+        put("sliderStyle", sliderStyle)
         put("sliderWidthPercent", sliderWidthPercent)
         put("sliderHeight", sliderHeight)
         put("sliderRadius", sliderRadius)
         put("sliderIconSize", sliderIconSize)
         put("sliderHaptics", sliderHaptics)
+        put("areaPressScale", areaPressScale)
         put("sliderTrackAlpha", sliderTrackAlpha)
 
         put("tileSquareLock", tileSquareLock)
@@ -160,6 +167,7 @@ data class QsConfig(
         put("tileBgAlpha", tileBgAlpha)
 
         put("useMonetAccent", useMonetAccent)
+        put("useAxionGlassTint", useAxionGlassTint)
         put("accentColor", accentColor)
         put("activeIconColor", activeIconColor)
         put("inactiveSurfaceColor", inactiveSurfaceColor)
@@ -233,6 +241,7 @@ data class QsConfig(
                     mediaArtDim = j.optInt("mediaArtDim", d.mediaArtDim).coerceIn(0, 90),
                     mediaShowSeekBar = j.optBoolean("mediaShowSeekBar", d.mediaShowSeekBar),
                     mediaTrimLetterbox = j.optBoolean("mediaTrimLetterbox", d.mediaTrimLetterbox),
+                    mediaPopupOnLongPress = j.optBoolean("mediaPopupOnLongPress", d.mediaPopupOnLongPress),
                     mediaHeight = j.optInt("mediaHeight", d.mediaHeight).coerceIn(120, 260),
                     mediaRadius = j.optInt("mediaRadius", d.mediaRadius).coerceIn(0, 80),
                     mediaPadding = j.optInt("mediaPadding", d.mediaPadding).coerceIn(8, 30),
@@ -247,11 +256,13 @@ data class QsConfig(
                     pillShowSubtitle = j.optBoolean("pillShowSubtitle", d.pillShowSubtitle),
 
                     showVerticalSliders = j.optBoolean("showVerticalSliders", d.showVerticalSliders),
+                    sliderStyle = j.optInt("sliderStyle", d.sliderStyle).coerceIn(0, 1),
                     sliderWidthPercent = j.optInt("sliderWidthPercent", d.sliderWidthPercent).coerceIn(55, 100),
                     sliderHeight = j.optInt("sliderHeight", d.sliderHeight).coerceIn(120, 280),
                     sliderRadius = j.optInt("sliderRadius", d.sliderRadius).coerceIn(0, 999),
                     sliderIconSize = j.optInt("sliderIconSize", d.sliderIconSize).coerceIn(14, 34),
                     sliderHaptics = j.optBoolean("sliderHaptics", d.sliderHaptics),
+                    areaPressScale = j.optBoolean("areaPressScale", d.areaPressScale),
                     sliderTrackAlpha = j.optInt("sliderTrackAlpha", d.sliderTrackAlpha).coerceIn(40, 255),
 
                     tileSquareLock = j.optBoolean("tileSquareLock", d.tileSquareLock),
@@ -263,6 +274,7 @@ data class QsConfig(
                     tileBgAlpha = j.optInt("tileBgAlpha", d.tileBgAlpha).coerceIn(40, 255),
 
                     useMonetAccent = j.optBoolean("useMonetAccent", d.useMonetAccent),
+                    useAxionGlassTint = j.optBoolean("useAxionGlassTint", d.useAxionGlassTint),
                     accentColor = validHex(j.optString("accentColor", d.accentColor), d.accentColor),
                     activeIconColor = validHex(j.optString("activeIconColor", d.activeIconColor), d.activeIconColor),
                     inactiveSurfaceColor = validHex(j.optString("inactiveSurfaceColor", d.inactiveSurfaceColor), d.inactiveSurfaceColor),
@@ -288,6 +300,47 @@ data class QsConfig(
         fun applyAlpha(color: Int, alpha: Int): Int =
             Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
 
+        fun isWindowBlurEnabled(context: android.content.Context): Boolean {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return false
+            return runCatching {
+                context.getSystemService(android.view.WindowManager::class.java)?.isCrossWindowBlurEnabled == true
+            }.getOrDefault(false)
+        }
+
+        fun isDarkUi(context: android.content.Context): Boolean {
+            val mode = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+            return mode != android.content.res.Configuration.UI_MODE_NIGHT_NO
+        }
+
+        /**
+         * Resolves AxionOS 2.8 surfaceEffect1 (lStar 6/98 @ 52% alpha when blur ON)
+         * or system_accent2_800/50 fallback when blur is OFF.
+         */
+        fun resolveGlassSurface(context: android.content.Context, fallbackHex: String, fallbackAlpha: Int, useAxionGlass: Boolean): Int {
+            if (!useAxionGlass) {
+                return applyAlpha(parseColorSafe(fallbackHex, Color.parseColor("#1A2328")), fallbackAlpha)
+            }
+            val dark = isDarkUi(context)
+            val blurOn = isWindowBlurEnabled(context)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                val color = runCatching {
+                    if (blurOn) {
+                        context.getColor(if (dark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50)
+                    } else {
+                        context.getColor(if (dark) android.R.color.system_accent2_800 else android.R.color.system_accent2_50)
+                    }
+                }.getOrNull()
+                if (color != null) {
+                    return applyAlpha(color, if (blurOn) 0x8A else 235)
+                }
+            }
+            return if (blurOn) {
+                applyAlpha(Color.parseColor(if (dark) "#0E1113" else "#F7F9FA"), 0x8A)
+            } else {
+                applyAlpha(Color.parseColor(if (dark) "#23323B" else "#E6EEF2"), 235)
+            }
+        }
+
         val mediaStyleNames: List<String> = listOf(
             "Pixel Squiggly",
             "Showcase",
@@ -297,8 +350,23 @@ data class QsConfig(
             "Ambient Glow"
         )
 
+        val sliderStyleNames: List<String> = listOf(
+            "Capsule",
+            "M3 Expressive"
+        )
+
         val presets: List<Pair<String, QsConfig>> = listOf(
             "AxionOS 2.8" to QsConfig(),
+            "Axion 2.8 Glass" to QsConfig(
+                outerPaddingH = 22, gapH = 22, gapV = 22,
+                headerBtnSize = 36, headerBtnRadius = 999,
+                mediaHeight = 166, mediaRadius = 28, mediaPadding = 16,
+                pillHeight = 72, pillRadius = 999, pillBadgeSize = 48, pillIconSize = 24,
+                sliderStyle = 1, sliderWidthPercent = 82, sliderHeight = 166, sliderRadius = 24,
+                tileSquareLock = true, tileHeight = 72, tileWidthPercent = 96, tileRadius = 999, tileIconSize = 24,
+                useMonetAccent = true, useAxionGlassTint = true, areaPressScale = true,
+                qqsTileHeight = 64
+            ),
             "Compact" to QsConfig(
                 outerPaddingH = 14, gapH = 10, gapV = 10,
                 mediaHeight = 160, mediaRadius = 24,

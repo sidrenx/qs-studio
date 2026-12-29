@@ -19,8 +19,11 @@ data class BentoItem(
     val isMedia: Boolean get() = id == ID_MEDIA
     val isVolume: Boolean get() = id == ID_VOLUME
     val isBrightness: Boolean get() = id == ID_BRIGHTNESS
+    val isRinger: Boolean get() = id == ID_RINGER
+    val isAutoBrightness: Boolean get() = id == ID_AUTO_BRIGHTNESS
+    val isVolumeMute: Boolean get() = id == ID_VOLUME_MUTE
     val isSlider: Boolean get() = isVolume || isBrightness
-    val isWidget: Boolean get() = isMedia || isSlider
+    val isWidget: Boolean get() = isMedia || isSlider || isRinger || isAutoBrightness || isVolumeMute
 
     fun normalized(maxCols: Int = 4): BentoItem = copy(
         colSpan = colSpan.coerceIn(1, maxCols),
@@ -37,6 +40,9 @@ data class BentoItem(
         const val ID_MEDIA = "media"
         const val ID_VOLUME = "slider_volume"
         const val ID_BRIGHTNESS = "slider_brightness"
+        const val ID_RINGER = "control:ringer"
+        const val ID_AUTO_BRIGHTNESS = "control:auto_brightness"
+        const val ID_VOLUME_MUTE = "control:volume_mute"
 
         fun fromJson(obj: JSONObject): BentoItem? {
             val id = obj.optString("id", "").trim()
@@ -52,6 +58,12 @@ data class BentoItem(
             )
             item.isSlider -> listOf(
                 1 to 1, 2 to 1, 1 to 2, 2 to 2, 4 to 1
+            )
+            item.isRinger -> listOf(
+                2 to 1, 3 to 1, 4 to 1
+            )
+            item.isAutoBrightness || item.isVolumeMute -> listOf(
+                1 to 1, 2 to 1
             )
             else -> listOf(
                 1 to 1, 2 to 1, 1 to 2, 2 to 2
@@ -77,6 +89,9 @@ data class BentoItem(
                 ID_MEDIA -> "Media Player"
                 ID_VOLUME -> "Volume Slider"
                 ID_BRIGHTNESS -> "Brightness Slider"
+                ID_RINGER -> "Ringer Mode"
+                ID_AUTO_BRIGHTNESS -> "Auto Brightness"
+                ID_VOLUME_MUTE -> "Volume Mute"
                 "wifi" -> "Wi-Fi"
                 "internet" -> "Internet"
                 "bt", "bluetooth" -> "Bluetooth"

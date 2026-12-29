@@ -73,21 +73,31 @@ class VerticalSliderView(
 
     var hapticsEnabled: Boolean = true
     var showPercentOnLarge: Boolean = false
+    var sliderStyle: Int = 0 // 0=Capsule (Platform), 1=M3 Expressive (Axion 2.8)
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
     var onProgressChange: ((Float, Boolean) -> Unit)? = null
     var onProgressCommit: ((Float) -> Unit)? = null
     var onIconTap: (() -> Unit)? = null
     var isUserDragging: Boolean = false
         private set
 
+    private val density = context.resources.displayMetrics.density
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = trackColor }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        textSize = 13f * context.resources.displayMetrics.density
+        textSize = 13f * density
     }
     private val clipPath = Path()
     private val rect = RectF()
-    private val iconDrawable = BentoIconDrawable(icon, iconColorOnFill, density = context.resources.displayMetrics.density)
+    private val segRect = RectF()
+    private val radii = FloatArray(8)
+    private val iconDrawable = BentoIconDrawable(icon, iconColorOnFill, density = density)
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     private var downX = 0f
@@ -102,6 +112,14 @@ class VerticalSliderView(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
+        val iconSize = iconSizePx.coerceIn(12f, minOf(w, h) * 0.58f)
+        val half = (iconSize / 2f).toInt()
+
+        if (sliderStyle == 1) {
+            drawExpressiveSlider(canvas, w, h, iconSize, half)
+            return
+        }
+
         val maxR = minOf(w, h) / 2f
         val r = cornerRadiusPx.coerceIn(0f, maxR)
 
@@ -114,9 +132,6 @@ class VerticalSliderView(
 
         // Track
         canvas.drawRect(rect, trackPaint)
-
-        val iconSize = iconSizePx.coerceIn(12f, minOf(w, h) * 0.58f)
-        val half = (iconSize / 2f).toInt()
 
         if (isHorizontal) {
             // Left-anchored horizontal fill bar (for 2x1 and 4x1 sliders)
@@ -169,6 +184,89 @@ class VerticalSliderView(
         }
 
         canvas.restore()
+    }
+
+    /**
+     * AxionOS 2.8 M3 Expressive slider tokens (AxQsTokens.Slider):
+     *   TrackHeight=64dp, ThumbWidth=4dp, ThumbTrackGap=6dp, InsideCorner=2dp, CornerDivisor=3.333f.
+     */
+    private fun drawExpressiveSlider(canvas: Canvas, w: Float, h: Float, iconSize: Float, half: Int) {
+        val gap = 6f * density
+        val thumbThick = 4f * density
+        val innerR = 2f * density
+        val outerR = cornerRadiusPx.coerceAtMost(minOf(w, h) / 3.333f).coerceAtLeast(innerR)
+        val thumbInset = 0f
+
+        if (isHorizontal) {
+            val usable = (w - thumbThick).coerceAtLeast(1f)
+            val thumbCenter = thumbThick / 2f + usable * progress
+            val actRight = (thumbCenter - thumbThick / 2f - gap).coerceAtLeast(0f)
+            val inactLeft = (thumbCenter + thumbThick / 2f + gap).coerceAtMost(w)
+
+            if (actRight > 1f) {
+                radii[0] = outerR; radii[1] = outerR; radii[2] = innerR; radii[3] = innerR
+                radii[4] = innerR; radii[5] = innerR; radii[6] = outerR; radii[7] = outerR
+                segRect.set(0f, 0f, actRight, h)
+                clipPath.reset(); clipPath.addRoundRect(segRect, radii, Path.Direction.CW)
+                canvas.drawPath(clipPath, fillPaint)
+            }
+            if (inactLeft < w - 1f) {
+                radii[0] = innerR; radii[1] = innerR; radii[2] = outerR; radii[3] = outerR
+                radii[4] = outerR; radii[5] = outerR; radii[6] = innerR; radii[7] = innerR
+                segRect.set(inactLeft, 0f, w, h)
+                clipPath.reset(); clipPath.addRoundRect(segRect, radii, Path.Direction.CW)
+                canvas.drawPath(clipPath, trackPaint)
+            }
+            segRect.set(thumbCenter - thumbThick / 2f, thumbInset, thumbCenter + thumbThick / 2f, h - thumbInset)
+            canvas.drawRoundRect(segRect, thumbThick / 2f, thumbThick / 2f, fillPaint)
+
+            val showOnActive = actRight >= iconSize + 14f * density
+            val iconCx = if (showOnActive) (h / 2f).coerceIn(iconSize / 2f + 6f, (actRight - iconSize / 2f - 4f).coerceAtLeast(iconSize / 2f + 6f))
+            else (w - h / 2f).coerceIn(inactLeft + iconSize / 2f + 4f, w - iconSize / 2f - 6f)
+            iconDrawable.iconTint = if (showOnActive) iconColorOnFill else iconColorOnTrack
+            iconDrawable.setBounds(iconCx.toInt() - half, (h / 2f).toInt() - half, iconCx.toInt() + half, (h / 2f).toInt() + half)
+            iconDrawable.draw(canvas)
+        } else {
+            val usable = (h - thumbThick).coerceAtLeast(1f)
+            val thumbCenter = thumbThick / 2f + usable * (1f - progress)
+            val inactBottom = (thumbCenter - thumbThick / 2f - gap).coerceAtLeast(0f)
+            val actTop = (thumbCenter + thumbThick / 2f + gap).coerceAtMost(h)
+
+            if (inactBottom > 1f) {
+                radii[0] = outerR; radii[1] = outerR; radii[2] = outerR; radii[3] = outerR
+                radii[4] = innerR; radii[5] = innerR; radii[6] = innerR; radii[7] = innerR
+                segRect.set(0f, 0f, w, inactBottom)
+                clipPath.reset(); clipPath.addRoundRect(segRect, radii, Path.Direction.CW)
+                canvas.drawPath(clipPath, trackPaint)
+            }
+            if (actTop < h - 1f) {
+                radii[0] = innerR; radii[1] = innerR; radii[2] = innerR; radii[3] = innerR
+                radii[4] = outerR; radii[5] = outerR; radii[6] = outerR; radii[7] = outerR
+                segRect.set(0f, actTop, w, h)
+                clipPath.reset(); clipPath.addRoundRect(segRect, radii, Path.Direction.CW)
+                canvas.drawPath(clipPath, fillPaint)
+            }
+            segRect.set(thumbInset, thumbCenter - thumbThick / 2f, w - thumbInset, thumbCenter + thumbThick / 2f)
+            canvas.drawRoundRect(segRect, thumbThick / 2f, thumbThick / 2f, fillPaint)
+
+            val iconCx = w / 2f
+            val activeSpace = h - actTop
+            val showOnActive = activeSpace >= iconSize + 14f * density
+            val iconCy = if (showOnActive) {
+                (h - (minOf(w, h) - iconSize) / 2f - iconSize / 2f).coerceIn(actTop + iconSize / 2f + 2f, h - iconSize / 2f - 4f)
+            } else {
+                (inactBottom / 2f).coerceIn(iconSize / 2f + 6f, (inactBottom - iconSize / 2f - 2f).coerceAtLeast(iconSize / 2f + 6f))
+            }
+            iconDrawable.iconTint = if (showOnActive) iconColorOnFill else iconColorOnTrack
+            iconDrawable.setBounds(iconCx.toInt() - half, iconCy.toInt() - half, iconCx.toInt() + half, iconCy.toInt() + half)
+            iconDrawable.draw(canvas)
+
+            if (showPercentOnLarge && inactBottom > textPaint.textSize + 14f * density) {
+                val pct = "${(progress * 100f).roundToInt()}%"
+                textPaint.color = iconColorOnTrack
+                canvas.drawText(pct, iconCx, (h * 0.18f).coerceIn(textPaint.textSize + 8f, inactBottom - 8f), textPaint)
+            }
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

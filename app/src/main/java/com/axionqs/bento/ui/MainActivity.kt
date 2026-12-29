@@ -200,6 +200,7 @@ class MainActivity : Activity() {
                             mediaArtDim = config.mediaArtDim,
                             mediaShowSeekBar = config.mediaShowSeekBar,
                             mediaTrimLetterbox = config.mediaTrimLetterbox,
+                            mediaPopupOnLongPress = config.mediaPopupOnLongPress,
                             sliderHaptics = config.sliderHaptics,
                             qsLayoutJson = config.qsLayoutJson,
                             qqsLayoutJson = config.qqsLayoutJson
@@ -475,6 +476,9 @@ class MainActivity : Activity() {
             addSwitch(card, "Show Seek Bar & Timing", "Turn off for a cleaner, taller thumbnail view", config.mediaShowSeekBar) {
                 applyConfig(config.copy(mediaShowSeekBar = it))
             }
+            addSwitch(card, "Popup on Long-Press", "ON: long-press opens expanded popup (tap opens app). OFF: tap opens popup (Axion 2.9)", config.mediaPopupOnLongPress) {
+                applyConfig(config.copy(mediaPopupOnLongPress = it))
+            }
             addSlider(card, "Artwork Dim / Scrim", config.mediaArtDim, 0, 90, "%") {
                 applyConfig(config.copy(mediaArtDim = it))
             }
@@ -522,6 +526,37 @@ class MainActivity : Activity() {
             addSwitch(card, "Show Vertical Sliders", "Two capsule sliders beside 2×2 tiles", config.showVerticalSliders) {
                 applyConfig(config.copy(showVerticalSliders = it))
             }
+            card.addView(TextView(this).apply {
+                text = "Slider Style"
+                setTextColor(Color.parseColor("#E6EFF3"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(0, dp(8), 0, dp(6))
+            })
+            val slStyleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, dp(6))
+            }
+            val slStyleBtns = mutableListOf<Button>()
+            fun updateSlBtns(activeIdx: Int) {
+                slStyleBtns.forEachIndexed { idx, btn ->
+                    val sel = idx == activeIdx
+                    btn.background = GradientDrawable().apply {
+                        setColor(Color.parseColor(if (sel) "#B7DEFA" else "#203038"))
+                        cornerRadius = dpF(999)
+                    }
+                    btn.setTextColor(Color.parseColor(if (sel) "#0E1A22" else "#DCEBF2"))
+                }
+            }
+            QsConfig.sliderStyleNames.forEachIndexed { idx, name ->
+                val btn = makeChipButton(name, if (idx == config.sliderStyle) "#B7DEFA" else "#203038", if (idx == config.sliderStyle) "#0E1A22" else "#DCEBF2") {
+                    applyConfig(config.copy(sliderStyle = idx), immediateSave = true)
+                    updateSlBtns(idx)
+                }
+                BentoMotion.attachSpringPress(btn, 0.92f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+                slStyleBtns.add(btn)
+                slStyleRow.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginEnd = dp(8) })
+            }
+            card.addView(slStyleRow)
             addSlider(card, "Slider Width", config.sliderWidthPercent, 55, 100, "%") {
                 applyConfig(config.copy(sliderWidthPercent = it))
             }
@@ -539,6 +574,9 @@ class MainActivity : Activity() {
             }
             addSwitch(card, "Haptic & Motion Feedback", "Crisp clicks on tiles, pills, media buttons & sliders", config.sliderHaptics) {
                 applyConfig(config.copy(sliderHaptics = it))
+            }
+            addSwitch(card, "Axion 2.8 Area Press Physics", "Scale 0.92 on icons up to 0.98 on large cards", config.areaPressScale) {
+                applyConfig(config.copy(areaPressScale = it))
             }
         }
 
@@ -571,6 +609,9 @@ class MainActivity : Activity() {
         addSection("Colors & JSON Backup") { card ->
             addSwitch(card, "Use Dynamic Monet Accent", "Follow PixelOS wallpaper palette", config.useMonetAccent) {
                 applyConfig(config.copy(useMonetAccent = it))
+            }
+            addSwitch(card, "Axion 2.8 Adaptive Glass Tint", "lStar 6/98 @ 52% when blur ON, accent2 fallback when blur OFF", config.useAxionGlassTint) {
+                applyConfig(config.copy(useAxionGlassTint = it))
             }
             addHexRow(card, "Accent Color", config.accentColor) {
                 applyConfig(config.copy(accentColor = it))

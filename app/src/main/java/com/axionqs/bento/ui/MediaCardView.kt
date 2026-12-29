@@ -145,6 +145,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     var onNextClick: (() -> Unit)? = null
     var onOutputClick: (() -> Unit)? = null
     var onCardClick: (() -> Unit)? = null
+    var onCardLongClick: (() -> Unit)? = null
     var onSeekTo: ((Long) -> Unit)? = null
 
     private var currentDurationMs: Long = 0L
@@ -272,7 +273,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         }
         setOnLongClickListener {
             if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
-            onCardClick?.invoke()
+            (onCardLongClick ?: onCardClick)?.invoke()
             true
         }
         BentoMotion.attachSpringPress(this, 0.97f, { false })

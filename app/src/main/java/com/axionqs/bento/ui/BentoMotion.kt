@@ -10,17 +10,28 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 
 /**
  * Shared spring-bounce click motion and crisp Android 12–17 haptic feedback helpers.
+ * Includes AxionOS 2.8 AxPressFeedbackHelper area-interpolated press physics
+ * (0.92f for 42dp² icons up to 0.98f for 328x220dp cards).
  * Zero external dependencies — runs smoothly at 120Hz inside SystemUI.
  */
 object BentoMotion {
 
     private val pressInterpolator = DecelerateInterpolator(1.8f)
     private val releaseInterpolator = OvershootInterpolator(2.6f)
+    private val axPressInterpolator = PathInterpolator(0.0f, 0.0f, 0.1f, 1.0f)
+    private val axReleaseInterpolator = OvershootInterpolator(1.35f)
     private val popInterpolator = OvershootInterpolator(3.0f)
     @Volatile private var cachedVibrator: Vibrator? = null
+
+    private const val AX_MIN_END_DP = 42.0f
+    private const val AX_MAX_END_W_DP = 328.0f
+    private const val AX_MAX_END_H_DP = 220.0f
+    const val AX_MIN_SCALE = 0.92f
+    const val AX_MAX_SCALE = 0.98f
 
     enum class HapticKind {
         TAP,
@@ -28,6 +39,88 @@ object BentoMotion {
         TOGGLE_OFF,
         LONG_PRESS,
         TICK
+    }
+
+    /** Matches AxionOS 2.8 AxPressFeedbackHelper.computeScaleRatio(). */
+    fun computeAreaScale(view: View): Float {
+        val d = view.resources.displayMetrics.density.coerceAtLeast(1f)
+        val w = view.width.toFloat()
+        val h = view.height.toFloat()
+        if (w <= 0f || h <= 0f) return AX_MIN_SCALE
+        val minArea = (AX_MIN_END_DP * d) * (AX_MIN_END_DP * d)
+        val maxArea = (AX_MAX_END_W_DP * d) * (AX_MAX_END_H_DP * d)
+        val area = w * h
+        if (area <= minArea) return AX_MIN_SCALE
+        if (area >= maxArea) return AX_MAX_SCALE
+        val norm = (area - minArea) / (maxArea - minArea)
+        return AX_MIN_SCALE + (AX_MAX_SCALE - AX_MIN_SCALE) * axPressInterpolator.getInterpolation(norm)
+    }
+
+    /**
+     * Attaches AxionOS 2.8 area-aware press scale (or falls back to fixed scale when disabled)
+     * without intercepting clicks, long-clicks, or RippleDrawable touch states.
+     */
+    fun attachAxionPress(
+        view: View,
+        fallbackScale: Float = 0.92f,
+        useAreaScale: () -> Boolean = { true },
+        hapticsEnabled: () -> Boolean = { true },
+        onDownHaptic: HapticKind = HapticKind.TICK
+    ) {
+        view.setOnTouchListener { v, event ->
+            val areaMode = useAreaScale()
+            val target = if (areaMode) computeAreaScale(v) else fallbackScale
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().cancel()
+                    v.animate()
+                        .scaleX(target)
+                        .scaleY(target)
+                        .setDuration(if (areaMode) 95L else 75L)
+                        .setInterpolator(if (areaMode) axPressInterpolator else pressInterpolator)
+                        .start()
+                    if (hapticsEnabled()) {
+                        performHaptic(v, onDownHaptic)
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.animate().cancel()
+                    if (areaMode && v.scaleX > target + 0.015f) {
+                        v.animate()
+                            .scaleX(target)
+                            .scaleY(target)
+                            .setDuration(42L)
+                            .setInterpolator(axPressInterpolator)
+                            .withEndAction {
+                                v.animate()
+                                    .scaleX(1f)
+                                    .scaleY(1f)
+                                    .setDuration(210L)
+                                    .setInterpolator(axReleaseInterpolator)
+                                    .start()
+                            }
+                            .start()
+                    } else {
+                        v.animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setDuration(if (areaMode) 210L else 220L)
+                            .setInterpolator(if (areaMode) axReleaseInterpolator else releaseInterpolator)
+                            .start()
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.animate().cancel()
+                    v.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(140L)
+                        .setInterpolator(if (areaMode) axPressInterpolator else pressInterpolator)
+                        .start()
+                }
+            }
+            false
+        }
     }
 
     /**
@@ -40,41 +133,13 @@ object BentoMotion {
         hapticsEnabled: () -> Boolean = { true },
         onDownHaptic: HapticKind = HapticKind.TICK
     ) {
-        view.setOnTouchListener { v, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    v.animate().cancel()
-                    v.animate()
-                        .scaleX(pressScale)
-                        .scaleY(pressScale)
-                        .setDuration(75L)
-                        .setInterpolator(pressInterpolator)
-                        .start()
-                    if (hapticsEnabled()) {
-                        performHaptic(v, onDownHaptic)
-                    }
-                }
-                MotionEvent.ACTION_UP -> {
-                    v.animate().cancel()
-                    v.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(220L)
-                        .setInterpolator(releaseInterpolator)
-                        .start()
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    v.animate().cancel()
-                    v.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(140L)
-                        .setInterpolator(pressInterpolator)
-                        .start()
-                }
-            }
-            false // Never swallow touch so OnClick/OnLongClick/Ripple all work normally!
-        }
+        attachAxionPress(
+            view = view,
+            fallbackScale = pressScale,
+            useAreaScale = { false },
+            hapticsEnabled = hapticsEnabled,
+            onDownHaptic = onDownHaptic
+        )
     }
 
     /** Triggers a crisp click pop animation right after a tap/toggle event without snapping back down. */

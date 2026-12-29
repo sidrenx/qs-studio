@@ -79,7 +79,10 @@ class TileEditorActivity : Activity() {
             "Widgets (Media & Sliders)" to listOf(
                 BentoItem(BentoItem.ID_MEDIA, 2, 2),
                 BentoItem(BentoItem.ID_VOLUME, 1, 2),
-                BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2)
+                BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2),
+                BentoItem(BentoItem.ID_RINGER, 2, 1),
+                BentoItem(BentoItem.ID_AUTO_BRIGHTNESS, 1, 1),
+                BentoItem(BentoItem.ID_VOLUME_MUTE, 1, 1)
             ),
             "Connectivity" to listOf(
                 BentoItem("wifi", 2, 1),
@@ -410,6 +413,29 @@ class TileEditorActivity : Activity() {
             when {
                 p.item.isMedia -> populateEditorMedia(card, p, wPx, hPx, accent, primaryText, secondaryText, isSel)
                 p.item.isSlider -> populateEditorSlider(card, p, wPx, hPx, accent, activeIcon, primaryText, isSel)
+                p.item.isRinger -> {
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(6), dp(6), dp(6), dp(6))
+                    }
+                    listOf(BentoIcon.SILENT, BentoIcon.VIBRATE, BentoIcon.SOUND).forEachIndexed { idx, bi ->
+                        val slot = FrameLayout(this).apply {
+                            if (idx == 2) background = GradientDrawable().apply { setColor(accent); cornerRadius = 999f }
+                        }
+                        slot.addView(ImageView(this).apply {
+                            setImageDrawable(BentoIconDrawable.forContext(this@TileEditorActivity, bi, if (idx == 2) activeIcon else primaryText))
+                        }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+                        row.addView(slot, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+                    }
+                    card.addView(row, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                }
+                p.item.isAutoBrightness || p.item.isVolumeMute -> {
+                    val icon = if (p.item.isAutoBrightness) BentoIcon.AUTO_BRIGHTNESS else BentoIcon.VOLUME_MUTE
+                    card.addView(ImageView(this).apply {
+                        setImageDrawable(BentoIconDrawable.forContext(this@TileEditorActivity, icon, if (isSel) accent else primaryText))
+                    }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER).apply { bottomMargin = dp(6) })
+                }
                 p.rowSpan == 1 && p.colSpan >= 2 -> populateEditorPill(card, p, hPx, accent, activeIcon, primaryText, secondaryText, isSel)
                 else -> populateEditorTile(card, p, wPx, hPx, accent, primaryText, isSel)
             }
@@ -994,6 +1020,9 @@ class TileEditorActivity : Activity() {
                                 item.isMedia -> BentoIcon.MUSIC
                                 item.isVolume -> BentoIcon.VOLUME
                                 item.isBrightness -> BentoIcon.BRIGHTNESS
+                                item.isRinger -> BentoIcon.SOUND
+                                item.isAutoBrightness -> BentoIcon.AUTO_BRIGHTNESS
+                                item.isVolumeMute -> BentoIcon.VOLUME_MUTE
                                 else -> iconForSpec(item.id)
                             }
                             val iv = ImageView(this@TileEditorActivity).apply {

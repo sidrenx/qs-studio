@@ -24,7 +24,6 @@ object MediaArtUtils {
     )
 
     private data class CacheKey(
-        val idHash: Int,
         val genId: Int,
         val width: Int,
         val height: Int,
@@ -32,9 +31,9 @@ object MediaArtUtils {
         val fallbackColor: Int
     )
 
-    private val cache = object : LinkedHashMap<CacheKey, ProcessedArt>(6, 0.75f, true) {
+    private val cache = object : LinkedHashMap<CacheKey, ProcessedArt>(10, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, ProcessedArt>?): Boolean =
-            size > 4
+            size > 8
     }
 
     fun process(bmp: Bitmap, trimLetterbox: Boolean, fallbackColor: Int = Color.parseColor("#1A2A33")): ProcessedArt {
@@ -48,9 +47,8 @@ object MediaArtUtils {
         if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return safeFallback
 
         return runCatching {
-            val idHash = System.identityHashCode(bmp)
-            val gen = runCatching { bmp.generationId }.getOrDefault(idHash)
-            val key = CacheKey(idHash, gen, bmp.width, bmp.height, trimLetterbox, fallbackColor)
+            val gen = runCatching { bmp.generationId }.getOrDefault(System.identityHashCode(bmp))
+            val key = CacheKey(gen, bmp.width, bmp.height, trimLetterbox, fallbackColor)
 
             synchronized(cache) {
                 cache[key]?.let { cached ->

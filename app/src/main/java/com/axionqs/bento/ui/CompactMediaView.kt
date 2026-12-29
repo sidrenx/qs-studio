@@ -48,6 +48,7 @@ class CompactMediaView(
     var onPlayPauseClick: (() -> Unit)? = null
     var onNextClick: (() -> Unit)? = null
     var onCardClick: (() -> Unit)? = null
+    var onCardLongClick: (() -> Unit)? = null
 
     var trimLetterbox: Boolean = true
         set(value) {
@@ -118,7 +119,7 @@ class CompactMediaView(
         }
         setOnLongClickListener {
             if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
-            onCardClick?.invoke()
+            (onCardLongClick ?: onCardClick)?.invoke()
             true
         }
         buildLayout()

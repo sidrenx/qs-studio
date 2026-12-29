@@ -120,7 +120,7 @@ class BentoPreviewView(context: Context) : View(context) {
             } else {
                 val overlapping = packed.placements.filter { it.row <= r && r < it.row + it.rowSpan }
                 val hasCircle = overlapping.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 }
-                val hasPill = overlapping.any { !it.item.isWidget && it.colSpan >= 2 && it.rowSpan == 1 }
+                val hasPill = overlapping.any { (!it.item.isWidget || it.item.isRinger) && it.colSpan >= 2 && it.rowSpan == 1 }
                 val hasMedia2x2 = overlapping.any { it.item.isMedia && it.rowSpan >= 2 }
                 val hasSlider1x2 = overlapping.any { it.item.isSlider && it.rowSpan >= 2 }
                 when {
@@ -185,9 +185,9 @@ class BentoPreviewView(context: Context) : View(context) {
         }
         val activeIcon = QsConfig.parseColorSafe(cfg.activeIconColor, Color.parseColor("#0E1A22"))
         val surfaceBase = QsConfig.parseColorSafe(cfg.inactiveSurfaceColor, Color.parseColor("#1B2429"))
-        val inactiveSurface = QsConfig.applyAlpha(surfaceBase, cfg.tileBgAlpha)
-        val mediaSurface = QsConfig.applyAlpha(surfaceBase, cfg.mediaBgAlpha)
-        val trackColor = QsConfig.applyAlpha(
+        val inactiveSurface = QsConfig.resolveGlassSurface(context, cfg.inactiveSurfaceColor, cfg.tileBgAlpha, cfg.useAxionGlassTint)
+        val mediaSurface = if (cfg.useAxionGlassTint) inactiveSurface else QsConfig.applyAlpha(surfaceBase, cfg.mediaBgAlpha)
+        val trackColor = if (cfg.useAxionGlassTint && cfg.sliderStyle == 1) inactiveSurface else QsConfig.applyAlpha(
             QsConfig.parseColorSafe(cfg.sliderTrackColor, Color.parseColor("#10171B")),
             cfg.sliderTrackAlpha
         )
@@ -272,6 +272,45 @@ class BentoPreviewView(context: Context) : View(context) {
                         canvas, left + offX, top, actualW, boxH,
                         item.isVolume, p.colSpan, p.rowSpan,
                         s, trackColor, accent, activeIcon, primaryText
+                    )
+                }
+
+                item.isRinger -> {
+                    val r = (cfg.pillRadius * s).coerceAtMost(minOf(boxW, boxH) / 2f)
+                    rect.set(left, top, left + boxW, top + boxH)
+                    cardPaint.color = inactiveSurface
+                    canvas.drawRoundRect(rect, r, r, cardPaint)
+                    val pad = (6f * s).coerceAtMost(minOf(boxW, boxH) * 0.14f)
+                    val sw = (boxW - pad * 2f) / 3f
+                    val sh = boxH - pad * 2f
+                    val thumbL = left + pad + sw * 2f
+                    rect.set(thumbL, top + pad, thumbL + sw, top + pad + sh)
+                    canvas.drawRoundRect(rect, (r - pad * 0.6f).coerceAtMost(minOf(sw, sh) / 2f), (r - pad * 0.6f).coerceAtMost(minOf(sw, sh) / 2f), accentPaint)
+                    val icons3 = arrayOf(BentoIcon.SILENT, BentoIcon.VIBRATE, BentoIcon.SOUND)
+                    val isz = (minOf(sw, sh) * 0.48f).coerceAtLeast(12f * s)
+                    for (i in 0..2) {
+                        val icx = left + pad + sw * i + sw / 2f
+                        drawIcon(canvas, icons3[i], icx, top + boxH / 2f, isz, if (i == 2) activeIcon else primaryText)
+                    }
+                }
+
+                item.isAutoBrightness || item.isVolumeMute -> {
+                    val isSingle = p.colSpan == 1 && p.rowSpan == 1
+                    val actualW = if (isSingle && !previewQqs) tileW else boxW
+                    val actualH = if (isSingle && !previewQqs && cfg.tileSquareLock) tileW else boxH
+                    val offX = (boxW - actualW) / 2f
+                    val offY = (boxH - actualH) / 2f
+                    val r = (cfg.tileRadius * s).coerceAtMost(minOf(actualW, actualH) / 2f)
+                    val active = item.isAutoBrightness
+                    rect.set(left + offX, top + offY, left + offX + actualW, top + offY + actualH)
+                    cardPaint.color = if (active) accent else inactiveSurface
+                    canvas.drawRoundRect(rect, r, r, cardPaint)
+                    val iconSz = (cfg.tileIconSize * s).coerceAtMost(minOf(actualW, actualH) * 0.52f)
+                    drawIcon(
+                        canvas,
+                        if (item.isAutoBrightness) BentoIcon.AUTO_BRIGHTNESS else BentoIcon.VOLUME_MUTE,
+                        left + offX + actualW / 2f, top + offY + actualH / 2f,
+                        iconSz, if (active) activeIcon else primaryText
                     )
                 }
 
@@ -544,6 +583,9 @@ class BentoPreviewView(context: Context) : View(context) {
         }
     }
 
+    private val segRect = RectF()
+    private val segRadii = FloatArray(8)
+
     private fun drawSliderBlock(
         canvas: Canvas,
         left: Float,
@@ -560,9 +602,64 @@ class BentoPreviewView(context: Context) : View(context) {
         primaryText: Int
     ) {
         val cfg = config
-        val r = (cfg.sliderRadius * s).coerceAtMost(minOf(w, h) / 2f)
         val isHoriz = w > h * 1.25f
         val prog = if (isVol) 0.44f else 0.62f
+
+        if (cfg.sliderStyle == 1) {
+            val gap = 6f * s
+            val thumb = 4f * s
+            val innerR = 2f * s
+            val outerR = (cfg.sliderRadius * s).coerceAtMost(minOf(w, h) / 3.333f).coerceAtLeast(innerR)
+            val iconSz = (cfg.sliderIconSize * s).coerceAtMost(minOf(w, h) * 0.5f)
+            accentPaint.color = accent
+            cardPaint.color = trackColor
+            if (isHoriz) {
+                val tc = left + thumb / 2f + (w - thumb).coerceAtLeast(1f) * prog
+                val actR = (tc - thumb / 2f - gap).coerceAtLeast(left)
+                val inactL = (tc + thumb / 2f + gap).coerceAtMost(left + w)
+                if (actR > left + 1f) {
+                    segRadii[0] = outerR; segRadii[1] = outerR; segRadii[2] = innerR; segRadii[3] = innerR
+                    segRadii[4] = innerR; segRadii[5] = innerR; segRadii[6] = outerR; segRadii[7] = outerR
+                    segRect.set(left, top, actR, top + h)
+                    clipPath.reset(); clipPath.addRoundRect(segRect, segRadii, Path.Direction.CW)
+                    canvas.drawPath(clipPath, accentPaint)
+                }
+                if (inactL < left + w - 1f) {
+                    segRadii[0] = innerR; segRadii[1] = innerR; segRadii[2] = outerR; segRadii[3] = outerR
+                    segRadii[4] = outerR; segRadii[5] = outerR; segRadii[6] = innerR; segRadii[7] = innerR
+                    segRect.set(inactL, top, left + w, top + h)
+                    clipPath.reset(); clipPath.addRoundRect(segRect, segRadii, Path.Direction.CW)
+                    canvas.drawPath(clipPath, cardPaint)
+                }
+                segRect.set(tc - thumb / 2f, top, tc + thumb / 2f, top + h)
+                canvas.drawRoundRect(segRect, thumb / 2f, thumb / 2f, accentPaint)
+                drawIcon(canvas, if (isVol) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS, left + h / 2f, top + h / 2f, iconSz, activeIcon)
+            } else {
+                val tc = top + thumb / 2f + (h - thumb).coerceAtLeast(1f) * (1f - prog)
+                val inactB = (tc - thumb / 2f - gap).coerceAtLeast(top)
+                val actT = (tc + thumb / 2f + gap).coerceAtMost(top + h)
+                if (inactB > top + 1f) {
+                    segRadii[0] = outerR; segRadii[1] = outerR; segRadii[2] = outerR; segRadii[3] = outerR
+                    segRadii[4] = innerR; segRadii[5] = innerR; segRadii[6] = innerR; segRadii[7] = innerR
+                    segRect.set(left, top, left + w, inactB)
+                    clipPath.reset(); clipPath.addRoundRect(segRect, segRadii, Path.Direction.CW)
+                    canvas.drawPath(clipPath, cardPaint)
+                }
+                if (actT < top + h - 1f) {
+                    segRadii[0] = innerR; segRadii[1] = innerR; segRadii[2] = innerR; segRadii[3] = innerR
+                    segRadii[4] = outerR; segRadii[5] = outerR; segRadii[6] = outerR; segRadii[7] = outerR
+                    segRect.set(left, actT, left + w, top + h)
+                    clipPath.reset(); clipPath.addRoundRect(segRect, segRadii, Path.Direction.CW)
+                    canvas.drawPath(clipPath, accentPaint)
+                }
+                segRect.set(left, tc - thumb / 2f, left + w, tc + thumb / 2f)
+                canvas.drawRoundRect(segRect, thumb / 2f, thumb / 2f, accentPaint)
+                drawIcon(canvas, if (isVol) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS, left + w / 2f, top + h - (w / 2f).coerceAtMost(h * 0.28f), iconSz, activeIcon)
+            }
+            return
+        }
+
+        val r = (cfg.sliderRadius * s).coerceAtMost(minOf(w, h) / 2f)
 
         rect.set(left, top, left + w, top + h)
         clipPath.reset()
