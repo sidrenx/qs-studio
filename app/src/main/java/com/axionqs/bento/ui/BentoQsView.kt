@@ -133,7 +133,7 @@ class BentoQsView(
         dateTextView = null
 
         val padH = dp(config.outerPaddingH)
-        val padTop = dp(config.outerPaddingTop)
+        val padTop = resolveTopPaddingPx()
         val padBot = dp(config.outerPaddingBottom)
         rootColumn.setPadding(padH, padTop, padH, padBot)
 
@@ -278,10 +278,15 @@ class BentoQsView(
 
         // ---- 3) Middle Bento Row: [2x2 Small Icon Tiles] + [Two 1x2 Vertical Sliders] ----
         var consumedSpecs = 0
-        val tileH = dp(config.tileHeight)
-        val tileW = (cellW * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
+        val tileH = if (config.tileSquareLock) cellW else dp(config.tileHeight)
+        val tileW = if (config.tileSquareLock) {
+            (cellW * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
+        } else {
+            (cellW * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
+        }
+        val tileFinalH = if (config.tileSquareLock) tileW else tileH
         val sliderW = (cellW * (config.sliderWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(36))
-        val sliderH = dp(config.sliderHeight)
+        val sliderH = if (config.tileSquareLock && config.sliderHeight == 194) tileFinalH * 2 + gapV else dp(config.sliderHeight)
 
         if (config.showVerticalSliders) {
             val midRow = LinearLayout(context).apply {
@@ -306,24 +311,24 @@ class BentoQsView(
                         val tv = buildIconTile(
                             spec = spec,
                             widthPx = tileW,
-                            heightPx = tileH,
+                            heightPx = tileFinalH,
                             accent = accent,
                             activeIconColor = activeIcon,
                             inactiveSurface = inactiveSurface,
                             primaryText = primaryText
                         )
-                        cellBox.addView(tv, LayoutParams(tileW, tileH, Gravity.CENTER))
+                        cellBox.addView(tv, LayoutParams(tileW, tileFinalH, Gravity.CENTER))
                     }
                     miniRow.addView(
                         cellBox,
-                        LinearLayout.LayoutParams(cellW, tileH).apply {
+                        LinearLayout.LayoutParams(cellW, tileFinalH).apply {
                             if (c == 0) marginEnd = gapH
                         }
                     )
                 }
                 leftGrid.addView(
                     miniRow,
-                    LinearLayout.LayoutParams(twoColW, tileH).apply {
+                    LinearLayout.LayoutParams(twoColW, tileFinalH).apply {
                         if (r == 0) bottomMargin = gapV
                     }
                 )
@@ -416,17 +421,17 @@ class BentoQsView(
                     val tv = buildIconTile(
                         spec = spec,
                         widthPx = tileW,
-                        heightPx = tileH,
+                        heightPx = tileFinalH,
                         accent = accent,
                         activeIconColor = activeIcon,
                         inactiveSurface = inactiveSurface,
                         primaryText = primaryText
                     )
-                    cellBox.addView(tv, LayoutParams(tileW, tileH, Gravity.CENTER))
+                    cellBox.addView(tv, LayoutParams(tileW, tileFinalH, Gravity.CENTER))
                 }
                 row.addView(
                     cellBox,
-                    LinearLayout.LayoutParams(cellW, tileH).apply {
+                    LinearLayout.LayoutParams(cellW, tileFinalH).apply {
                         if (c < cols - 1) marginEnd = gapH
                     }
                 )
@@ -464,9 +469,10 @@ class BentoQsView(
             val padStart = ((heightPx - badgeSize) / 2).coerceAtLeast(dp(8))
             setPadding(padStart, 0, dp(14), 0)
             background = makeRipple(inactiveSurface, radius)
+            // Remaining area -> open native popup dialog (Bluetooth / Internet sheet)
             setOnClickListener {
-                bridge.clickTile(spec)
-                postDelayed({ refreshTile(spec) }, 220)
+                bridge.openTileDialog(spec)
+                postDelayed({ refreshTile(spec) }, 280)
             }
             setOnLongClickListener {
                 bridge.longClickTile(spec)
@@ -474,10 +480,12 @@ class BentoQsView(
             }
         }
 
+        // Circular icon badge -> direct ON/OFF toggle
         val badge = FrameLayout(context).apply {
-            background = GradientDrawable().apply {
-                setColor(accent)
-                cornerRadius = badgeSize / 2f
+            background = makeRipple(accent, badgeSize / 2f)
+            setOnClickListener {
+                bridge.toggleTileDirect(spec)
+                postDelayed({ refreshTile(spec) }, 260)
             }
         }
         val iv = ImageView(context).apply {
@@ -602,10 +610,80 @@ class BentoQsView(
     }
 
     fun refreshAllStates() {
+        val targetTop = resolveTopPaddingPx()
+        if (rootColumn.paddingTop != targetTop) {
+            rootColumn.setPadding(
+                rootColumn.paddingLeft,
+                targetTop,
+                rootColumn.paddingRight,
+                rootColumn.paddingBottom
+            )
+        }
         dateTextView?.text = formatToday()
         tileHolders.forEach { applyTileState(it, bridge.readTileState(it.spec)) }
         refreshSliders()
         refreshMedia()
+    }
+
+    private fun resolveTopPaddingPx(): Int {
+        val fallback = dp(config.outerPaddingTop)
+        if (!config.autoClearHeader) return fallback
+
+        var detectedBottom = 0
+        // 1) Check WindowInsets (status bar + display cutout)
+        runCatching {
+            val wi = rootWindowInsets
+            if (wi != null) {
+                val insetTop = wi.getInsets(
+                    android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()
+                ).top
+                if (insetTop > 0) detectedBottom = maxOf(detectedBottom, insetTop)
+            }
+        }
+
+        // 2) Scan SystemUI rootView for ShadeHeader / split_shade_status_bar bottom
+        runCatching {
+            val rv = rootView
+            if (rv is android.view.ViewGroup) {
+                val headerBottom = findHeaderBottom(rv, 0)
+                if (headerBottom > detectedBottom) detectedBottom = headerBottom
+            }
+        }
+
+        val withExtra = if (detectedBottom > 0) detectedBottom + dp(config.extraTopOffset) else 0
+        return maxOf(fallback, withExtra)
+    }
+
+    private fun findHeaderBottom(group: android.view.ViewGroup, depth: Int): Int {
+        if (depth > 6) return 0
+        var maxBottom = 0
+        val screenH = resources.displayMetrics.heightPixels
+        val maxAllowedHeaderH = (screenH * 0.20f).roundToInt() // never mistake full shade for header
+
+        for (i in 0 until group.childCount) {
+            val child = group.getChildAt(i)
+            if (child.visibility != View.VISIBLE || child.tag == "axion_bento_qs_root" || child.tag == "axion_bento_qqs_bar") continue
+            val name = child.javaClass.name
+            val resName = runCatching {
+                if (child.id != View.NO_ID) resources.getResourceEntryName(child.id) else ""
+            }.getOrDefault("")
+            val isHeader = name.contains("ShadeHeader", true) ||
+                resName.contains("split_shade_status_bar", true) ||
+                resName.contains("combined_qs_headers", true) ||
+                resName.contains("shade_header", true) ||
+                resName.contains("qs_header", true)
+            if (isHeader && child.height in dp(28)..maxAllowedHeaderH) {
+                val loc = IntArray(2)
+                child.getLocationOnScreen(loc)
+                val bottom = loc[1] + child.height
+                if (bottom in dp(32)..maxAllowedHeaderH) {
+                    maxBottom = maxOf(maxBottom, bottom)
+                }
+            } else if (child is android.view.ViewGroup) {
+                maxBottom = maxOf(maxBottom, findHeaderBottom(child, depth + 1))
+            }
+        }
+        return maxBottom
     }
 
     private fun refreshTile(spec: String) {
@@ -625,10 +703,7 @@ class BentoQsView(
         if (holder.isPill) {
             val badgeSize = dp(config.pillBadgeSize)
             val badgeBg = if (state.active) accent else QsConfig.applyAlpha(Color.WHITE, 36)
-            holder.badge?.background = GradientDrawable().apply {
-                setColor(badgeBg)
-                cornerRadius = badgeSize / 2f
-            }
+            holder.badge?.background = makeRipple(badgeBg, badgeSize / 2f)
             holder.drawable.iconTint = if (state.active) activeIcon else primaryText
             holder.titleView?.text = state.label
             if (config.pillShowSubtitle && state.subtitle.isNotBlank()) {

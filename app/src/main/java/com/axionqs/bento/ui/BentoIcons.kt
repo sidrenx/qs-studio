@@ -78,7 +78,7 @@ class BentoIconDrawable(
         val u = size / 24f // 24x24 virtual viewport
 
         strokePaint.color = iconTint
-        strokePaint.strokeWidth = (strokeDp * density).coerceAtLeast(1.8f) * (size / (24f * density)).coerceIn(0.6f, 1.5f)
+        strokePaint.strokeWidth = strokeDp
         fillPaint.color = iconTint
 
         canvas.save()

@@ -150,12 +150,12 @@ class BentoPreviewView(context: Context) : View(context) {
         y += topBlockH + gapV
 
         // Middle row: 2x2 small icon tiles + 2 vertical capsule sliders
-        val tileH = cfg.tileHeight * s
         val tileW = cellW * (cfg.tileWidthPercent / 100f)
+        val tileH = if (cfg.tileSquareLock) tileW else cfg.tileHeight * s
         val tileR = (cfg.tileRadius * s).coerceAtMost(minOf(tileW, tileH) / 2f)
         val tileIcon = (cfg.tileIconSize * s).coerceAtMost(minOf(tileW, tileH) * 0.6f)
 
-        val sliderH = cfg.sliderHeight * s
+        val sliderH = if (cfg.tileSquareLock && cfg.sliderHeight == 194) tileH * 2f + gapV else cfg.sliderHeight * s
         val sliderW = cellW * (cfg.sliderWidthPercent / 100f)
         val sliderR = (cfg.sliderRadius * s).coerceAtMost(minOf(sliderW, sliderH) / 2f)
 

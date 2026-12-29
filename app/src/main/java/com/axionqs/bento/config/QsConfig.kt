@@ -8,64 +8,73 @@ data class QsConfig(
     val enabled: Boolean = true,
     val crashGuardEnabled: Boolean = true,
     val forceBypass: Boolean = false,
-    val tileOrder: String = "wifi,bt,cell,flashlight,airplane,rotation,dark,dnd,hotspot,location,battery,screenrecord,night,reduce_brightness,cast,alarm,auto_brightness,cameratoggle,mictoggle",
+    val tileOrder: String = "wifi,bt,cell,hotspot,battery,airplane,cast,dnd,rotation,flashlight,alarm,screenrecord,night,reduce_brightness,dark,cameratoggle,location,mictoggle",
+
+    // Single-swipe QQS (notification shade top tiles)
+    val showBentoQqs: Boolean = true,
+    val qqsTileHeight: Int = 62,      // dp
+    val qqsTopPadding: Int = 46,      // dp (clears status bar on single swipe)
+    val qqsRowCount: Int = 2,         // 1 (pills only) or 2 (pills + 4 icon tiles)
 
     // Grid & Panel
     val columns: Int = 4,
     val outerPaddingH: Int = 16,      // dp
-    val outerPaddingTop: Int = 46,    // dp (clears status bar)
+    val outerPaddingTop: Int = 108,   // dp (fallback clearance below ShadeHeader on double swipe)
+    val autoClearHeader: Boolean = true,
+    val extraTopOffset: Int = 6,      // dp added below detected header bottom
     val outerPaddingBottom: Int = 24, // dp
     val gapH: Int = 12,               // dp
     val gapV: Int = 12,               // dp
-    val panelTintAlpha: Int = 205,    // 0..255 (lets native shade blur shine through)
-    val panelTintColor: String = "#0E1B20",
+    val panelTintAlpha: Int = 215,    // 0..255
+    val panelTintColor: String = "#0C181D",
 
     // Header
     val showHeader: Boolean = true,
-    val headerBottomGap: Int = 18,    // dp
-    val headerDateSize: Int = 17,     // sp
-    val headerBtnSize: Int = 40,      // dp
+    val headerBottomGap: Int = 16,    // dp
+    val headerDateSize: Int = 16,     // sp
+    val headerBtnSize: Int = 38,      // dp
     val headerBtnRadius: Int = 999,   // dp (999 = circle)
 
     // 2x2 Media Card
     val showMediaCard: Boolean = true,
-    val mediaHeight: Int = 176,       // dp
+    val mediaHeight: Int = 188,       // dp
     val mediaRadius: Int = 28,        // dp
     val mediaPadding: Int = 16,       // dp
     val mediaBgAlpha: Int = 215,      // 0..255
 
     // 2x1 Connectivity Pills (top-right stack next to media)
-    val pillHeight: Int = 82,         // dp
+    val pillHeight: Int = 88,         // dp
     val pillRadius: Int = 999,        // dp (999 = full pill)
-    val pillBadgeSize: Int = 48,      // dp
+    val pillBadgeSize: Int = 46,      // dp
     val pillIconSize: Int = 22,       // dp
     val pillTitleSize: Int = 14,      // sp
-    val pillSubtitleSize: Int = 12,   // sp
+    val pillSubtitleSize: Int = 11,   // sp
     val pillShowSubtitle: Boolean = true,
 
     // 1x2 Vertical Capsule Sliders (Volume & Brightness)
     val showVerticalSliders: Boolean = true,
-    val sliderWidthPercent: Int = 100,// 60..100% of a grid column
-    val sliderHeight: Int = 188,      // dp (length)
+    val sliderWidthPercent: Int = 100,// 55..100% of a grid column
+    val sliderHeight: Int = 194,      // dp (length)
     val sliderRadius: Int = 999,      // dp (999 = capsule)
     val sliderIconSize: Int = 22,     // dp
     val sliderHaptics: Boolean = true,
     val sliderTrackAlpha: Int = 215,  // 0..255
 
     // 1x1 Icon Tiles
-    val tileHeight: Int = 88,         // dp
-    val tileWidthPercent: Int = 100,  // 70..100% of a grid column
-    val tileRadius: Int = 999,        // dp (0=square, 20=squircle, 999=circle)
-    val tileIconSize: Int = 23,       // dp
+    val tileSquareLock: Boolean = true, // true = perfect 1:1 circles matching column width
+    val tileHeight: Int = 91,           // dp (used when tileSquareLock = false)
+    val tileWidthPercent: Int = 100,    // 65..100% of a grid column
+    val tileRadius: Int = 999,          // dp (0=square, 22=squircle, 999=circle)
+    val tileIconSize: Int = 22,         // dp
     val tileShowLabel: Boolean = false,
-    val tileBgAlpha: Int = 215,       // 0..255
+    val tileBgAlpha: Int = 215,         // 0..255
 
     // Colors
     val useMonetAccent: Boolean = false,
     val accentColor: String = "#B7DEFA",
     val activeIconColor: String = "#0E1A22",
-    val inactiveSurfaceColor: String = "#1B2429",
-    val sliderTrackColor: String = "#151D22",
+    val inactiveSurfaceColor: String = "#1A2328",
+    val sliderTrackColor: String = "#141C21",
     val primaryTextColor: String = "#F2F7FA",
     val secondaryTextColor: String = "#A9BBC4",
 
@@ -78,9 +87,16 @@ data class QsConfig(
         put("forceBypass", forceBypass)
         put("tileOrder", tileOrder)
 
+        put("showBentoQqs", showBentoQqs)
+        put("qqsTileHeight", qqsTileHeight)
+        put("qqsTopPadding", qqsTopPadding)
+        put("qqsRowCount", qqsRowCount)
+
         put("columns", columns)
         put("outerPaddingH", outerPaddingH)
         put("outerPaddingTop", outerPaddingTop)
+        put("autoClearHeader", autoClearHeader)
+        put("extraTopOffset", extraTopOffset)
         put("outerPaddingBottom", outerPaddingBottom)
         put("gapH", gapH)
         put("gapV", gapV)
@@ -115,6 +131,7 @@ data class QsConfig(
         put("sliderHaptics", sliderHaptics)
         put("sliderTrackAlpha", sliderTrackAlpha)
 
+        put("tileSquareLock", tileSquareLock)
         put("tileHeight", tileHeight)
         put("tileWidthPercent", tileWidthPercent)
         put("tileRadius", tileRadius)
@@ -151,9 +168,16 @@ data class QsConfig(
                     forceBypass = j.optBoolean("forceBypass", d.forceBypass),
                     tileOrder = j.optString("tileOrder", d.tileOrder),
 
+                    showBentoQqs = j.optBoolean("showBentoQqs", d.showBentoQqs),
+                    qqsTileHeight = j.optInt("qqsTileHeight", d.qqsTileHeight).coerceIn(48, 86),
+                    qqsTopPadding = j.optInt("qqsTopPadding", d.qqsTopPadding).coerceIn(24, 96),
+                    qqsRowCount = j.optInt("qqsRowCount", d.qqsRowCount).coerceIn(1, 2),
+
                     columns = j.optInt("columns", d.columns).coerceIn(3, 5),
                     outerPaddingH = j.optInt("outerPaddingH", d.outerPaddingH).coerceIn(4, 36),
-                    outerPaddingTop = j.optInt("outerPaddingTop", d.outerPaddingTop).coerceIn(0, 120),
+                    outerPaddingTop = j.optInt("outerPaddingTop", d.outerPaddingTop).coerceIn(0, 180),
+                    autoClearHeader = j.optBoolean("autoClearHeader", d.autoClearHeader),
+                    extraTopOffset = j.optInt("extraTopOffset", d.extraTopOffset).coerceIn(0, 60),
                     outerPaddingBottom = j.optInt("outerPaddingBottom", d.outerPaddingBottom).coerceIn(0, 80),
                     gapH = j.optInt("gapH", d.gapH).coerceIn(4, 28),
                     gapV = j.optInt("gapV", d.gapV).coerceIn(4, 28),
@@ -188,6 +212,7 @@ data class QsConfig(
                     sliderHaptics = j.optBoolean("sliderHaptics", d.sliderHaptics),
                     sliderTrackAlpha = j.optInt("sliderTrackAlpha", d.sliderTrackAlpha).coerceIn(40, 255),
 
+                    tileSquareLock = j.optBoolean("tileSquareLock", d.tileSquareLock),
                     tileHeight = j.optInt("tileHeight", d.tileHeight).coerceIn(52, 120),
                     tileWidthPercent = j.optInt("tileWidthPercent", d.tileWidthPercent).coerceIn(65, 100),
                     tileRadius = j.optInt("tileRadius", d.tileRadius).coerceIn(0, 999),
@@ -219,27 +244,26 @@ data class QsConfig(
         fun applyAlpha(color: Int, alpha: Int): Int =
             Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
 
-        /** Built-in presets inspired by AxionOS 2.8 and popular QS styles. */
         val presets: List<Pair<String, QsConfig>> = listOf(
             "AxionOS 2.8" to QsConfig(),
             "Compact" to QsConfig(
-                outerPaddingH = 14, gapH = 9, gapV = 9,
-                mediaHeight = 148, mediaRadius = 22,
-                pillHeight = 69, pillBadgeSize = 40,
-                sliderHeight = 156, tileHeight = 74, tileIconSize = 20
+                outerPaddingH = 14, gapH = 10, gapV = 10,
+                mediaHeight = 160, mediaRadius = 24,
+                pillHeight = 75, pillBadgeSize = 40,
+                sliderHeight = 166, tileSquareLock = true, tileIconSize = 20, qqsTileHeight = 56
             ),
             "Squircle" to QsConfig(
                 mediaRadius = 24, pillRadius = 24, sliderRadius = 24,
                 tileRadius = 24, headerBtnRadius = 14,
-                mediaHeight = 176, pillHeight = 82, sliderHeight = 186, tileHeight = 86
+                tileSquareLock = true, mediaHeight = 188, pillHeight = 88, sliderHeight = 194
             ),
             "Slim Sliders" to QsConfig(
-                sliderWidthPercent = 78, sliderHeight = 200,
-                tileWidthPercent = 94, tileHeight = 88, mediaHeight = 182, pillHeight = 85
+                sliderWidthPercent = 76, sliderHeight = 194,
+                tileWidthPercent = 94, tileSquareLock = true
             ),
             "Monet Rounded" to QsConfig(
                 useMonetAccent = true, mediaRadius = 30, pillRadius = 28,
-                sliderRadius = 28, tileRadius = 32, headerBtnRadius = 999
+                sliderRadius = 28, tileRadius = 999, headerBtnRadius = 999, tileSquareLock = true
             )
         )
     }

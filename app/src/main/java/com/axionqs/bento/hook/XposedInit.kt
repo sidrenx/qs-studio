@@ -9,6 +9,7 @@ class XposedInit : IXposedHookLoadPackage {
         if (lpparam.packageName != "com.android.systemui") return
         try {
             XposedBridge.log("[AxionQsBento] Hooking com.android.systemui (process=${lpparam.processName})")
+            SystemUiRegistry.install(lpparam)
             QsBentoHook.install(lpparam)
         } catch (t: Throwable) {
             XposedBridge.log("[AxionQsBento] Fatal init error (falling back to stock QS): ${t.stackTraceToString()}")

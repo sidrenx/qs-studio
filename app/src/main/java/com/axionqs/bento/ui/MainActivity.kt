@@ -174,16 +174,38 @@ class MainActivity : Activity() {
             card.addView(btnRow)
         }
 
-        // 2) Grid & Panel
+        // 2) Single-Swipe Notification Shade (QQS)
+        addSection("Single-Swipe Shade (QQS)") { card ->
+            addSwitch(card, "Customize Single-Swipe QQS", "Replace old square tiles above notifications", config.showBentoQqs) {
+                applyConfig(config.copy(showBentoQqs = it))
+            }
+            addSlider(card, "QQS Row Count (1=pills, 2=+icons)", config.qqsRowCount, 1, 2, "") {
+                applyConfig(config.copy(qqsRowCount = it))
+            }
+            addSlider(card, "QQS Tile Height", config.qqsTileHeight, 48, 84, "dp") {
+                applyConfig(config.copy(qqsTileHeight = it))
+            }
+            addSlider(card, "QQS Top Padding", config.qqsTopPadding, 24, 96, "dp") {
+                applyConfig(config.copy(qqsTopPadding = it))
+            }
+        }
+
+        // 3) Grid & Panel
         addSection("Grid & Panel Spacing") { card ->
+            addSwitch(card, "Auto-Clear Top Header Overlap", "Automatically push below clock/carrier bar", config.autoClearHeader) {
+                applyConfig(config.copy(autoClearHeader = it))
+            }
+            addSlider(card, "Extra Top Offset", config.extraTopOffset, 0, 48, "dp") {
+                applyConfig(config.copy(extraTopOffset = it))
+            }
+            addSlider(card, "Fallback Top Padding", config.outerPaddingTop, 20, 160, "dp") {
+                applyConfig(config.copy(outerPaddingTop = it))
+            }
             addSlider(card, "Columns", config.columns, 3, 5, "") {
                 applyConfig(config.copy(columns = it))
             }
             addSlider(card, "Outer Padding (Left/Right)", config.outerPaddingH, 6, 32, "dp") {
                 applyConfig(config.copy(outerPaddingH = it))
-            }
-            addSlider(card, "Top Padding (Status Bar Clear)", config.outerPaddingTop, 0, 96, "dp") {
-                applyConfig(config.copy(outerPaddingTop = it))
             }
             addSlider(card, "Horizontal Gap", config.gapH, 4, 24, "dp") {
                 applyConfig(config.copy(gapH = it))
@@ -286,7 +308,10 @@ class MainActivity : Activity() {
 
         // 7) 1x1 Icon Tiles
         addSection("Icon Tiles (1×1)") { card ->
-            addSlider(card, "Tile Height", config.tileHeight, 56, 112, "dp") {
+            addSwitch(card, "Lock 1:1 Perfect Circles", "Match tile height to column width", config.tileSquareLock) {
+                applyConfig(config.copy(tileSquareLock = it))
+            }
+            addSlider(card, "Tile Height (when unlocked)", config.tileHeight, 56, 112, "dp") {
                 applyConfig(config.copy(tileHeight = it))
             }
             addSlider(card, "Tile Width Scale", config.tileWidthPercent, 65, 100, "%") {
