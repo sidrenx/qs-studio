@@ -81,6 +81,19 @@ class BentoPreviewView(context: Context) : View(context) {
         setMeasuredDimension(w, finalH)
     }
 
+    private fun computeRowHeights(packed: com.axionqs.bento.config.PackedBentoGrid, rowUnitH: Float, s: Float): FloatArray {
+        val pillH = config.pillHeight * s
+        return FloatArray(packed.totalRows) { r ->
+            if (previewQqs) {
+                pillH
+            } else {
+                val hasCircle = packed.placements.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 && it.row <= r && r < it.row + it.rowSpan }
+                val hasPill = packed.placements.any { !it.item.isWidget && it.colSpan >= 2 && it.rowSpan == 1 && it.row <= r && r < it.row + it.rowSpan }
+                if (hasPill && !hasCircle) pillH else rowUnitH
+            }
+        }
+    }
+
     private fun computeDesiredHeightPx(wPx: Int): Int {
         val s = wPx / 432f
         val cfg = config
@@ -106,7 +119,8 @@ class BentoPreviewView(context: Context) : View(context) {
 
         val packed = BentoGridPacker.pack(resolveActiveItems(), cols)
         if (packed.totalRows > 0) {
-            y += packed.totalRows * rowUnitH + (packed.totalRows - 1) * gapV
+            val rowHeights = computeRowHeights(packed, rowUnitH, s)
+            y += rowHeights.sum() + (packed.totalRows - 1) * gapV
         } else {
             y += 60f * s
         }
@@ -187,12 +201,22 @@ class BentoPreviewView(context: Context) : View(context) {
         }
 
         val packed = BentoGridPacker.pack(resolveActiveItems(), cols)
+        val rowHeights = computeRowHeights(packed, rowUnitH, s)
+        val rowTops = FloatArray(packed.totalRows)
+        var cy = 0f
+        for (r in 0 until packed.totalRows) {
+            rowTops[r] = cy
+            cy += rowHeights[r] + if (r < packed.totalRows - 1) gapV else 0f
+        }
 
         packed.placements.forEach { p ->
             val boxW = p.colSpan * cellW + (p.colSpan - 1) * gapH
-            val boxH = p.rowSpan * rowUnitH + (p.rowSpan - 1) * gapV
+            var boxH = (p.rowSpan - 1) * gapV
+            for (rr in p.row until (p.row + p.rowSpan).coerceAtMost(packed.totalRows)) {
+                boxH += rowHeights[rr]
+            }
             val left = padH + p.col * (cellW + gapH)
-            val top = y + p.row * (rowUnitH + gapV)
+            val top = y + if (p.row < packed.totalRows) rowTops[p.row] else 0f
             val item = p.item
 
             when {
@@ -314,14 +338,14 @@ class BentoPreviewView(context: Context) : View(context) {
                 // Top-right output icon
                 drawIcon(canvas, BentoIcon.PHONE_DEVICE, left + w - mp - 9f * s, top + mp + 11f * s, 14f * s, Color.WHITE)
 
-                // Right-center vibrant squircle Play/Pause pill
-                val pillW = 38f * s
-                val pillH = 28f * s
+                // Right-center compact vibrant squircle Play/Pause pill
+                val pillW = 30f * s
+                val pillH = 25f * s
                 val pillL = left + w - mp - pillW - 2f * s
                 val pillT = top + h * 0.50f - pillH / 2f + 4f * s
                 rect.set(pillL, pillT, pillL + pillW, pillT + pillH)
                 badgeBgPaint.color = Color.parseColor("#CE5238")
-                canvas.drawRoundRect(rect, 9.5f * s, 9.5f * s, badgeBgPaint)
+                canvas.drawRoundRect(rect, 8f * s, 8f * s, badgeBgPaint)
                 drawIcon(canvas, BentoIcon.PAUSE, rect.centerX(), rect.centerY(), 13f * s, Color.WHITE)
 
                 // Bottom row: Prev | Wavy Squiggly Seek Bar | Next

@@ -244,7 +244,15 @@ class MediaCardView(context: Context) : FrameLayout(context) {
 
     init {
         setWillNotDraw(false)
-        setOnClickListener { onCardClick?.invoke() }
+        setOnClickListener {
+            if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+            onCardClick?.invoke()
+        }
+        setOnLongClickListener {
+            if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+            onCardClick?.invoke()
+            true
+        }
         BentoMotion.attachSpringPress(this, 0.97f, { false })
 
         timesRow.addView(elapsedView, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
@@ -307,10 +315,10 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 })
                 outer.addView(topRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP))
 
-                // Floating right-center vibrant squircle Play/Pause pill
+                // Floating right-center vibrant squircle Play/Pause pill (compact outer box, crisp 20dp inner icon)
                 outer.addView(
                     playBtn,
-                    LayoutParams(dpI(52f), dpI(38f), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                    LayoutParams(dpI(40f), dpI(34f), Gravity.END or Gravity.CENTER_VERTICAL).apply {
                         rightMargin = dpI(14f)
                         topMargin = dpI(6f)
                     }
@@ -566,14 +574,14 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         val icon = if (isPlaying) BentoIcon.PAUSE else BentoIcon.PLAY
         when (mediaStyle) {
             0 -> {
-                // Vibrant artwork-matched terracotta/accent squircle pill with crisp white icon!
+                // Vibrant artwork-matched squircle pill (tighter outer rectangle, crisp 20dp inner icon!)
                 val pillColor = processedArt?.vibrantColor ?: Color.parseColor("#C95035")
                 playBtn.background = GradientDrawable().apply {
                     setColor(pillColor)
-                    cornerRadius = dp(13f)
+                    cornerRadius = dp(11f)
                 }
                 playBtn.elevation = dp(4f)
-                val p = dpI(9f)
+                val p = dpI(7f)
                 playBtn.setPadding(p, p, p, p)
                 playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, Color.WHITE))
             }

@@ -480,16 +480,20 @@ class SystemUiBridge(
             }
 
             "wifi" -> {
-                // Dedicated Wi-Fi-only bottom sheet panel (NOT combined Internet/Mobile Data dialog)
-                val wifiPanel = Intent(Settings.Panel.ACTION_WIFI)
-                val hasPanel = runCatching {
-                    context.packageManager.resolveActivity(wifiPanel, 0) != null
+                val accent = runCatching { context.getColor(android.R.color.system_accent1_200) }
+                    .getOrDefault(android.graphics.Color.parseColor("#B7DEFA"))
+                val shown = runCatching {
+                    com.axionqs.bento.ui.SystemUiDialogs.showWifiFloatingDialog(
+                        context = context,
+                        wifiManager = wifiManager,
+                        accentColor = accent,
+                        onOpenWifiSettings = { collapsePanelsAndLaunch(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+                    )
+                    true
                 }.getOrDefault(false)
-                if (hasPanel) {
-                    collapsePanelsAndLaunch(wifiPanel)
-                    return
-                }
-                // Fallback 1: InternetDialogManager with canConfigMobileData=false, canConfigWifi=true
+                if (shown) return
+
+                // Fallback: InternetDialogManager with canConfigMobileData=false, canConfigWifi=true
                 val mgrOk = runCatching {
                     val mgr = SystemUiRegistry.internetDialogMgrRef?.get() ?: return@runCatching false
                     val m = mgr.javaClass.methods.firstOrNull { it.name == "create" && it.parameterCount >= 3 }
@@ -499,7 +503,6 @@ class SystemUiBridge(
                     for (i in m.parameterTypes.indices) {
                         args[i] = when (m.parameterTypes[i]) {
                             Boolean::class.javaPrimitiveType -> {
-                                // (aboveStatusBar=true, canConfigMobileData=false, canConfigWifi=true)
                                 val valBool = (boolIdx != 1)
                                 boolIdx++
                                 valBool
@@ -512,7 +515,6 @@ class SystemUiBridge(
                 }.getOrDefault(false)
                 if (mgrOk) return
 
-                // Fallback 2: Wi-Fi Settings screen
                 collapsePanelsAndLaunch(Intent(Settings.ACTION_WIFI_SETTINGS))
             }
 
@@ -688,6 +690,23 @@ class SystemUiBridge(
         if (s == "bt" || s == "bluetooth") {
             openTileDialog("bt")
             return
+        }
+        if (s == "flashlight" || s == "torch") {
+            val accent = runCatching { context.getColor(android.R.color.system_accent1_200) }
+                .getOrDefault(android.graphics.Color.parseColor("#B7DEFA"))
+            val shown = runCatching {
+                com.axionqs.bento.ui.SystemUiDialogs.showTorchIntensityDialog(
+                    context = context,
+                    cameraManager = cameraManager,
+                    torchCameraId = torchCameraId,
+                    flashlightController = SystemUiRegistry.flashlightControllerRef?.get(),
+                    initialOn = isTorchCurrentlyOn(),
+                    accentColor = accent,
+                    onStateChanged = { on -> torchEnabled = on }
+                )
+                true
+            }.getOrDefault(false)
+            if (shown) return
         }
         // Try native QSTile longClick (opens built-in popup dialogs like Flashlight strength, Modes, custom tile prefs!)
         if (invokeTileClick(spec, "longClick")) return
@@ -913,11 +932,54 @@ class SystemUiBridge(
     }
 
     fun openMediaApp() {
+        val c = getActiveMediaController()
+        val cap = SystemUiRegistry.capturedMedia
+        val pkg = c?.packageName ?: cap?.packageName
+
+        collapsePanelsOnly()
+
+        // 1) Try PendingIntent from MediaData / MediaSession with BAL allowed (Android 14–17)
+        val pi = cap?.clickIntent ?: c?.sessionActivity
+        if (pi != null) {
+            val piOk = runCatching {
+                val opts = android.app.ActivityOptions.makeBasic()
+                if (Build.VERSION.SDK_INT >= 34) {
+                    runCatching {
+                        opts.javaClass.methods.firstOrNull {
+                            it.name == "setPendingIntentBackgroundActivityStartMode" && it.parameterCount == 1
+                        }?.invoke(opts, 1) // MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= 34) {
+                    pi.send(context, 0, null, null, null, null, opts.toBundle())
+                } else {
+                    pi.send()
+                }
+                true
+            }.getOrDefault(false)
+            if (piOk) return
+        }
+
+        // 2) Direct launch intent for the exact playing package (YouTube, YT Music, Spotify, etc.)
+        if (!pkg.isNullOrBlank()) {
+            val launch = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
+            if (launch != null) {
+                launchIntent(launch)
+                return
+            }
+        }
+
+        // 3) Generic music app fallback
+        launchIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC))
+    }
+
+    private fun collapsePanelsOnly() {
         runCatching {
-            val pi = SystemUiRegistry.capturedMedia?.clickIntent
-                ?: getActiveMediaController()?.sessionActivity
-            if (pi != null) pi.send()
-            else launchIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC))
+            val svcMgr = Class.forName("android.os.ServiceManager")
+            val binder = svcMgr.getMethod("getService", String::class.java).invoke(null, "statusbar")
+            val stub = Class.forName("com.android.internal.statusbar.IStatusBarService\$Stub")
+            val svc = stub.getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)
+            svc?.javaClass?.getMethod("collapsePanels")?.invoke(svc)
         }
     }
 

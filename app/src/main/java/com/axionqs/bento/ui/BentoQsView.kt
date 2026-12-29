@@ -44,9 +44,36 @@ class BentoQsView(
     private fun dp(v: Int): Int = (v * density).roundToInt()
     private fun dpF(v: Int): Float = v * density
 
-    private val scrollView = ScrollView(context).apply {
+    private val scrollView = object : ScrollView(context) {
+        private var startY = 0f
+        private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+
+        override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    startY = ev.y
+                    if (canScrollVertically(1) || canScrollVertically(-1)) {
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dy = ev.y - startY
+                    if (kotlin.math.abs(dy) > touchSlop) {
+                        val canMove = if (dy < 0) canScrollVertically(1) else canScrollVertically(-1)
+                        parent?.requestDisallowInterceptTouchEvent(canMove)
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                }
+            }
+            return super.dispatchTouchEvent(ev)
+        }
+    }.apply {
         isVerticalScrollBarEnabled = true
-        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        overScrollMode = View.OVER_SCROLL_ALWAYS
+        isNestedScrollingEnabled = true
+        isFillViewport = false
     }
     private val rootColumn = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -209,15 +236,31 @@ class BentoQsView(
         val packed = BentoGridPacker.pack(layoutItems, cols)
 
         val gridCanvas = FrameLayout(context)
-        val gridHeightPx = if (packed.totalRows > 0) {
-            packed.totalRows * rowUnitH + (packed.totalRows - 1) * gapV
-        } else 0
+        val rowHeights = IntArray(packed.totalRows) { r ->
+            val rowHasCircle = packed.placements.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 && it.row <= r && r < it.row + it.rowSpan }
+            val rowHasPill = packed.placements.any { !it.item.isWidget && it.colSpan >= 2 && it.rowSpan == 1 && it.row <= r && r < it.row + it.rowSpan }
+            if (rowHasPill && !rowHasCircle) dp(config.pillHeight) else rowUnitH
+        }
+        val rowTops = IntArray(packed.totalRows)
+        var cursorY = 0
+        for (r in 0 until packed.totalRows) {
+            rowTops[r] = cursorY
+            cursorY += rowHeights[r] + if (r < packed.totalRows - 1) gapV else 0
+        }
+        val gridHeightPx = cursorY
+        val safeBot = padBot.coerceAtLeast(dp(56))
+        if (rootColumn.paddingBottom != safeBot) {
+            rootColumn.setPadding(padH, padTop, padH, safeBot)
+        }
 
         packed.placements.forEach { p ->
             val boxW = p.colSpan * cellW + (p.colSpan - 1) * gapH
-            val boxH = p.rowSpan * rowUnitH + (p.rowSpan - 1) * gapV
+            var boxH = (p.rowSpan - 1) * gapV
+            for (rr in p.row until (p.row + p.rowSpan).coerceAtMost(packed.totalRows)) {
+                boxH += rowHeights[rr]
+            }
             val left = p.col * (cellW + gapH)
-            val top = p.row * (rowUnitH + gapV)
+            val top = if (p.row < packed.totalRows) rowTops[p.row] else 0
 
             val item = p.item
             val view: View

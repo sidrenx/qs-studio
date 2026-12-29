@@ -103,7 +103,15 @@ class CompactMediaView(
 
     init {
         setWillNotDraw(false)
-        setOnClickListener { onCardClick?.invoke() }
+        setOnClickListener {
+            BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+            onCardClick?.invoke()
+        }
+        setOnLongClickListener {
+            BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+            onCardClick?.invoke()
+            true
+        }
         buildLayout()
         refreshIcons()
     }
