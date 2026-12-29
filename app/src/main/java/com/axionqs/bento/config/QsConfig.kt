@@ -14,7 +14,10 @@ data class QsConfig(
     val showBentoQqs: Boolean = true,
     val qqsTileHeight: Int = 68,      // dp
     val qqsTopPadding: Int = 46,      // dp (fallback clearance below status bar)
-    val qqsRowCount: Int = 2,         // 1 (pills only) or 2 (pills + 4 icon tiles)
+    val qqsBottomGap: Int = 14,       // dp gap between QQS bar and first notification
+    val qqsShowIconRow: Boolean = false, // optional extra 4-icon row below Media+WiFi/BT
+    val qqsCollapseEmptySpace: Boolean = true, // pull notifications up to remove dead stock media gap
+    val qqsRowCount: Int = 2,         // reserved for legacy configs
 
     // Grid & Panel
     val columns: Int = 4,
@@ -91,6 +94,9 @@ data class QsConfig(
         put("showBentoQqs", showBentoQqs)
         put("qqsTileHeight", qqsTileHeight)
         put("qqsTopPadding", qqsTopPadding)
+        put("qqsBottomGap", qqsBottomGap)
+        put("qqsShowIconRow", qqsShowIconRow)
+        put("qqsCollapseEmptySpace", qqsCollapseEmptySpace)
         put("qqsRowCount", qqsRowCount)
 
         put("columns", columns)
@@ -173,6 +179,9 @@ data class QsConfig(
                     showBentoQqs = j.optBoolean("showBentoQqs", d.showBentoQqs),
                     qqsTileHeight = j.optInt("qqsTileHeight", d.qqsTileHeight).coerceIn(48, 86),
                     qqsTopPadding = j.optInt("qqsTopPadding", d.qqsTopPadding).coerceIn(24, 96),
+                    qqsBottomGap = j.optInt("qqsBottomGap", d.qqsBottomGap).coerceIn(0, 60),
+                    qqsShowIconRow = j.optBoolean("qqsShowIconRow", d.qqsShowIconRow),
+                    qqsCollapseEmptySpace = j.optBoolean("qqsCollapseEmptySpace", d.qqsCollapseEmptySpace),
                     qqsRowCount = j.optInt("qqsRowCount", d.qqsRowCount).coerceIn(1, 2),
 
                     columns = j.optInt("columns", d.columns).coerceIn(3, 5),

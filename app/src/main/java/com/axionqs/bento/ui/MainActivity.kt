@@ -179,10 +179,16 @@ class MainActivity : Activity() {
             addSwitch(card, "Customize Single-Swipe QQS", "Media Card (left) + Wi-Fi / BT pills (right)", config.showBentoQqs) {
                 applyConfig(config.copy(showBentoQqs = it))
             }
-            addSlider(card, "QQS Row Count (1=pills, 2=+icons)", config.qqsRowCount, 1, 2, "") {
-                applyConfig(config.copy(qqsRowCount = it))
+            addSwitch(card, "Collapse Empty Space", "Pull notifications up below QQS bar", config.qqsCollapseEmptySpace) {
+                applyConfig(config.copy(qqsCollapseEmptySpace = it))
             }
-            addSlider(card, "QQS Tile Height", config.qqsTileHeight, 48, 84, "dp") {
+            addSlider(card, "QQS Notification Gap", config.qqsBottomGap, 0, 48, "dp") {
+                applyConfig(config.copy(qqsBottomGap = it))
+            }
+            addSwitch(card, "Add Extra 4-Icon Row in QQS", "Optional quick circular tiles under Media + Wi-Fi/BT", config.qqsShowIconRow) {
+                applyConfig(config.copy(qqsShowIconRow = it))
+            }
+            addSlider(card, "QQS Tile Height (extra row)", config.qqsTileHeight, 48, 84, "dp") {
                 applyConfig(config.copy(qqsTileHeight = it))
             }
             addSlider(card, "QQS Top Padding", config.qqsTopPadding, 24, 96, "dp") {

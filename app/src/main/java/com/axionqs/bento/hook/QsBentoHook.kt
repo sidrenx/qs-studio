@@ -48,6 +48,8 @@ object QsBentoHook {
     private var receiversRegistered = false
     private var healthyPosted = false
     private var loggedFirstExpansion = false
+    private var loggedMinHeight = false
+    private var loggedTopPadding = false
 
     private val configReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -203,6 +205,44 @@ object QsBentoHook {
             })
         }
 
+        // 4b) Collapse dead space left by hidden stock media player on single-swipe shade
+        runCatching {
+            val unhooks = XposedBridge.hookAllMethods(qsClass, "getQsMinExpansionHeight", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (!shouldCollapseQqsSpace()) return
+                    val orig = param.result as? Int ?: return
+                    val desired = qqsBarRef?.get()?.getDesiredBottomPx() ?: return
+                    if (desired in 120 until orig) {
+                        if (!loggedMinHeight) {
+                            loggedMinHeight = true
+                            XposedBridge.log("[AxionQsBento] getQsMinExpansionHeight $orig -> $desired")
+                        }
+                        param.result = desired
+                    }
+                }
+            })
+            XposedBridge.log("[AxionQsBento] Hooked getQsMinExpansionHeight x${unhooks.size}")
+        }
+
+        runCatching {
+            val unhooks = XposedBridge.hookAllMethods(qsClass, "calculateNotificationsTopPadding", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val isQsExpanding = param.args.firstOrNull() as? Boolean ?: false
+                    if (isQsExpanding || !shouldCollapseQqsSpace()) return
+                    val orig = (param.result as? Number)?.toFloat() ?: return
+                    val desired = qqsBarRef?.get()?.getDesiredBottomPx()?.toFloat() ?: return
+                    if (desired in 120f..orig) {
+                        if (!loggedTopPadding) {
+                            loggedTopPadding = true
+                            XposedBridge.log("[AxionQsBento] calculateNotificationsTopPadding $orig -> $desired")
+                        }
+                        param.result = desired
+                    }
+                }
+            })
+            XposedBridge.log("[AxionQsBento] Hooked calculateNotificationsTopPadding x${unhooks.size}")
+        }
+
         // 5) Clean up on onDestroyView
         runCatching {
             val m = findMethodInHierarchy(qsClass, "onDestroyView")
@@ -225,6 +265,18 @@ object QsBentoHook {
         }
 
         XposedBridge.log("[AxionQsBento] Hooks registered on $QS_FRAGMENT_COMPOSE")
+    }
+
+    private fun shouldCollapseQqsSpace(): Boolean {
+        if (!config.enabled || !config.showBentoQqs || !config.qqsCollapseEmptySpace) return false
+        if (CrashGuard.safeModeActive || editModeBypass || sessionBypass) return false
+        if (qqsBarRef?.get() == null) return false
+        val ctx = appContextRef?.get() ?: return false
+        val locked = runCatching {
+            val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+            km?.isKeyguardLocked == true
+        }.getOrDefault(false)
+        return !locked
     }
 
     private fun findMethodInHierarchy(start: Class<*>, name: String, vararg params: Class<*>): java.lang.reflect.Method? {

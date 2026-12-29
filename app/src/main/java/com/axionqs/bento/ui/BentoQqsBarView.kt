@@ -36,11 +36,12 @@ class BentoQqsBarView(
 
     private data class Holder(
         val spec: String,
+        val isPill: Boolean,
         val root: View,
-        val badge: View,
+        val badge: View?,
         val iconView: ImageView,
-        val titleView: TextView,
-        val subtitleView: TextView,
+        val titleView: TextView?,
+        val subtitleView: TextView?,
         val drawable: BentoIconDrawable
     )
 
@@ -200,13 +201,57 @@ class BentoQqsBarView(
             texts.addView(subTv)
             root.addView(texts, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
-            holders.add(Holder(spec, root, badge, iv, titleTv, subTv, drawable))
+            holders.add(Holder(spec, true, root, badge, iv, titleTv, subTv, drawable))
             pillsCol.addView(root, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, pillH).apply {
                 if (idx == 0) bottomMargin = gapV
             })
         }
         topRow.addView(pillsCol, LinearLayout.LayoutParams(pillsWidth, LayoutParams.WRAP_CONTENT))
         addView(topRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        // Optional Row 2: 4 circular quick icon tiles (off by default to keep QQS compact)
+        if (config.qqsShowIconRow) {
+            val remaining = allSpecs.filterNot { pillSpecs.contains(it) }.take(4)
+            if (remaining.isNotEmpty()) {
+                val iconRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val tileSize = dp(config.qqsTileHeight)
+                val tW = if (config.tileSquareLock) tileSize else (cellW * (config.tileWidthPercent / 100f)).roundToInt()
+                val tRadius = dpF(config.tileRadius).coerceAtMost(minOf(tW, tileSize) / 2f)
+                val tIconSize = dp(config.tileIconSize).coerceAtMost(minOf(tW, tileSize) - dp(12))
+
+                for (c in 0 until 4) {
+                    val spec = remaining.getOrNull(c)
+                    val box = FrameLayout(context)
+                    if (spec != null) {
+                        val d = BentoIconDrawable.forContext(context, iconForSpec(spec), primaryText)
+                        val btn = FrameLayout(context).apply {
+                            background = makeRipple(inactiveSurface, tRadius)
+                            setOnClickListener {
+                                bridge.clickTile(spec)
+                                postDelayed({ refreshAll() }, 250)
+                            }
+                            setOnLongClickListener {
+                                bridge.longClickTile(spec)
+                                true
+                            }
+                        }
+                        val iv = ImageView(context).apply { setImageDrawable(d) }
+                        btn.addView(iv, FrameLayout.LayoutParams(tIconSize, tIconSize, Gravity.CENTER))
+                        holders.add(Holder(spec, false, btn, null, iv, null, null, d))
+                        box.addView(btn, FrameLayout.LayoutParams(tW, tileSize, Gravity.CENTER))
+                    }
+                    iconRow.addView(box, LinearLayout.LayoutParams(cellW, tileSize).apply {
+                        if (c < 3) marginEnd = gapH
+                    })
+                }
+                addView(iconRow, LayoutParams(LayoutParams.MATCH_PARENT, tileSize).apply {
+                    topMargin = gapV
+                })
+            }
+        }
 
         refreshAll()
     }
@@ -221,27 +266,55 @@ class BentoQqsBarView(
         return if (insetTop > 0) maxOf(fallback, insetTop + dp(6)) else fallback
     }
 
+    /** Exact bottom Y coordinate (in px) where notifications should start right beneath this QQS bar. */
+    fun getDesiredBottomPx(): Int {
+        val padTop = resolveQqsTopPaddingPx()
+        val gapV = dp(config.gapV)
+        val pillH = dp(config.pillHeight)
+        val pillStackH = pillH * 2 + gapV
+        val mediaH = if (config.mediaHeight == 167) pillStackH else dp(config.mediaHeight)
+        val topBlockH = maxOf(mediaH, pillStackH)
+        val extraRowH = if (config.qqsShowIconRow) dp(config.qqsTileHeight) + gapV else 0
+        val computed = padTop + topBlockH + extraRowH + dp(config.qqsBottomGap)
+        return if (measuredHeight > dp(120)) {
+            maxOf(measuredHeight - dp(10) + dp(config.qqsBottomGap), computed)
+        } else {
+            computed
+        }
+    }
+
     fun refreshAll() {
         val targetTop = resolveQqsTopPaddingPx()
         if (paddingTop != targetTop) setPadding(paddingLeft, targetTop, paddingRight, paddingBottom)
 
         val accent = resolveAccent()
         val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
+        val inactiveSurface = QsConfig.applyAlpha(
+            QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1A2328")),
+            config.tileBgAlpha
+        )
         val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
         val pillH = dp(config.pillHeight)
+        val tileSize = dp(config.qqsTileHeight)
         val badgeSize = dp(config.pillBadgeSize).coerceAtMost(pillH - dp(12))
 
         holders.forEach { h ->
             val state: TileUiState = bridge.readTileState(h.spec)
-            val badgeBg = if (state.active) accent else QsConfig.applyAlpha(Color.WHITE, 38)
-            h.badge.background = makeRipple(badgeBg, badgeSize / 2f)
-            h.drawable.iconTint = if (state.active) activeIcon else primaryText
-            h.titleView.text = state.label
-            if (config.pillShowSubtitle && state.subtitle.isNotBlank()) {
-                h.subtitleView.text = state.subtitle
-                h.subtitleView.visibility = View.VISIBLE
+            if (h.isPill) {
+                val badgeBg = if (state.active) accent else QsConfig.applyAlpha(Color.WHITE, 38)
+                h.badge?.background = makeRipple(badgeBg, badgeSize / 2f)
+                h.drawable.iconTint = if (state.active) activeIcon else primaryText
+                h.titleView?.text = state.label
+                if (config.pillShowSubtitle && state.subtitle.isNotBlank()) {
+                    h.subtitleView?.text = state.subtitle
+                    h.subtitleView?.visibility = View.VISIBLE
+                } else {
+                    h.subtitleView?.visibility = View.GONE
+                }
             } else {
-                h.subtitleView.visibility = View.GONE
+                val r = dpF(config.tileRadius).coerceAtMost(tileSize / 2f)
+                h.root.background = makeRipple(if (state.active) accent else inactiveSurface, r)
+                h.drawable.iconTint = if (state.active) activeIcon else primaryText
             }
             h.iconView.invalidate()
         }
