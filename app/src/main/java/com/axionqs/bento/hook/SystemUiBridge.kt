@@ -85,13 +85,37 @@ class SystemUiBridge(
 
     private fun getTile(spec: String): Any? {
         SystemUiRegistry.tiles[spec]?.get()?.let { return it }
-        // Case-insensitive or alias lookup (e.g. "internet" vs "wifi")
-        if (spec == "wifi") {
-            SystemUiRegistry.tiles["internet"]?.get()?.let { return it }
-        } else if (spec == "internet") {
-            SystemUiRegistry.tiles["wifi"]?.get()?.let { return it }
+        discoveredTiles[spec]?.let { return it }
+
+        val s = spec.lowercase()
+        val aliases = when (s) {
+            "wifi" -> listOf("internet", "wifi")
+            "internet" -> listOf("wifi", "internet")
+            "bt", "bluetooth" -> listOf("bt", "bluetooth")
+            "saver", "datasaver" -> listOf("saver", "datasaver")
+            "controls", "devicecontrols" -> listOf("controls", "devicecontrols")
+            "qr", "qr_code_scanner" -> listOf("qr", "qr_code_scanner")
+            "dnd", "modes" -> listOf("dnd", "modes")
+            else -> listOf(s)
         }
-        return discoveredTiles[spec]
+
+        val maps = listOf(
+            SystemUiRegistry.tiles.entries.mapNotNull { (k, v) -> v.get()?.let { k to it } },
+            discoveredTiles.entries.map { it.key to it.value }
+        )
+
+        for (entries in maps) {
+            for (alias in aliases) {
+                entries.firstOrNull { it.first.equals(alias, ignoreCase = true) }?.let { return it.second }
+            }
+            if (s.startsWith("custom(")) {
+                val cls = s.substringAfterLast(".").removeSuffix(")")
+                if (cls.length >= 6) {
+                    entries.firstOrNull { it.first.lowercase().contains(cls) }?.let { return it.second }
+                }
+            }
+        }
+        return null
     }
 
     private fun initTorch() {
@@ -240,18 +264,38 @@ class SystemUiBridge(
                 val stateObj = tile.javaClass.methods
                     .firstOrNull { it.name == "getState" && it.parameterCount == 0 }
                     ?.invoke(tile) ?: return@runCatching null
-                val label = runCatching { stateObj.javaClass.getField("label").get(stateObj)?.toString() }.getOrNull()
-                val sec = runCatching { stateObj.javaClass.getField("secondaryLabel").get(stateObj)?.toString() }.getOrNull()
+                val rawLabel = runCatching { stateObj.javaClass.getField("label").get(stateObj)?.toString() }.getOrNull()
+                val rawSec = runCatching { stateObj.javaClass.getField("secondaryLabel").get(stateObj)?.toString() }.getOrNull()
                 val st = runCatching { stateObj.javaClass.getField("state").getInt(stateObj) }.getOrDefault(1)
-                if (!label.isNullOrBlank()) {
-                    TileUiState(spec, label, sec ?: "", active = (st == 2), available = (st != 0))
+                if (!rawLabel.isNullOrBlank()) {
+                    // When spec is specifically "wifi" backed by SystemUI's combined "internet" tile,
+                    // keep the label crisp as "Wi-Fi" and show SSID when connected.
+                    val isWifiAlias = spec.equals("wifi", ignoreCase = true)
+                    val label = if (isWifiAlias && rawLabel.equals("Internet", ignoreCase = true)) {
+                        "Wi-Fi"
+                    } else rawLabel
+                    val sec = if (isWifiAlias && rawLabel.equals("Internet", ignoreCase = true)) {
+                        val enabled = runCatching { wifiManager?.isWifiEnabled == true }.getOrDefault(false)
+                        if (enabled) {
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                val ssid = wifiManager?.connectionInfo?.ssid?.replace("\"", "")
+                                if (ssid.isNullOrBlank() || ssid == "<unknown ssid>") rawSec ?: "On" else ssid
+                            }.getOrDefault(rawSec ?: "On")
+                        } else "Off"
+                    } else rawSec.orEmpty()
+                    val active = if (isWifiAlias && rawLabel.equals("Internet", ignoreCase = true)) {
+                        runCatching { wifiManager?.isWifiEnabled == true }.getOrDefault(st == 2)
+                    } else (st == 2)
+                    TileUiState(spec, label, sec, active = active, available = (st != 0))
                 } else null
             }.getOrNull()
             if (fromNative != null) return fromNative
         }
 
-        // 2) Direct system readers fallback
+        // 2) Direct system readers fallback (labels match BentoItem.friendlyName)
         val s = spec.lowercase()
+        val friendly = com.axionqs.bento.config.BentoItem.friendlyName(spec)
         return when {
             s == "wifi" || s == "internet" -> {
                 val enabled = runCatching { wifiManager?.isWifiEnabled == true }.getOrDefault(false)
@@ -262,7 +306,7 @@ class SystemUiBridge(
                         if (raw.isNullOrBlank() || raw == "<unknown ssid>") "Connected" else raw
                     }.getOrDefault("On")
                 } else "Off"
-                TileUiState(spec, "Wi-Fi", ssid, active = enabled)
+                TileUiState(spec, friendly, ssid, active = enabled)
             }
             s == "bt" || s == "bluetooth" -> {
                 val adapter: BluetoothAdapter? = runCatching { btManager?.adapter }.getOrNull()
@@ -274,10 +318,10 @@ class SystemUiBridge(
                 val op = runCatching { telephonyManager?.networkOperatorName }.getOrNull().orEmpty()
                 TileUiState(spec, "Mobile data", if (on && op.isNotBlank()) op else if (on) "On" else "Off", active = on)
             }
-            s == "flashlight" -> TileUiState(spec, "Flashlight", if (torchEnabled) "On" else "Off", active = torchEnabled)
+            s == "flashlight" -> TileUiState(spec, "Torch", if (torchEnabled) "On" else "Off", active = torchEnabled)
             s == "airplane" -> {
                 val on = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1 }.getOrDefault(false)
-                TileUiState(spec, "Airplane", if (on) "On" else "Off", active = on)
+                TileUiState(spec, "Aeroplane mode", if (on) "On" else "Off", active = on)
             }
             s == "rotation" -> {
                 val auto = runCatching { Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1 }.getOrDefault(false)
@@ -287,11 +331,11 @@ class SystemUiBridge(
                 val night = (context.resources.configuration.uiMode and
                     android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
                     android.content.res.Configuration.UI_MODE_NIGHT_YES
-                TileUiState(spec, "Dark mode", if (night) "On" else "Off", active = night)
+                TileUiState(spec, "Dark theme", if (night) "On" else "Off", active = night)
             }
-            s == "dnd" -> {
+            s == "dnd" || s == "modes" -> {
                 val filter = runCatching { notificationManager?.currentInterruptionFilter }.getOrDefault(NotificationManager.INTERRUPTION_FILTER_ALL)
-                TileUiState(spec, "DND", if (filter != NotificationManager.INTERRUPTION_FILTER_ALL) "On" else "Off", active = filter != NotificationManager.INTERRUPTION_FILTER_ALL)
+                TileUiState(spec, "Modes / DND", if (filter != NotificationManager.INTERRUPTION_FILTER_ALL) "On" else "Off", active = filter != NotificationManager.INTERRUPTION_FILTER_ALL)
             }
             s == "location" -> {
                 val on = runCatching { locationManager?.isLocationEnabled == true }.getOrDefault(false)
@@ -306,7 +350,7 @@ class SystemUiBridge(
                     Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) ==
                         Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
                 }.getOrDefault(false)
-                TileUiState(spec, "Auto bright", if (auto) "On" else "Off", active = auto)
+                TileUiState(spec, "Auto brightness", if (auto) "On" else "Off", active = auto)
             }
             s == "night" -> {
                 val on = runCatching { Settings.Secure.getInt(context.contentResolver, "night_display_activated", 0) == 1 }.getOrDefault(false)
@@ -317,16 +361,12 @@ class SystemUiBridge(
                 TileUiState(spec, "Extra dim", if (on) "On" else "Off", active = on)
             }
             s == "hotspot" -> TileUiState(spec, "Hotspot", "", active = false)
-            s == "screenrecord" -> TileUiState(spec, "Record", "", active = false)
+            s == "screenrecord" -> TileUiState(spec, "Screen record", "", active = false)
             s == "cast" -> TileUiState(spec, "Cast", "", active = false)
             s == "alarm" -> TileUiState(spec, "Alarm", "", active = false)
-            s == "cameratoggle" -> TileUiState(spec, "Camera", "", active = true)
-            s == "mictoggle" -> TileUiState(spec, "Mic", "", active = true)
-            s.startsWith("custom(") -> {
-                val shortName = s.substringAfterLast(".").removeSuffix(")").replace("TileService", "").ifBlank { "Tile" }
-                TileUiState(spec, shortName, "", active = false)
-            }
-            else -> TileUiState(spec, spec.replaceFirstChar { it.uppercase() }, "", active = false)
+            s == "cameratoggle" -> TileUiState(spec, "Camera access", "", active = true)
+            s == "mictoggle" -> TileUiState(spec, "Mic access", "", active = true)
+            else -> TileUiState(spec, friendly, "", active = false)
         }
     }
 
@@ -381,7 +421,7 @@ class SystemUiBridge(
     }
 
     /**
-     * Opens the native popup dialog sheet (Bluetooth devices sheet / Internet panel)
+     * Opens the native popup dialog sheet (Bluetooth devices / dedicated Wi-Fi panel / Internet panel)
      * when tapping the remaining text/body area of 2x1 connectivity pills.
      */
     fun openTileDialog(spec: String) {
@@ -399,11 +439,48 @@ class SystemUiBridge(
 
                 // 2) Try live Bluetooth QSTile click (on PixelOS 17 Compose QS, BT tile click opens the dialog!)
                 if (invokeTileClick(spec, "click")) return
-                launchIntent(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                collapsePanelsAndLaunch(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             }
 
-            "wifi", "internet", "cell" -> {
-                // 1) Try native InternetDialogManager.create(aboveStatusBar, canConfigMobile, canConfigWifi, expandable)
+            "wifi" -> {
+                // Dedicated Wi-Fi-only bottom sheet panel (NOT combined Internet/Mobile Data dialog)
+                val wifiPanel = Intent(Settings.Panel.ACTION_WIFI)
+                val hasPanel = runCatching {
+                    context.packageManager.resolveActivity(wifiPanel, 0) != null
+                }.getOrDefault(false)
+                if (hasPanel) {
+                    collapsePanelsAndLaunch(wifiPanel)
+                    return
+                }
+                // Fallback 1: InternetDialogManager with canConfigMobileData=false, canConfigWifi=true
+                val mgrOk = runCatching {
+                    val mgr = SystemUiRegistry.internetDialogMgrRef?.get() ?: return@runCatching false
+                    val m = mgr.javaClass.methods.firstOrNull { it.name == "create" && it.parameterCount >= 3 }
+                        ?: return@runCatching false
+                    val args = arrayOfNulls<Any>(m.parameterCount)
+                    var boolIdx = 0
+                    for (i in m.parameterTypes.indices) {
+                        args[i] = when (m.parameterTypes[i]) {
+                            Boolean::class.javaPrimitiveType -> {
+                                // (aboveStatusBar=true, canConfigMobileData=false, canConfigWifi=true)
+                                val valBool = (boolIdx != 1)
+                                boolIdx++
+                                valBool
+                            }
+                            else -> null
+                        }
+                    }
+                    m.invoke(mgr, *args)
+                    true
+                }.getOrDefault(false)
+                if (mgrOk) return
+
+                // Fallback 2: Wi-Fi Settings screen
+                collapsePanelsAndLaunch(Intent(Settings.ACTION_WIFI_SETTINGS))
+            }
+
+            "internet", "cell" -> {
+                // Combined Internet / Mobile Network dialog
                 val mgrOk = runCatching {
                     val mgr = SystemUiRegistry.internetDialogMgrRef?.get() ?: return@runCatching false
                     val m = mgr.javaClass.methods.firstOrNull { it.name == "create" && it.parameterCount >= 3 }
@@ -420,9 +497,8 @@ class SystemUiBridge(
                 }.getOrDefault(false)
                 if (mgrOk) return
 
-                // 2) Native Internet QSTile click or Android Internet Panel bottom sheet
                 if (invokeTileClick(spec, "click")) return
-                launchIntent(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+                collapsePanelsAndLaunch(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
             }
 
             else -> clickTile(spec)
@@ -815,6 +891,17 @@ class SystemUiBridge(
             val svc = stub.getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)
             svc?.javaClass?.getMethod("showPowerMenu")?.invoke(svc)
         }
+    }
+
+    private fun collapsePanelsAndLaunch(intent: Intent) {
+        runCatching {
+            val svcMgr = Class.forName("android.os.ServiceManager")
+            val binder = svcMgr.getMethod("getService", String::class.java).invoke(null, "statusbar")
+            val stub = Class.forName("com.android.internal.statusbar.IStatusBarService\$Stub")
+            val svc = stub.getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)
+            svc?.javaClass?.getMethod("collapsePanels")?.invoke(svc)
+        }
+        launchIntent(intent)
     }
 
     fun launchIntent(intent: Intent) {

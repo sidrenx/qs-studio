@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
@@ -80,13 +81,64 @@ class MainActivity : Activity() {
         })
         root.addView(topBar)
 
-        // Pinned live preview card
+        // Preview Mode Bar: Full QS | Short QS | Expand
+        val previewBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), 0, dp(14), dp(6))
+        }
+        lateinit var fullModeBtn: Button
+        lateinit var qqsModeBtn: Button
+        fun stylePreviewTabs(isQqs: Boolean) {
+            fullModeBtn.background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (!isQqs) "#B7DEFA" else "#162026"))
+                cornerRadius = dpF(999)
+            }
+            fullModeBtn.setTextColor(Color.parseColor(if (!isQqs) "#0E1A22" else "#9BAEB8"))
+            qqsModeBtn.background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (isQqs) "#B7DEFA" else "#162026"))
+                cornerRadius = dpF(999)
+            }
+            qqsModeBtn.setTextColor(Color.parseColor(if (isQqs) "#0E1A22" else "#9BAEB8"))
+        }
+        fullModeBtn = makeChipButton("Full QS", "#B7DEFA", "#0E1A22") {
+            preview.previewQqs = false
+            stylePreviewTabs(false)
+        }
+        qqsModeBtn = makeChipButton("Short QS", "#162026", "#9BAEB8") {
+            preview.previewQqs = true
+            stylePreviewTabs(true)
+        }
+        val expandBtn = makeChipButton("Expand ⤢", "#22343E", "#F2F7FA") {
+            showExpandedPreviewDialog()
+        }
+        previewBar.addView(fullModeBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply { marginEnd = dp(6) })
+        previewBar.addView(qqsModeBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply { marginEnd = dp(6) })
+        previewBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        previewBar.addView(expandBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)))
+        root.addView(previewBar)
+
+        // Scrollable full-height live preview card (zero clipped rows!)
+        val previewScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0B1317"))
+                cornerRadius = dpF(22)
+                setStroke(dp(1), Color.parseColor("#243944"))
+            }
+            clipToOutline = true
+        }
         preview = BentoPreviewView(this).apply {
+            systemSpecs = readSystemTileSpecs()
             config = this@MainActivity.config
         }
-        root.addView(
+        previewScroll.addView(
             preview,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(290)).apply {
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        root.addView(
+            previewScroll,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(305)).apply {
                 leftMargin = dp(14)
                 rightMargin = dp(14)
                 bottomMargin = dp(8)
@@ -105,7 +157,7 @@ class MainActivity : Activity() {
             }
         )
 
-        // Presets strip
+        // Presets strip (preserves custom tile layout!)
         val presetScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             setPadding(dp(14), dp(2), dp(14), dp(8))
@@ -114,9 +166,15 @@ class MainActivity : Activity() {
         QsConfig.presets.forEach { (name, presetCfg) ->
             presetRow.addView(
                 makeChipButton(name, "#1A2830", "#B7DEFA") {
-                    applyConfig(presetCfg.copy(enabled = config.enabled))
+                    applyConfig(
+                        presetCfg.copy(
+                            enabled = config.enabled,
+                            qsLayoutJson = config.qsLayoutJson,
+                            qqsLayoutJson = config.qqsLayoutJson
+                        )
+                    )
                     rebuildControls()
-                    toast("Preset: $name")
+                    toast("Preset: $name (kept your tile layout)")
                 },
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -143,7 +201,46 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        val latest = ConfigStore.loadConfig(this)
+        val specs = readSystemTileSpecs()
+        if (latest != config || specs != preview.systemSpecs) {
+            config = latest
+            preview.systemSpecs = specs
+            preview.config = latest
+            rebuildControls()
+        }
         refreshStatus()
+    }
+
+    private fun readSystemTileSpecs(): List<String> {
+        val raw = runCatching {
+            Settings.Secure.getString(contentResolver, "sysui_qs_tiles")
+        }.getOrNull().orEmpty()
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    private fun showExpandedPreviewDialog() {
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#0B1317"))
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val bigPreview = BentoPreviewView(this).apply {
+            systemSpecs = preview.systemSpecs
+            previewQqs = preview.previewQqs
+            config = this@MainActivity.config
+        }
+        scroll.addView(
+            bigPreview,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        AlertDialog.Builder(this)
+            .setTitle(if (preview.previewQqs) "Full Short QS Preview" else "Full QS Panel Preview")
+            .setView(scroll)
+            .setPositiveButton("Edit Tiles") { _, _ ->
+                startActivity(Intent(this, TileEditorActivity::class.java))
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun refreshStatus() {

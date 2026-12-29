@@ -58,23 +58,38 @@ data class BentoItem(
             )
         }
 
+        /** Maps alias tile specs to a single canonical key to prevent duplicate tiles. */
+        fun canonicalKey(id: String): String = when (val s = id.lowercase().trim()) {
+            "internet", "wifi" -> "wifi"
+            "bluetooth", "bt" -> "bt"
+            "datasaver", "saver" -> "saver"
+            "devicecontrols", "controls" -> "controls"
+            "qr", "qr_code_scanner" -> "qr_code_scanner"
+            "modes", "dnd" -> "dnd"
+            else -> if (s.startsWith("custom(")) {
+                val cls = s.substringAfterLast(".").removeSuffix(")")
+                if (cls.isNotBlank()) "custom_cls:$cls" else s
+            } else s
+        }
+
         fun friendlyName(id: String): String {
             return when (id.lowercase()) {
                 ID_MEDIA -> "Media Player"
                 ID_VOLUME -> "Volume Slider"
                 ID_BRIGHTNESS -> "Brightness Slider"
-                "wifi", "internet" -> "Wi-Fi"
+                "wifi" -> "Wi-Fi"
+                "internet" -> "Internet"
                 "bt", "bluetooth" -> "Bluetooth"
                 "cell" -> "Mobile data"
                 "hotspot" -> "Hotspot"
                 "battery" -> "Battery saver"
                 "airplane" -> "Aeroplane mode"
                 "cast" -> "Cast"
-                "dnd" -> "Modes / DND"
+                "dnd", "modes" -> "Modes / DND"
                 "rotation" -> "Auto-rotate"
                 "flashlight" -> "Torch"
                 "alarm" -> "Alarm"
-                "screenrecord" -> "Screen record"
+                "screenrecord", "screen_record" -> "Screen record"
                 "night" -> "Night light"
                 "reduce_brightness" -> "Extra dim"
                 "dark" -> "Dark theme"
@@ -82,11 +97,12 @@ data class BentoItem(
                 "cameratoggle" -> "Camera access"
                 "mictoggle" -> "Mic access"
                 "location" -> "Location"
-                "saver" -> "Data saver"
+                "saver", "datasaver" -> "Data saver"
                 "sync" -> "Sync"
-                "controls" -> "Device controls"
+                "controls", "devicecontrols" -> "Device controls"
                 "wallet" -> "Wallet"
-                "qr_code_scanner" -> "QR scanner"
+                "qr", "qr_code_scanner" -> "QR scanner"
+                "sound" -> "Sound"
                 else -> {
                     if (id.startsWith("custom(")) {
                         val cls = id.substringAfterLast(".").removeSuffix(")").replace("TileService", "")
@@ -137,7 +153,7 @@ data class BentoItem(
                 BentoItem("battery", 1, 1),
                 BentoItem("airplane", 1, 1)
             )
-            val used = core.map { it.id }.toMutableSet()
+            val usedKeys = core.map { canonicalKey(it.id) }.toMutableSet()
             val extras = if (availableSpecs.isNotEmpty()) availableSpecs else listOf(
                 "cast", "dnd", "rotation", "flashlight",
                 "alarm", "screenrecord", "night", "reduce_brightness",
@@ -145,10 +161,10 @@ data class BentoItem(
             )
             for (s in extras) {
                 val norm = s.trim()
-                if (norm.isEmpty() || used.contains(norm)) continue
-                if (norm == "internet" && used.contains("wifi")) continue
+                if (norm.isEmpty()) continue
+                val key = canonicalKey(norm)
+                if (!usedKeys.add(key)) continue
                 core.add(BentoItem(norm, 1, 1))
-                used.add(norm)
             }
             return core
         }
