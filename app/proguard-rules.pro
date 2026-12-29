@@ -1,0 +1,3 @@
+-keep class com.axionqs.bento.hook.** { *; }
+-keep class com.axionqs.bento.config.** { *; }
+-keep class com.axionqs.bento.ui.** { *; }
