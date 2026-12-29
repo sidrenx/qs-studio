@@ -10,26 +10,32 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
- * 2x2 / 4x2 Media Card with 5 distinct modern styles & auto-trimmed letterbox artwork:
- *   0 = Showcase     (Full clean edge-to-edge art + bottom gradient scrim, NO blocking thumbnail badge!)
- *   1 = Split Banner (Top pure unobstructed thumbnail window + bottom solid control deck)
- *   2 = Minimal Glass(Soft blurred backdrop + crisp rounded-square thumbnail + centered clean deck)
- *   3 = Vinyl Disc   (Clean dark card + circular album disc + side title/artist)
- *   4 = Ambient Glow (Dominant art-tinted card + rounded thumb beside text + accent Play/Pause pill)
+ * 2x2 / 4x2 Media Card with 6 modern styles & auto-trimmed edge-to-edge artwork:
+ *   0 = Pixel Squiggly (Full art + top app icon/title/output + right-center vibrant Play pill + bottom wavy seek bar)
+ *   1 = Showcase       (Full clean edge-to-edge art + bottom gradient scrim)
+ *   2 = Split Banner   (Top pure unobstructed thumbnail window + bottom solid deck)
+ *   3 = Minimal Glass  (Soft blurred backdrop + crisp rounded-square thumbnail top-left)
+ *   4 = Vinyl Disc     (Clean dark card + circular glossy vinyl disc + side title/artist)
+ *   5 = Ambient Glow   (Dominant art-tinted card + rounded thumb beside text + accent Play pill)
  */
 class MediaCardView(context: Context) : FrameLayout(context) {
 
@@ -63,11 +69,14 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             updatePlayButtonAppearance()
         }
 
+    var hapticsEnabled: Boolean = true
+
     var mediaStyle: Int = 0
         set(value) {
-            val clamped = value.coerceIn(0, 4)
+            val clamped = value.coerceIn(0, 5)
             if (field != clamped) {
                 field = clamped
+                lastGradientStyle = -1
                 rebuildStructure()
                 applyCurrentArt()
                 invalidate()
@@ -77,6 +86,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     var artDimPercent: Int = 42
         set(value) {
             field = value.coerceIn(0, 90)
+            lastGradientDim = -1
             invalidate()
         }
 
@@ -92,6 +102,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 field = value
                 processedArt = albumArt?.let { MediaArtUtils.process(it, value, surfaceColor) }
                 applyCurrentArt()
+                updatePlayButtonAppearance()
                 invalidate()
             }
         }
@@ -99,6 +110,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     var isPlaying: Boolean = false
         set(value) {
             field = value
+            seekBarView.isPlaying = value
             updatePlayButtonAppearance()
         }
 
@@ -131,13 +143,14 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     private var hasTrack: Boolean = false
     private var albumArt: Bitmap? = null
     private var processedArt: MediaArtUtils.ProcessedArt? = null
+    private var currentPackageName: String? = null
+    private val appIconCache = HashMap<String, Drawable?>()
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = surfaceColor }
     private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val softPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { isDither = true }
     private val overlayPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val clipPath = Path()
-    private val bannerClipPath = Path()
     private val rect = RectF()
     private val bannerRect = RectF()
     private val dstRect = Rect()
@@ -145,9 +158,14 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     private var lastGradientH = -1f
     private var lastGradientDim = -1
     private var lastGradientStyle = -1
+    private var topGradient: LinearGradient? = null
     private var bottomGradient: LinearGradient? = null
 
     private val rootFrame = FrameLayout(context)
+
+    private val appIconBadge = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+    }
 
     private val thumbView = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
@@ -160,32 +178,30 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, primaryTextColor))
         val p = dpI(5.5f)
         setPadding(p, p, p, p)
-        background = GradientDrawable().apply {
-            setColor(Color.argb(115, 10, 18, 22))
-            cornerRadius = 999f
+        BentoMotion.attachSpringPress(this, 0.86f, { hapticsEnabled }, BentoMotion.HapticKind.TICK)
+        setOnClickListener {
+            BentoMotion.pulsePop(this)
+            onOutputClick?.invoke()
         }
-        setOnClickListener { onOutputClick?.invoke() }
     }
 
     private val titleView = TextView(context).apply {
         text = "No media playing"
         setTextColor(primaryTextColor)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         isSingleLine = true
-        setShadowLayer(4f, 0f, 1f, Color.argb(120, 0, 0, 0))
     }
 
     private val artistView = TextView(context).apply {
         text = ""
         setTextColor(secondaryTextColor)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         isSingleLine = true
         visibility = View.GONE
-        setShadowLayer(3f, 0f, 1f, Color.argb(110, 0, 0, 0))
     }
 
     private val elapsedView = TextView(context).apply {
@@ -200,7 +216,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
     }
 
-    private val seekBarView = SlimSeekBar(context).apply {
+    private val seekBarView = WavySeekBar(context).apply {
         fillColor = accentColor
         onSeekRelease = { fraction ->
             if (currentDurationMs > 0L) {
@@ -210,6 +226,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             }
         }
     }
+
+    private val timesRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
 
     private val seekRow = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -227,12 +245,10 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     init {
         setWillNotDraw(false)
         setOnClickListener { onCardClick?.invoke() }
+        BentoMotion.attachSpringPress(this, 0.97f, { false })
 
-        seekRow.addView(seekBarView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dpI(12f)))
-        val timesRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         timesRow.addView(elapsedView, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         timesRow.addView(durationView, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        seekRow.addView(timesRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         addView(rootFrame, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         rebuildStructure()
@@ -240,37 +256,91 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     }
 
     private fun detachFromParent(v: View) {
-        (v.parent as? android.view.ViewGroup)?.removeView(v)
+        (v.parent as? ViewGroup)?.removeView(v)
     }
 
     private fun rebuildStructure() {
         rootFrame.removeAllViews()
         discHolder.removeAllViews()
         controlsRow.removeAllViews()
-        listOf(thumbView, discHolder, outputBtn, titleView, artistView, seekRow, controlsRow, prevBtn, playBtn, nextBtn)
+        seekRow.removeAllViews()
+        listOf(appIconBadge, thumbView, discHolder, outputBtn, titleView, artistView, seekRow, seekBarView, timesRow, controlsRow, prevBtn, playBtn, nextBtn)
             .forEach(::detachFromParent)
 
         val pad = cardPaddingPx.coerceIn(dpI(8f), dpI(18f))
-        val outSz = dpI(26f)
+        val outSz = dpI(28f)
         val btnH = dpI(28f)
 
-        // Build controls row (Ambient Glow gives Play/Pause a crisp accent pill!)
-        if (mediaStyle == 4) {
-            controlsRow.addView(prevBtn, LinearLayout.LayoutParams(0, btnH, 1f))
-            controlsRow.addView(playBtn, LinearLayout.LayoutParams(dpI(50f), dpI(30f)).apply {
-                marginStart = dpI(6f); marginEnd = dpI(6f)
-            })
-            controlsRow.addView(nextBtn, LinearLayout.LayoutParams(0, btnH, 1f))
-        } else {
-            controlsRow.addView(prevBtn, LinearLayout.LayoutParams(0, btnH, 1f))
-            controlsRow.addView(playBtn, LinearLayout.LayoutParams(0, btnH, 1f))
-            controlsRow.addView(nextBtn, LinearLayout.LayoutParams(0, btnH, 1f))
-        }
-        updatePlayButtonAppearance()
+        seekBarView.useWave = (mediaStyle == 0)
 
         when (mediaStyle) {
-            // 0) SHOWCASE: Full clean art edge-to-edge + bottom gradient deck (NO blocking small thumb!)
+            // 0) PIXEL SQUIGGLY: Exact custom design (top app icon+title+output, right-center vibrant Play pill, bottom Prev + wavy seek + Next)
             0 -> {
+                outputBtn.background = null
+                val outer = FrameLayout(context)
+
+                // Top header row inside soft top scrim
+                val topRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dpI(12f), dpI(10f), dpI(8f), dpI(4f))
+                }
+                val iconSz = dpI(22f)
+                topRow.addView(appIconBadge, LinearLayout.LayoutParams(iconSz, iconSz).apply {
+                    marginEnd = dpI(8f)
+                    gravity = Gravity.TOP
+                    topMargin = dpI(2f)
+                })
+                val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                titleView.gravity = Gravity.START
+                artistView.gravity = Gravity.START
+                titleView.setTextColor(Color.WHITE)
+                artistView.setTextColor(Color.argb(225, 240, 245, 248))
+                titleView.setShadowLayer(6f, 0f, 1.5f, Color.argb(180, 0, 0, 0))
+                artistView.setShadowLayer(5f, 0f, 1f, Color.argb(165, 0, 0, 0))
+                texts.addView(titleView)
+                texts.addView(artistView)
+                topRow.addView(texts, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                topRow.addView(outputBtn, LinearLayout.LayoutParams(outSz, outSz).apply {
+                    gravity = Gravity.TOP
+                    marginStart = dpI(4f)
+                })
+                outer.addView(topRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP))
+
+                // Floating right-center vibrant squircle Play/Pause pill
+                outer.addView(
+                    playBtn,
+                    LayoutParams(dpI(52f), dpI(38f), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                        rightMargin = dpI(14f)
+                        topMargin = dpI(6f)
+                    }
+                )
+
+                // Bottom row: Prev | Animated Wavy Seek Bar | Next
+                val bottomRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dpI(8f), dpI(2f), dpI(8f), dpI(9f))
+                }
+                bottomRow.addView(prevBtn, LinearLayout.LayoutParams(dpI(34f), dpI(30f)))
+                bottomRow.addView(seekBarView, LinearLayout.LayoutParams(0, dpI(22f), 1f).apply {
+                    marginStart = dpI(4f)
+                    marginEnd = dpI(4f)
+                })
+                bottomRow.addView(nextBtn, LinearLayout.LayoutParams(dpI(34f), dpI(30f)))
+                outer.addView(bottomRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+
+                rootFrame.addView(outer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            }
+
+            // 1) SHOWCASE: Full clean art edge-to-edge + bottom gradient deck
+            1 -> {
+                setupStandardSeekRow()
+                outputBtn.background = floatingChipBg()
+                controlsRow.addView(prevBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+                controlsRow.addView(playBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+                controlsRow.addView(nextBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+
                 val col = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(pad, dpI(10f), pad, dpI(8f))
@@ -283,8 +353,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 col.addView(topRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
                 col.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
 
-                titleView.gravity = Gravity.START
-                artistView.gravity = Gravity.START
+                titleView.setTextColor(primaryTextColor)
+                artistView.setTextColor(secondaryTextColor)
                 titleView.setShadowLayer(5f, 0f, 1.5f, Color.argb(170, 0, 0, 0))
                 artistView.setShadowLayer(4f, 0f, 1f, Color.argb(150, 0, 0, 0))
 
@@ -299,12 +369,15 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 rootFrame.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             }
 
-            // 1) SPLIT BANNER: Top ~48% 100% pure unobstructed thumbnail, bottom control deck
-            1 -> {
-                val col = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                }
-                // Transparent top spacer where onDraw paints the pure unobstructed thumbnail banner!
+            // 2) SPLIT BANNER: Top ~48% pure unobstructed thumbnail, bottom solid control deck
+            2 -> {
+                setupStandardSeekRow()
+                outputBtn.background = floatingChipBg()
+                controlsRow.addView(prevBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+                controlsRow.addView(playBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+                controlsRow.addView(nextBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+
+                val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
                 val bannerSpacer = FrameLayout(context).apply {
                     setPadding(dpI(8f), dpI(8f), dpI(8f), dpI(4f))
                     addView(outputBtn, LayoutParams(outSz, outSz, Gravity.TOP or Gravity.END))
@@ -315,8 +388,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dpI(12f), dpI(5f), dpI(12f), dpI(7f))
                 }
-                titleView.gravity = Gravity.START
-                artistView.gravity = Gravity.START
+                titleView.setTextColor(primaryTextColor)
+                artistView.setTextColor(secondaryTextColor)
                 titleView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
                 artistView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
                 deck.addView(titleView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -331,8 +404,14 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 rootFrame.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             }
 
-            // 2) MINIMAL GLASS: Soft blurred backdrop + crisp rounded-square thumbnail top-left
-            2 -> {
+            // 3) MINIMAL GLASS: Soft blurred backdrop + crisp rounded-square thumbnail top-left
+            3 -> {
+                setupStandardSeekRow()
+                outputBtn.background = floatingChipBg()
+                controlsRow.addView(prevBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+                controlsRow.addView(playBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+                controlsRow.addView(nextBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+
                 val col = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(pad, dpI(12f), pad, dpI(9f))
@@ -352,8 +431,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 col.addView(topRow)
                 col.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
 
-                titleView.gravity = Gravity.START
-                artistView.gravity = Gravity.START
+                titleView.setTextColor(primaryTextColor)
+                artistView.setTextColor(secondaryTextColor)
                 titleView.setShadowLayer(2f, 0f, 1f, Color.argb(80, 0, 0, 0))
                 artistView.setShadowLayer(2f, 0f, 1f, Color.argb(70, 0, 0, 0))
                 col.addView(titleView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -367,8 +446,14 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 rootFrame.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             }
 
-            // 3) VINYL DISC: Circular glossy disc + title/artist beside it (0% overlap!)
-            3 -> {
+            // 4) VINYL DISC: Glossy circular album disc + title/artist beside it
+            4 -> {
+                setupStandardSeekRow()
+                outputBtn.background = floatingChipBg()
+                controlsRow.addView(prevBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+                controlsRow.addView(playBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+                controlsRow.addView(nextBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+
                 val col = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dpI(12f), dpI(12f), dpI(12f), dpI(10f))
@@ -384,7 +469,6 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                     setStroke(dpI(1.5f), Color.argb(95, 255, 255, 255))
                 }
                 discHolder.addView(thumbView, LayoutParams(discSz, discSz, Gravity.CENTER))
-                // Center vinyl spindle hole
                 val hole = View(context).apply {
                     background = GradientDrawable().apply {
                         setColor(Color.parseColor("#E60D161A"))
@@ -399,8 +483,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dpI(10f), 0, dpI(4f), 0)
                 }
-                titleView.gravity = Gravity.START
-                artistView.gravity = Gravity.START
+                titleView.setTextColor(primaryTextColor)
+                artistView.setTextColor(secondaryTextColor)
                 titleView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
                 artistView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
                 info.addView(titleView)
@@ -417,8 +501,16 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 rootFrame.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             }
 
-            // 4) AMBIENT GLOW: Dominant art color + thumb next to title + accent Play/Pause pill
+            // 5) AMBIENT GLOW: Dominant art color + thumb next to title + accent Play/Pause pill
             else -> {
+                setupStandardSeekRow()
+                outputBtn.background = floatingChipBg()
+                controlsRow.addView(prevBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+                controlsRow.addView(playBtn, LinearLayout.LayoutParams(dpI(50f), dpI(30f)).apply {
+                    marginStart = dpI(6f); marginEnd = dpI(6f)
+                })
+                controlsRow.addView(nextBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+
                 val col = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dpI(12f), dpI(12f), dpI(12f), dpI(10f))
@@ -438,8 +530,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dpI(9f), 0, dpI(4f), 0)
                 }
-                titleView.gravity = Gravity.START
-                artistView.gravity = Gravity.START
+                titleView.setTextColor(primaryTextColor)
+                artistView.setTextColor(secondaryTextColor)
                 titleView.setShadowLayer(2f, 0f, 1f, Color.argb(70, 0, 0, 0))
                 artistView.setShadowLayer(1f, 0f, 1f, Color.argb(50, 0, 0, 0))
                 info.addView(titleView)
@@ -456,29 +548,62 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 rootFrame.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             }
         }
+        updatePlayButtonAppearance()
         updateSeekVisibility()
+    }
+
+    private fun setupStandardSeekRow() {
+        seekRow.addView(seekBarView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dpI(13f)))
+        seekRow.addView(timesRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun floatingChipBg() = GradientDrawable().apply {
+        setColor(Color.argb(115, 10, 18, 22))
+        cornerRadius = 999f
     }
 
     private fun updatePlayButtonAppearance() {
         val icon = if (isPlaying) BentoIcon.PAUSE else BentoIcon.PLAY
-        if (mediaStyle == 4) {
-            playBtn.background = GradientDrawable().apply {
-                setColor(accentColor)
-                cornerRadius = 999f
+        when (mediaStyle) {
+            0 -> {
+                // Vibrant artwork-matched terracotta/accent squircle pill with crisp white icon!
+                val pillColor = processedArt?.vibrantColor ?: Color.parseColor("#C95035")
+                playBtn.background = GradientDrawable().apply {
+                    setColor(pillColor)
+                    cornerRadius = dp(13f)
+                }
+                playBtn.elevation = dp(4f)
+                val p = dpI(9f)
+                playBtn.setPadding(p, p, p, p)
+                playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, Color.WHITE))
             }
-            val p = dpI(6f)
-            playBtn.setPadding(p, p, p, p)
-            playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, activeIconColor))
-        } else {
-            playBtn.background = null
-            val p = dpI(4.5f)
-            playBtn.setPadding(p, p, p, p)
-            playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, primaryTextColor))
+            5 -> {
+                playBtn.background = GradientDrawable().apply {
+                    setColor(accentColor)
+                    cornerRadius = 999f
+                }
+                playBtn.elevation = 0f
+                val p = dpI(6f)
+                playBtn.setPadding(p, p, p, p)
+                playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, activeIconColor))
+            }
+            else -> {
+                playBtn.background = null
+                playBtn.elevation = 0f
+                val p = dpI(4.5f)
+                playBtn.setPadding(p, p, p, p)
+                playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, primaryTextColor))
+            }
         }
     }
 
     private fun updateSeekVisibility() {
-        seekRow.visibility = if (showSeekBar && hasTrack && currentDurationMs > 0L) View.VISIBLE else View.GONE
+        if (mediaStyle == 0) {
+            // In Pixel Squiggly, keep the sleek bottom progress bar visible (dimmed/idle if no duration)
+            seekBarView.visibility = if (showSeekBar) View.VISIBLE else View.INVISIBLE
+        } else {
+            seekRow.visibility = if (showSeekBar && hasTrack && currentDurationMs > 0L) View.VISIBLE else View.GONE
+        }
     }
 
     fun updateMedia(
@@ -487,7 +612,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         playing: Boolean,
         art: Bitmap?,
         positionMs: Long = 0L,
-        durationMs: Long = 0L
+        durationMs: Long = 0L,
+        packageName: String? = null
     ) {
         hasTrack = !title.isNullOrBlank()
         titleView.text = if (hasTrack) title else "No media playing"
@@ -497,13 +623,18 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             artistView.text = artist
             artistView.visibility = View.VISIBLE
         }
-        isPlaying = playing
         albumArt = art
         currentDurationMs = durationMs
+        if (packageName != currentPackageName) {
+            currentPackageName = packageName
+            updateAppIconBadge(packageName)
+        }
 
         processedArt = if (art != null && !art.isRecycled) {
             MediaArtUtils.process(art, trimLetterbox, surfaceColor)
         } else null
+
+        isPlaying = playing
 
         if (hasTrack && durationMs > 0L) {
             val frac = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -512,10 +643,43 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 elapsedView.text = formatTime(positionMs)
             }
             durationView.text = formatTime(durationMs)
+        } else if (!seekBarView.isDragging) {
+            seekBarView.progress = 0f
         }
         updateSeekVisibility()
         applyCurrentArt()
         invalidate()
+    }
+
+    private fun updateAppIconBadge(pkg: String?) {
+        if (pkg.isNullOrBlank()) {
+            appIconBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, Color.WHITE))
+            appIconBadge.background = null
+            return
+        }
+        // Crisp iconic YouTube badge when playing from YouTube
+        if (pkg == "com.google.android.youtube") {
+            appIconBadge.background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FF0000"))
+                cornerRadius = dp(5.5f)
+            }
+            val p = dpI(5f)
+            appIconBadge.setPadding(p, p, p, p)
+            appIconBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PLAY, Color.WHITE))
+            return
+        }
+        val cached = appIconCache.getOrPut(pkg) {
+            runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull()
+        }
+        if (cached != null) {
+            appIconBadge.background = null
+            appIconBadge.setPadding(0, 0, 0, 0)
+            appIconBadge.setImageDrawable(cached)
+        } else {
+            appIconBadge.background = null
+            appIconBadge.setPadding(0, 0, 0, 0)
+            appIconBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, Color.WHITE))
+        }
     }
 
     private fun applyCurrentArt() {
@@ -547,7 +711,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         val dimAlpha = ((artDimPercent / 100f) * 230f).roundToInt().coerceIn(0, 235)
 
         when (mediaStyle) {
-            // 0) SHOWCASE: full crisp trimmed art + smooth bottom-only gradient scrim
+            // 0) PIXEL SQUIGGLY: full crisp trimmed art + subtle top & bottom scrims (middle stays 100% vivid!)
             0 -> {
                 canvas.drawRect(rect, bgPaint)
                 if (proc != null && !proc.croppedThumb.isRecycled) {
@@ -555,11 +719,45 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                     dstRect.set(0, 0, w.roundToInt(), h.roundToInt())
                     artPaint.alpha = 255
                     canvas.drawBitmap(proc.croppedThumb, src, dstRect, artPaint)
+                }
+                if (topGradient == null || bottomGradient == null || lastGradientH != h || lastGradientDim != dimAlpha || lastGradientStyle != 0) {
+                    lastGradientH = h
+                    lastGradientDim = dimAlpha
+                    lastGradientStyle = 0
+                    val edgeA = (dimAlpha * 0.9f + 95).toInt().coerceAtMost(215)
+                    topGradient = LinearGradient(
+                        0f, 0f, 0f, h * 0.42f,
+                        intArrayOf(Color.argb(edgeA, 0, 0, 0), Color.TRANSPARENT),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    bottomGradient = LinearGradient(
+                        0f, h * 0.62f, 0f, h,
+                        intArrayOf(Color.TRANSPARENT, Color.argb((edgeA * 1.05f).toInt().coerceAtMost(225), 0, 0, 0)),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                overlayPaint.shader = topGradient
+                canvas.drawRect(0f, 0f, w, h * 0.45f, overlayPaint)
+                overlayPaint.shader = bottomGradient
+                canvas.drawRect(0f, h * 0.60f, w, h, overlayPaint)
+                overlayPaint.shader = null
+            }
 
-                    if (bottomGradient == null || lastGradientH != h || lastGradientDim != dimAlpha || lastGradientStyle != 0) {
+            // 1) SHOWCASE: full crisp trimmed art + smooth bottom-only gradient scrim
+            1 -> {
+                canvas.drawRect(rect, bgPaint)
+                if (proc != null && !proc.croppedThumb.isRecycled) {
+                    val src = MediaArtUtils.computeCenterCropSrc(proc.croppedThumb.width, proc.croppedThumb.height, w, h)
+                    dstRect.set(0, 0, w.roundToInt(), h.roundToInt())
+                    artPaint.alpha = 255
+                    canvas.drawBitmap(proc.croppedThumb, src, dstRect, artPaint)
+
+                    if (bottomGradient == null || lastGradientH != h || lastGradientDim != dimAlpha || lastGradientStyle != 1) {
                         lastGradientH = h
                         lastGradientDim = dimAlpha
-                        lastGradientStyle = 0
+                        lastGradientStyle = 1
                         val topAlpha = (dimAlpha * 0.14f).roundToInt()
                         val midAlpha = (dimAlpha * 0.68f).roundToInt()
                         val botAlpha = (dimAlpha * 0.96f + 65).toInt().coerceAtMost(242)
@@ -580,8 +778,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 }
             }
 
-            // 1) SPLIT BANNER: Top ~48% pure crisp art window, bottom solid surface
-            1 -> {
+            // 2) SPLIT BANNER: Top ~48% pure crisp art window, bottom solid surface
+            2 -> {
                 canvas.drawRect(rect, bgPaint)
                 val bannerH = (h * 0.48f).coerceAtLeast(dp(56f))
                 bannerRect.set(0f, 0f, w, bannerH)
@@ -590,10 +788,9 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                     dstRect.set(0, 0, w.roundToInt(), bannerH.roundToInt())
                     artPaint.alpha = 255
                     canvas.drawBitmap(proc.croppedThumb, src, dstRect, artPaint)
-                    // Subtle feather into bottom control deck
-                    if (bottomGradient == null || lastGradientH != bannerH || lastGradientStyle != 1) {
+                    if (bottomGradient == null || lastGradientH != bannerH || lastGradientStyle != 2) {
                         lastGradientH = bannerH
-                        lastGradientStyle = 1
+                        lastGradientStyle = 2
                         bottomGradient = LinearGradient(
                             0f, bannerH * 0.62f, 0f, bannerH,
                             Color.TRANSPARENT,
@@ -610,8 +807,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 }
             }
 
-            // 2) MINIMAL GLASS: silky blurred backdrop (no black bars!) + soft tint
-            2 -> {
+            // 3) MINIMAL GLASS: silky blurred backdrop + soft tint
+            3 -> {
                 canvas.drawRect(rect, bgPaint)
                 if (proc != null && !proc.softBackdrop.isRecycled) {
                     val src = MediaArtUtils.computeCenterCropSrc(proc.softBackdrop.width, proc.softBackdrop.height, w, h)
@@ -623,8 +820,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 }
             }
 
-            // 3) VINYL DISC: sleek solid card with subtle dominant tint wash top-left
-            3 -> {
+            // 4) VINYL DISC: sleek solid card with subtle dominant tint wash
+            4 -> {
                 canvas.drawRect(rect, bgPaint)
                 if (proc != null) {
                     val dom = proc.dominantColor
@@ -640,7 +837,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 }
             }
 
-            // 4) AMBIENT GLOW: rich extracted album color card + soft wash
+            // 5) AMBIENT GLOW: rich extracted album color card + soft wash
             else -> {
                 if (proc != null) {
                     val dom = proc.dominantColor
@@ -670,7 +867,11 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             setImageDrawable(BentoIconDrawable.forContext(context, icon, primaryTextColor))
             val p = dpI(4.5f)
             setPadding(p, p, p, p)
-            setOnClickListener { onClick() }
+            BentoMotion.attachSpringPress(this, 0.85f, { hapticsEnabled }, BentoMotion.HapticKind.TICK)
+            setOnClickListener {
+                BentoMotion.pulsePop(this)
+                onClick()
+            }
         }
 
     private fun formatTime(ms: Long): String {
@@ -680,7 +881,13 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         return String.format(Locale.US, "%d:%02d", m, s)
     }
 
-    private class SlimSeekBar(context: Context) : View(context) {
+    /**
+     * Dual-mode seek bar:
+     *  - Wavy / squiggly animated Material 3 path when useWave=true & playing
+     *  - Clean flat track when paused or in non-squiggly styles
+     */
+    private class WavySeekBar(context: Context) : View(context) {
+        private val d = context.resources.displayMetrics.density
         var progress: Float = 0f
             set(value) {
                 val c = value.coerceIn(0f, 1f)
@@ -689,36 +896,91 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                     invalidate()
                 }
             }
+        var useWave: Boolean = true
+            set(value) { field = value; invalidate() }
+        var isPlaying: Boolean = false
+            set(value) {
+                if (field != value) {
+                    field = value
+                    invalidate()
+                }
+            }
         var fillColor: Int = Color.parseColor("#B7DEFA")
             set(value) {
                 field = value
-                fillPaint.color = value
+                wavePaint.color = value
+                thumbPaint.color = value
                 invalidate()
             }
         var isDragging = false
             private set
         var onSeekRelease: ((Float) -> Unit)? = null
 
-        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(85, 255, 255, 255) }
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor }
-        private val r = RectF()
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(110, 255, 255, 255)
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = fillColor
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor }
+        private val wavePath = Path()
 
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat()
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
-            val barH = h * 0.25f
             val cy = h / 2f
-            r.set(0f, cy - barH / 2f, w, cy + barH / 2f)
-            canvas.drawRoundRect(r, barH / 2f, barH / 2f, trackPaint)
+            val stroke = (if (useWave) 3.1f else 3.0f) * d
+            val thumbR = (if (isDragging) 6.2f else if (useWave) 5.0f else 4.2f) * d
+            val padX = thumbR + 1f
+            val usableW = (w - padX * 2f).coerceAtLeast(1f)
+            val fx = padX + usableW * progress
 
-            val fx = (w * progress).coerceIn(0f, w)
-            if (fx > 0f) {
-                r.set(0f, cy - barH / 2f, fx, cy + barH / 2f)
-                canvas.drawRoundRect(r, barH / 2f, barH / 2f, fillPaint)
+            trackPaint.strokeWidth = stroke
+            wavePaint.strokeWidth = stroke
+
+            // Inactive remaining flat track
+            if (fx < padX + usableW) {
+                canvas.drawLine(fx, cy, padX + usableW, cy, trackPaint)
             }
-            val thumbR = if (isDragging) h * 0.40f else h * 0.30f
-            canvas.drawCircle(fx.coerceIn(thumbR, w - thumbR), cy, thumbR, fillPaint)
+
+            // Active elapsed track (animated squiggly sine wave when playing!)
+            if (fx > padX) {
+                if (useWave && isPlaying) {
+                    val amp = (2.6f * d).coerceAtMost(h * 0.24f)
+                    val wavelength = 17f * d
+                    val phase = ((SystemClock.uptimeMillis() % 1800L) / 1800f) * (2f * PI.toFloat())
+                    wavePath.reset()
+                    var x = padX
+                    var first = true
+                    while (x <= fx) {
+                        val y = cy + amp * sin(((x - padX) / wavelength) * 2f * PI.toFloat() - phase)
+                        if (first) {
+                            wavePath.moveTo(x, y)
+                            first = false
+                        } else {
+                            wavePath.lineTo(x, y)
+                        }
+                        x += 2.5f * d
+                    }
+                    val endY = cy + amp * sin(((fx - padX) / wavelength) * 2f * PI.toFloat() - phase)
+                    wavePath.lineTo(fx, endY)
+                    canvas.drawPath(wavePath, wavePaint)
+                    if (isAttachedToWindow && visibility == VISIBLE) {
+                        postInvalidateOnAnimation()
+                    }
+                } else {
+                    canvas.drawLine(padX, cy, fx, cy, wavePaint)
+                }
+            }
+
+            // Crisp thumb dot
+            canvas.drawCircle(fx, cy, thumbR, thumbPaint)
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -726,6 +988,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 MotionEvent.ACTION_DOWN -> {
                     isDragging = true
                     parent?.requestDisallowInterceptTouchEvent(true)
+                    BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
                     progress = (event.x / width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
                     return true
                 }

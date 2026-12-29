@@ -19,7 +19,8 @@ object MediaArtUtils {
         val contentRect: Rect,
         val croppedThumb: Bitmap,
         val softBackdrop: Bitmap,
-        val dominantColor: Int
+        val dominantColor: Int,
+        val vibrantColor: Int
     )
 
     private var lastSourceId: Int = -1
@@ -43,20 +44,21 @@ object MediaArtUtils {
         val cw = contentRect.width().coerceAtLeast(1)
         val ch = contentRect.height().coerceAtLeast(1)
 
-        // Safe cropped thumbnail bitmap (capped to 256px max side for 120Hz memory efficiency)
-        val scale = (256f / maxOf(cw, ch)).coerceAtMost(1f)
+        // Safe cropped thumbnail bitmap (capped to 320px max side for crisp edge-to-edge art)
+        val scale = (320f / maxOf(cw, ch)).coerceAtMost(1f)
         val tw = (cw * scale).roundToInt().coerceAtLeast(1)
         val th = (ch * scale).roundToInt().coerceAtLeast(1)
         val thumb = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
         Canvas(thumb).drawBitmap(bmp, contentRect, Rect(0, 0, tw, th), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
 
-        // Silky-smooth soft backdrop via bilinear 2-step downscale (no RenderScript!)
+        // Silky-smooth soft backdrop via bilinear downscale (no RenderScript!)
         val tiny = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
         Canvas(tiny).drawBitmap(bmp, contentRect, Rect(0, 0, 20, 20), Paint(Paint.FILTER_BITMAP_FLAG))
 
         val domColor = extractDominantColor(tiny, fallbackColor)
+        val vibColor = extractVibrantColor(tiny, Color.parseColor("#C95035"))
 
-        val result = ProcessedArt(contentRect, thumb, tiny, domColor)
+        val result = ProcessedArt(contentRect, thumb, tiny, domColor, vibColor)
         lastSourceId = gen
         lastWidth = bmp.width
         lastHeight = bmp.height
@@ -71,17 +73,17 @@ object MediaArtUtils {
         val h = bmp.height
         if (w < 16 || h < 16) return Rect(0, 0, w, h)
 
-        val maxTopBot = (h * 0.28f).toInt()
-        val maxSide = (w * 0.22f).toInt()
+        val maxTopBot = (h * 0.32f).toInt()
+        val maxSide = (w * 0.24f).toInt()
 
         fun isRowDark(y: Int): Boolean {
             var brightCount = 0
-            val samples = 9
+            val samples = 11
             for (i in 1..samples) {
                 val x = (w * i) / (samples + 1)
                 val p = bmp.getPixel(x, y)
                 val lum = (Color.red(p) * 0.299 + Color.green(p) * 0.587 + Color.blue(p) * 0.114)
-                if (lum > 24.0) {
+                if (lum > 30.0) {
                     brightCount++
                     if (brightCount >= 2) return false
                 }
@@ -91,12 +93,12 @@ object MediaArtUtils {
 
         fun isColDark(x: Int): Boolean {
             var brightCount = 0
-            val samples = 9
+            val samples = 11
             for (i in 1..samples) {
                 val y = (h * i) / (samples + 1)
                 val p = bmp.getPixel(x, y)
                 val lum = (Color.red(p) * 0.299 + Color.green(p) * 0.587 + Color.blue(p) * 0.114)
-                if (lum > 24.0) {
+                if (lum > 30.0) {
                     brightCount++
                     if (brightCount >= 2) return false
                 }
@@ -116,7 +118,7 @@ object MediaArtUtils {
 
         val finalW = right - left + 1
         val finalH = bottom - top + 1
-        return if (finalW >= w * 0.55f && finalH >= h * 0.42f) {
+        return if (finalW >= w * 0.52f && finalH >= h * 0.36f) {
             Rect(left.coerceIn(0, w - 1), top.coerceIn(0, h - 1), (right + 1).coerceIn(1, w), (bottom + 1).coerceIn(1, h))
         } else {
             Rect(0, 0, w, h)
@@ -134,9 +136,7 @@ object MediaArtUtils {
                 val r = Color.red(p)
                 val g = Color.green(p)
                 val b = Color.blue(p)
-                val maxC = maxOf(r, g, b)
-                val minC = minOf(r, g, b)
-                val sat = maxC - minC
+                val sat = maxOf(r, g, b) - minOf(r, g, b)
                 val weight = 1 + (sat / 18)
                 rSum += r * weight
                 gSum += g * weight
@@ -145,14 +145,41 @@ object MediaArtUtils {
             }
         }
         if (weightSum <= 0L) return fallback
-        val r = (rSum / weightSum).toInt().coerceIn(0, 255)
-        val g = (gSum / weightSum).toInt().coerceIn(0, 255)
-        val b = (bSum / weightSum).toInt().coerceIn(0, 255)
-        // Darken softly so white text always stays super legible
         val hsv = FloatArray(3)
-        Color.RGBToHSV(r, g, b, hsv)
+        Color.RGBToHSV(
+            (rSum / weightSum).toInt().coerceIn(0, 255),
+            (gSum / weightSum).toInt().coerceIn(0, 255),
+            (bSum / weightSum).toInt().coerceIn(0, 255),
+            hsv
+        )
         hsv[1] = (hsv[1] * 0.9f).coerceIn(0.18f, 0.72f)
         hsv[2] = hsv[2].coerceIn(0.22f, 0.48f)
+        return Color.HSVToColor(hsv)
+    }
+
+    /** Picks a rich, punchy button accent color from the artwork (for floating Play/Pause pill). */
+    private fun extractVibrantColor(tiny: Bitmap, fallback: Int): Int {
+        val hsv = FloatArray(3)
+        var bestScore = -1f
+        var bestColor = fallback
+        for (y in 1 until tiny.height - 1) {
+            for (x in 1 until tiny.width - 1) {
+                val p = tiny.getPixel(x, y)
+                Color.colorToHSV(p, hsv)
+                val sat = hsv[1]
+                val valB = hsv[2]
+                if (valB < 0.28f || valB > 0.92f) continue
+                val score = sat * 1.4f + (1f - kotlin.math.abs(valB - 0.62f)) * 0.5f
+                if (score > bestScore && sat > 0.25f) {
+                    bestScore = score
+                    bestColor = p
+                }
+            }
+        }
+        if (bestScore < 0f) return fallback
+        Color.colorToHSV(bestColor, hsv)
+        hsv[1] = hsv[1].coerceIn(0.55f, 0.85f)
+        hsv[2] = hsv[2].coerceIn(0.58f, 0.78f)
         return Color.HSVToColor(hsv)
     }
 

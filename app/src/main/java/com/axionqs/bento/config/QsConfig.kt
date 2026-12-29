@@ -227,7 +227,7 @@ data class QsConfig(
                     headerBtnRadius = j.optInt("headerBtnRadius", d.headerBtnRadius).coerceIn(0, 999),
 
                     showMediaCard = j.optBoolean("showMediaCard", d.showMediaCard),
-                    mediaStyle = j.optInt("mediaStyle", d.mediaStyle).coerceIn(0, 4),
+                    mediaStyle = j.optInt("mediaStyle", d.mediaStyle).coerceIn(0, 5),
                     mediaArtDim = j.optInt("mediaArtDim", d.mediaArtDim).coerceIn(0, 90),
                     mediaShowSeekBar = j.optBoolean("mediaShowSeekBar", d.mediaShowSeekBar),
                     mediaTrimLetterbox = j.optBoolean("mediaTrimLetterbox", d.mediaTrimLetterbox),
@@ -287,6 +287,7 @@ data class QsConfig(
             Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
 
         val mediaStyleNames: List<String> = listOf(
+            "Pixel Squiggly",
             "Showcase",
             "Split Banner",
             "Minimal Glass",

@@ -173,6 +173,8 @@ class VerticalSliderView(
                 downX = event.x
                 downY = event.y
                 dragging = false
+                animate().scaleX(0.97f).scaleY(0.985f).setDuration(70L).start()
+                if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
                 parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
@@ -183,13 +185,14 @@ class VerticalSliderView(
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                animate().scaleX(1f).scaleY(1f).setDuration(180L).start()
                 if (dragging) {
                     updateFromTouch(event.x, event.y, true)
                 } else {
                     val onIconZone = if (isHorizontal) event.x < height * 0.85f else event.y > height * 0.65f
                     if (onIconZone && onIconTap != null) {
                         onIconTap?.invoke()
-                        if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
                     } else {
                         updateFromTouch(event.x, event.y, true)
                     }
@@ -200,6 +203,7 @@ class VerticalSliderView(
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
                 dragging = false
                 lastHapticStep = -1
                 parent?.requestDisallowInterceptTouchEvent(false)
@@ -221,7 +225,9 @@ class VerticalSliderView(
         if (hapticsEnabled) {
             val step = (p * 10).toInt()
             if (step != lastHapticStep && (step == 0 || step == 10)) {
-                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+            } else if (step != lastHapticStep && step == 5) {
+                BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
             }
             lastHapticStep = step
         }

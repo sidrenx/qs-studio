@@ -222,6 +222,11 @@ class CompactMediaView(
         scaleType = ImageView.ScaleType.CENTER_INSIDE
         val p = dp(5f).toInt()
         setPadding(p, p, p, p)
-        setOnClickListener { onClick() }
+        BentoMotion.attachSpringPress(this, 0.85f, { true }, BentoMotion.HapticKind.TICK)
+        setOnClickListener {
+            BentoMotion.pulsePop(this)
+            BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+            onClick()
+        }
     }
 }

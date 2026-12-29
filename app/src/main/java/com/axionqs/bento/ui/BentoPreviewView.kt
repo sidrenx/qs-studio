@@ -252,18 +252,16 @@ class BentoPreviewView(context: Context) : View(context) {
 
         if (cs >= 2 && rs >= 2) {
             val style = cfg.mediaStyle
-            val mp = 12f * s
+            val mp = 11f * s
             val mockArtTop = Color.parseColor("#6E3A5E")
             val mockArtBot = Color.parseColor("#2A4B63")
             val activeIcon = QsConfig.parseColorSafe(cfg.activeIconColor, Color.parseColor("#0E1A22"))
 
-            // Clip inside rounded card for style backgrounds
             clipPath.reset()
             clipPath.addRoundRect(rect, r, r, Path.Direction.CW)
             canvas.save()
             canvas.clipPath(clipPath)
 
-            // Faux album gradient paint so each style's artwork exposure is instantly clear!
             val artGrad = android.graphics.LinearGradient(
                 left, top, left + w, top + h,
                 intArrayOf(Color.parseColor("#9C4D6F"), Color.parseColor("#4D5B8C"), Color.parseColor("#1D3342")),
@@ -271,8 +269,102 @@ class BentoPreviewView(context: Context) : View(context) {
                 android.graphics.Shader.TileMode.CLAMP
             )
 
+            // 0) PIXEL SQUIGGLY: Exact custom design preview
+            if (style == 0) {
+                cardPaint.shader = artGrad
+                canvas.drawRect(rect, cardPaint)
+                cardPaint.shader = null
+
+                val dimA = ((cfg.mediaArtDim / 100f) * 230f).toInt().coerceIn(0, 235)
+                val edgeA = (dimA * 0.9f + 95).toInt().coerceAtMost(210)
+                // Soft top scrim
+                cardPaint.shader = android.graphics.LinearGradient(
+                    0f, top, 0f, top + h * 0.42f,
+                    intArrayOf(Color.argb(edgeA, 0, 0, 0), Color.TRANSPARENT),
+                    floatArrayOf(0f, 1f),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(left, top, left + w, top + h * 0.44f, cardPaint)
+                // Soft bottom scrim
+                cardPaint.shader = android.graphics.LinearGradient(
+                    0f, top + h * 0.62f, 0f, top + h,
+                    intArrayOf(Color.TRANSPARENT, Color.argb((edgeA * 1.05f).toInt().coerceAtMost(220), 0, 0, 0)),
+                    floatArrayOf(0f, 1f),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(left, top + h * 0.60f, left + w, top + h, cardPaint)
+                cardPaint.shader = null
+
+                // Top-left YouTube-style app badge
+                rect.set(left + mp, top + mp + 2f * s, left + mp + 19f * s, top + mp + 16f * s)
+                badgeBgPaint.color = Color.parseColor("#FF0000")
+                canvas.drawRoundRect(rect, 4.5f * s, 4.5f * s, badgeBgPaint)
+                drawIcon(canvas, BentoIcon.PLAY, rect.centerX(), rect.centerY(), 8.5f * s, Color.WHITE)
+
+                // Top title + artist next to badge
+                val tx = left + mp + 25f * s
+                val maxTw = (left + w - tx - 26f * s).coerceAtLeast(16f)
+                textPaint.textSize = 11.5f * s
+                textPaint.color = Color.WHITE
+                canvas.drawText(ellipsize("Midnight Echoes", textPaint, maxTw), tx, top + mp + 12f * s, textPaint)
+                subTextPaint.textSize = 9.5f * s
+                subTextPaint.color = Color.argb(220, 240, 245, 248)
+                canvas.drawText(ellipsize("Saregama Music", subTextPaint, maxTw), tx, top + mp + 23f * s, subTextPaint)
+
+                // Top-right output icon
+                drawIcon(canvas, BentoIcon.PHONE_DEVICE, left + w - mp - 9f * s, top + mp + 11f * s, 14f * s, Color.WHITE)
+
+                // Right-center vibrant squircle Play/Pause pill
+                val pillW = 38f * s
+                val pillH = 28f * s
+                val pillL = left + w - mp - pillW - 2f * s
+                val pillT = top + h * 0.50f - pillH / 2f + 4f * s
+                rect.set(pillL, pillT, pillL + pillW, pillT + pillH)
+                badgeBgPaint.color = Color.parseColor("#CE5238")
+                canvas.drawRoundRect(rect, 9.5f * s, 9.5f * s, badgeBgPaint)
+                drawIcon(canvas, BentoIcon.PAUSE, rect.centerX(), rect.centerY(), 13f * s, Color.WHITE)
+
+                // Bottom row: Prev | Wavy Squiggly Seek Bar | Next
+                val by = top + h - mp - 6f * s
+                drawIcon(canvas, BentoIcon.PREV, left + mp + 9f * s, by, 13f * s, Color.WHITE)
+                drawIcon(canvas, BentoIcon.NEXT, left + w - mp - 9f * s, by, 13f * s, Color.WHITE)
+
+                if (cfg.mediaShowSeekBar) {
+                    val barL = left + mp + 24f * s
+                    val barR = left + w - mp - 24f * s
+                    val fx = barL + (barR - barL) * 0.68f
+                    val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = accent
+                        this.style = Paint.Style.STROKE
+                        strokeWidth = 2.4f * s
+                        strokeCap = Paint.Cap.ROUND
+                        strokeJoin = Paint.Join.ROUND
+                    }
+                    val trackP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(115, 255, 255, 255)
+                        this.style = Paint.Style.STROKE
+                        strokeWidth = 2.2f * s
+                        strokeCap = Paint.Cap.ROUND
+                    }
+                    canvas.drawLine(fx, by, barR, by, trackP)
+                    val wp = Path()
+                    var wx = barL
+                    wp.moveTo(wx, by)
+                    while (wx <= fx) {
+                        val wy = by + (2.4f * s) * kotlin.math.sin(((wx - barL) / (12f * s)) * 2f * Math.PI.toFloat())
+                        wp.lineTo(wx, wy)
+                        wx += 2f * s
+                    }
+                    canvas.drawPath(wp, wavePaint)
+                    canvas.drawCircle(fx, by, 3.8f * s, accentPaint)
+                }
+
+                canvas.restore()
+                return
+            }
+
             when (style) {
-                0 -> {
+                1 -> {
                     // Showcase: full vibrant artwork + smooth bottom gradient scrim
                     cardPaint.shader = artGrad
                     canvas.drawRect(rect, cardPaint)
@@ -286,12 +378,11 @@ class BentoPreviewView(context: Context) : View(context) {
                     )
                     canvas.drawRect(rect, cardPaint)
                     cardPaint.shader = null
-                    // Only output pill in top-right (center art unobstructed!)
                     badgeBgPaint.color = Color.argb(120, 10, 18, 22)
                     canvas.drawCircle(left + w - mp - 11f * s, top + mp + 11f * s, 12f * s, badgeBgPaint)
                     drawIcon(canvas, BentoIcon.PHONE_DEVICE, left + w - mp - 11f * s, top + mp + 11f * s, 12f * s, primaryText)
                 }
-                1 -> {
+                2 -> {
                     // Split Banner: top 48% pure unobstructed art window, bottom solid deck
                     val bh = h * 0.48f
                     cardPaint.shader = artGrad
@@ -301,7 +392,7 @@ class BentoPreviewView(context: Context) : View(context) {
                     canvas.drawCircle(left + w - mp - 10f * s, top + mp + 10f * s, 11f * s, badgeBgPaint)
                     drawIcon(canvas, BentoIcon.PHONE_DEVICE, left + w - mp - 10f * s, top + mp + 10f * s, 11f * s, primaryText)
                 }
-                2 -> {
+                3 -> {
                     // Minimal Glass: soft blurred tint + crisp square thumb top-left
                     cardPaint.color = Color.argb(150, 48, 60, 76)
                     canvas.drawRect(rect, cardPaint)
@@ -313,7 +404,7 @@ class BentoPreviewView(context: Context) : View(context) {
                     drawIcon(canvas, BentoIcon.MUSIC, rect.centerX(), rect.centerY(), 18f * s, Color.WHITE)
                     drawIcon(canvas, BentoIcon.PHONE_DEVICE, left + w - mp - 10f * s, top + mp + 10f * s, 13f * s, primaryText)
                 }
-                3 -> {
+                4 -> {
                     // Vinyl Disc: sleek matte card + circular glossy disc left + text beside
                     val discR = 25f * s
                     val cx = left + mp + discR
@@ -341,8 +432,8 @@ class BentoPreviewView(context: Context) : View(context) {
             canvas.restore()
 
             val seekShift = if (cfg.mediaShowSeekBar) 18f * s else 0f
-            if (style == 3 || style == 4) {
-                val tx = left + mp + (if (style == 3) 56f else 48f) * s
+            if (style == 4 || style == 5) {
+                val tx = left + mp + (if (style == 4) 56f else 48f) * s
                 val maxTw = (left + w - tx - 26f * s).coerceAtLeast(16f)
                 textPaint.textSize = 12f * s
                 textPaint.color = primaryText
@@ -372,10 +463,9 @@ class BentoPreviewView(context: Context) : View(context) {
                 canvas.drawCircle(fillR, barY + 1.25f * s, 3.8f * s, accentPaint)
             }
 
-            // Transport controls
             val cy = top + h - mp - 6f * s
             drawIcon(canvas, BentoIcon.PREV, left + w * 0.22f, cy, 13f * s, primaryText)
-            if (style == 4) {
+            if (style == 5) {
                 rect.set(left + w * 0.50f - 21f * s, cy - 11f * s, left + w * 0.50f + 21f * s, cy + 11f * s)
                 canvas.drawRoundRect(rect, 999f, 999f, accentPaint)
                 drawIcon(canvas, BentoIcon.PAUSE, left + w * 0.50f, cy, 13f * s, activeIcon)

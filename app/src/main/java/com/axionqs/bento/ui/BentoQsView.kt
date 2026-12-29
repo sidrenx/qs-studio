@@ -236,6 +236,7 @@ class BentoQsView(
                             artDimPercent = config.mediaArtDim
                             showSeekBar = config.mediaShowSeekBar
                             trimLetterbox = config.mediaTrimLetterbox
+                            hapticsEnabled = config.sliderHaptics
                             this.primaryTextColor = primaryText
                             this.secondaryTextColor = secondaryText
                             onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
@@ -356,11 +357,19 @@ class BentoQsView(
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 background = makeRipple(inactiveSurface, radius)
+                BentoMotion.attachSpringPress(this, 0.90f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 setOnClickListener {
+                    BentoMotion.pulsePop(this)
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
                     bridge.clickTile(spec)
-                    postDelayed({ refreshTile(spec) }, 220)
+                    postDelayed({ refreshTile(spec) }, 180)
+                    postDelayed({ refreshTile(spec) }, 520)
                 }
-                setOnLongClickListener { bridge.longClickTile(spec); true }
+                setOnLongClickListener {
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+                    bridge.longClickTile(spec)
+                    true
+                }
             }
             val iv = ImageView(context).apply { setImageDrawable(iconDrawable) }
             root.addView(iv, LinearLayout.LayoutParams(iconSize, iconSize))
@@ -389,17 +398,28 @@ class BentoQsView(
                 val padStart = ((hPx - badgeSize) / 2).coerceAtLeast(dp(8))
                 setPadding(padStart, 0, dp(14), 0)
                 background = makeRipple(inactiveSurface, radius)
+                BentoMotion.attachSpringPress(this, 0.95f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 setOnClickListener {
+                    BentoMotion.pulsePop(this)
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
                     bridge.openTileDialog(spec)
-                    postDelayed({ refreshTile(spec) }, 280)
+                    postDelayed({ refreshTile(spec) }, 260)
                 }
-                setOnLongClickListener { bridge.longClickTile(spec); true }
+                setOnLongClickListener {
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+                    bridge.longClickTile(spec)
+                    true
+                }
             }
             val badge = FrameLayout(context).apply {
                 background = makeRipple(accent, badgeSize / 2f)
+                BentoMotion.attachSpringPress(this, 0.86f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 setOnClickListener {
+                    BentoMotion.pulsePop(this)
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
                     bridge.toggleTileDirect(spec)
-                    postDelayed({ refreshTile(spec) }, 260)
+                    postDelayed({ refreshTile(spec) }, 200)
+                    postDelayed({ refreshTile(spec) }, 560)
                 }
             }
             val iv = ImageView(context).apply { setImageDrawable(iconDrawable) }
@@ -442,17 +462,29 @@ class BentoQsView(
             val pad = dp(if (isBigCard) 16 else 10)
             setPadding(pad, pad, pad, pad)
             background = makeRipple(inactiveSurface, radius)
+            BentoMotion.attachSpringPress(this, 0.94f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
             setOnClickListener {
+                BentoMotion.pulsePop(this)
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
                 bridge.openTileDialog(spec)
-                postDelayed({ refreshTile(spec) }, 260)
+                postDelayed({ refreshTile(spec) }, 220)
+                postDelayed({ refreshTile(spec) }, 560)
             }
-            setOnLongClickListener { bridge.longClickTile(spec); true }
+            setOnLongClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+                bridge.longClickTile(spec)
+                true
+            }
         }
         val badge = FrameLayout(context).apply {
             background = makeRipple(accent, badgeSize / 2f)
+            BentoMotion.attachSpringPress(this, 0.86f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
             setOnClickListener {
+                BentoMotion.pulsePop(this)
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
                 bridge.toggleTileDirect(spec)
-                postDelayed({ refreshTile(spec) }, 240)
+                postDelayed({ refreshTile(spec) }, 200)
+                postDelayed({ refreshTile(spec) }, 560)
             }
         }
         val iv = ImageView(context).apply { setImageDrawable(iconDrawable) }
@@ -491,7 +523,12 @@ class BentoQsView(
     ): View {
         val container = FrameLayout(context).apply {
             background = makeRipple(bgColor, radiusPx.coerceAtMost(sizePx / 2f))
-            setOnClickListener { onClick(this) }
+            BentoMotion.attachSpringPress(this, 0.88f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+            setOnClickListener {
+                BentoMotion.pulsePop(this)
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+                onClick(this)
+            }
         }
         val iconSize = (sizePx * 0.46f).roundToInt()
         val iv = ImageView(context).apply {
@@ -629,7 +666,7 @@ class BentoQsView(
 
     fun refreshMedia() {
         val m = bridge.readMediaState()
-        mediaCards.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art, m.positionMs, m.durationMs) }
+        mediaCards.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art, m.positionMs, m.durationMs, m.packageName) }
         compactMedias.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art) }
     }
 

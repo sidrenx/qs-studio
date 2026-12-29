@@ -141,6 +141,7 @@ class BentoQqsBarView(
                             artDimPercent = config.mediaArtDim
                             showSeekBar = config.mediaShowSeekBar
                             trimLetterbox = config.mediaTrimLetterbox
+                            hapticsEnabled = config.sliderHaptics
                             this.primaryTextColor = primaryText
                             this.secondaryTextColor = secondaryText
                             onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
@@ -218,8 +219,19 @@ class BentoQqsBarView(
             val iconSize = dp(config.tileIconSize).coerceAtMost(minOf(wPx, hPx) - dp(12))
             val btn = FrameLayout(context).apply {
                 background = makeRipple(inactiveSurface, r)
-                setOnClickListener { bridge.clickTile(spec); postDelayed({ refreshAll() }, 250) }
-                setOnLongClickListener { bridge.longClickTile(spec); true }
+                BentoMotion.attachSpringPress(this, 0.90f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+                setOnClickListener {
+                    BentoMotion.pulsePop(this)
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                    bridge.clickTile(spec)
+                    postDelayed({ refreshAll() }, 200)
+                    postDelayed({ refreshAll() }, 560)
+                }
+                setOnLongClickListener {
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+                    bridge.longClickTile(spec)
+                    true
+                }
             }
             val iv = ImageView(context).apply { setImageDrawable(d) }
             btn.addView(iv, LayoutParams(iconSize, iconSize, Gravity.CENTER))
@@ -238,12 +250,29 @@ class BentoQqsBarView(
             val padStart = ((minOf(wPx, hPx) - badgeSize) / 2).coerceAtLeast(dp(8))
             setPadding(padStart, if (isVertical) dp(10) else 0, dp(12), if (isVertical) dp(10) else 0)
             background = makeRipple(inactiveSurface, radius)
-            setOnClickListener { bridge.openTileDialog(spec); postDelayed({ refreshAll() }, 280) }
-            setOnLongClickListener { bridge.longClickTile(spec); true }
+            BentoMotion.attachSpringPress(this, 0.95f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+            setOnClickListener {
+                BentoMotion.pulsePop(this)
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+                bridge.openTileDialog(spec)
+                postDelayed({ refreshAll() }, 260)
+            }
+            setOnLongClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+                bridge.longClickTile(spec)
+                true
+            }
         }
         val badge = FrameLayout(context).apply {
             background = makeRipple(accent, badgeSize / 2f)
-            setOnClickListener { bridge.toggleTileDirect(spec); postDelayed({ refreshAll() }, 260) }
+            BentoMotion.attachSpringPress(this, 0.86f, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+            setOnClickListener {
+                BentoMotion.pulsePop(this)
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                bridge.toggleTileDirect(spec)
+                postDelayed({ refreshAll() }, 200)
+                postDelayed({ refreshAll() }, 560)
+            }
         }
         val iv = ImageView(context).apply { setImageDrawable(d) }
         badge.addView(iv, LayoutParams(iconSize, iconSize, Gravity.CENTER))
@@ -337,7 +366,7 @@ class BentoQqsBarView(
 
     fun refreshMedia() {
         val m = bridge.readMediaState()
-        mediaCards.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art, m.positionMs, m.durationMs) }
+        mediaCards.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art, m.positionMs, m.durationMs, m.packageName) }
         compactMedias.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art) }
     }
 

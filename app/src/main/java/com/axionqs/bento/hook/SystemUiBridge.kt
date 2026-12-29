@@ -43,7 +43,8 @@ data class MediaUiState(
     val playing: Boolean = false,
     val art: android.graphics.Bitmap? = null,
     val positionMs: Long = 0L,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val packageName: String? = null
 )
 
 /**
@@ -130,12 +131,48 @@ class SystemUiBridge(
                     break
                 }
             }
+            val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
             cm.registerTorchCallback(object : CameraManager.TorchCallback() {
                 override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-                    if (cameraId == torchCameraId) torchEnabled = enabled
+                    if (cameraId == torchCameraId || torchCameraId == null) {
+                        torchEnabled = enabled
+                    }
                 }
-            }, null)
+                override fun onTorchModeUnavailable(cameraId: String) {
+                    if (cameraId == torchCameraId) torchEnabled = false
+                }
+            }, mainHandler)
         }
+    }
+
+    private fun isTorchCurrentlyOn(): Boolean {
+        // 1) Live FlashlightControllerImpl.isEnabled() (most authoritative inside SystemUI)
+        SystemUiRegistry.flashlightControllerRef?.get()?.let { ctrl ->
+            val fromCtrl = runCatching {
+                ctrl.javaClass.methods.firstOrNull {
+                    it.name == "isEnabled" && it.parameterCount == 0
+                }?.invoke(ctrl) as? Boolean
+            }.getOrNull()
+            if (fromCtrl != null) {
+                torchEnabled = fromCtrl
+                return fromCtrl
+            }
+        }
+        // 2) Live native Flashlight QSTile state (2 == ACTIVE)
+        getTile("flashlight")?.let { tile ->
+            val fromTile = runCatching {
+                val stObj = tile.javaClass.methods
+                    .firstOrNull { it.name == "getState" && it.parameterCount == 0 }
+                    ?.invoke(tile) ?: return@runCatching null
+                stObj.javaClass.getField("state").getInt(stObj) == 2
+            }.getOrNull()
+            if (fromTile != null) {
+                torchEnabled = fromTile
+                return fromTile
+            }
+        }
+        // 3) TorchCallback cached state
+        return torchEnabled
     }
 
     fun discoverSystemUiGraph() {
@@ -517,30 +554,44 @@ class SystemUiBridge(
     }
 
     fun clickTile(spec: String) {
+        val s = spec.lowercase()
+        // Flashlight: deterministic direct ON <-> OFF toggle using authoritative live state
+        // (avoids PixelOS/A17 tile dialog or stale cached state leaving torch stuck ON)
+        if (s == "flashlight" || s == "torch") {
+            val targetOn = !isTorchCurrentlyOn()
+            val ctrlOk = runCatching {
+                val c = SystemUiRegistry.flashlightControllerRef?.get() ?: return@runCatching false
+                val m = c.javaClass.methods.firstOrNull { it.name == "setFlashlight" && it.parameterCount == 1 }
+                    ?: return@runCatching false
+                m.invoke(c, targetOn)
+                torchEnabled = targetOn
+                true
+            }.getOrDefault(false)
+            if (!ctrlOk) {
+                val id = torchCameraId
+                val camOk = if (id != null) {
+                    runCatching {
+                        cameraManager?.setTorchMode(id, targetOn)
+                        torchEnabled = targetOn
+                        true
+                    }.getOrDefault(false)
+                } else false
+                if (!camOk) {
+                    invokeTileClick(spec, "click")
+                }
+            }
+            return
+        }
+
         // 1) Always try native live QSTileImpl first (fixes Dolby, Spatial, NetworkSwitcher, Record, Camera, Mic, etc.!)
         if (invokeTileClick(spec, "click")) return
 
         // 2) Native controller fallbacks if tile isn't registered yet
         runCatching {
-            when (spec.lowercase()) {
+            when (s) {
                 "wifi", "internet" -> openTileDialog(spec)
                 "bt", "bluetooth" -> openTileDialog(spec)
                 "cell" -> openTileDialog(spec)
-
-                "flashlight" -> {
-                    val ctrlOk = runCatching {
-                        val c = SystemUiRegistry.flashlightControllerRef?.get() ?: return@runCatching false
-                        val m = c.javaClass.methods.firstOrNull { it.name == "setFlashlight" && it.parameterCount == 1 }
-                            ?: return@runCatching false
-                        m.invoke(c, !torchEnabled)
-                        true
-                    }.getOrDefault(false)
-                    if (!ctrlOk) {
-                        val id = torchCameraId ?: return
-                        cameraManager?.setTorchMode(id, !torchEnabled)
-                        torchEnabled = !torchEnabled
-                    }
-                }
 
                 "hotspot" -> {
                     val ok = runCatching {
@@ -552,7 +603,7 @@ class SystemUiBridge(
                         m.invoke(c, !isOn)
                         true
                     }.getOrDefault(false)
-                    if (!ok) launchIntent(Intent("android.settings.TETHER_SETTINGS"))
+                    if (!ok) collapsePanelsAndLaunch(Intent("android.settings.TETHER_SETTINGS"))
                 }
 
                 "battery" -> {
@@ -588,7 +639,7 @@ class SystemUiBridge(
                     Settings.Secure.putInt(context.contentResolver, "ui_night_mode", if (night) 1 else 2)
                 }
 
-                "dnd" -> {
+                "dnd", "modes" -> {
                     val nm = notificationManager ?: return
                     val active = nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
                     nm.setInterruptionFilter(
@@ -616,32 +667,57 @@ class SystemUiBridge(
                         m.invoke(c, !on)
                         true
                     }.getOrDefault(false)
-                    if (!ok) launchIntent(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                    if (!ok) collapsePanelsAndLaunch(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                 }
 
                 "auto_brightness" -> toggleAutoBrightness()
-                "cast" -> launchIntent(Intent(Settings.ACTION_CAST_SETTINGS))
-                "alarm" -> launchIntent(Intent("android.intent.action.SHOW_ALARMS"))
-                else -> launchIntent(Intent(Settings.ACTION_SETTINGS))
+                "cast" -> collapsePanelsAndLaunch(Intent(Settings.ACTION_CAST_SETTINGS))
+                "alarm" -> collapsePanelsAndLaunch(Intent("android.intent.action.SHOW_ALARMS"))
+                else -> collapsePanelsAndLaunch(Intent(Settings.ACTION_SETTINGS))
             }
         }
     }
 
     fun longClickTile(spec: String) {
+        val s = spec.lowercase()
+        // For Wi-Fi & Bluetooth, open the dedicated popup panel/sheet cleanly first on long press too
+        if (s == "wifi") {
+            openTileDialog("wifi")
+            return
+        }
+        if (s == "bt" || s == "bluetooth") {
+            openTileDialog("bt")
+            return
+        }
+        // Try native QSTile longClick (opens built-in popup dialogs like Flashlight strength, Modes, custom tile prefs!)
         if (invokeTileClick(spec, "longClick")) return
-        val intent = when (spec.lowercase()) {
-            "wifi", "internet" -> Intent(Settings.ACTION_WIFI_SETTINGS)
-            "bt", "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-            "cell" -> Intent(Settings.ACTION_NETWORK_OPERATOR_SETTINGS)
-            "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-            "battery" -> Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
-            "dnd" -> Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
-            "dark", "night", "auto_brightness", "reduce_brightness" -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
-            "hotspot" -> Intent("android.settings.TETHER_SETTINGS")
-            "cast" -> Intent(Settings.ACTION_CAST_SETTINGS)
+
+        val intent = when {
+            s == "internet" || s == "cell" -> Intent(Settings.ACTION_NETWORK_OPERATOR_SETTINGS)
+            s == "hotspot" -> Intent("android.settings.TETHER_SETTINGS")
+            s == "airplane" -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
+            s == "battery" -> Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
+            s == "dnd" || s == "modes" -> Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
+            s == "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            s == "dark" || s == "night" || s == "auto_brightness" || s == "reduce_brightness" || s == "rotation" ->
+                Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            s == "sound" || s.contains("dolby") || s.contains("audioeffect") || s.contains("vqe") ->
+                Intent(Settings.ACTION_SOUND_SETTINGS)
+            s == "cast" -> Intent(Settings.ACTION_CAST_SETTINGS)
+            s == "alarm" -> Intent("android.intent.action.SHOW_ALARMS")
+            s == "saver" || s == "datasaver" -> Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS)
+            s == "sync" -> Intent(Settings.ACTION_SYNC_SETTINGS)
+            s == "cameratoggle" || s == "mictoggle" -> Intent(Settings.ACTION_PRIVACY_SETTINGS)
+            s == "flashlight" || s == "torch" -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            s == "screenrecord" -> Intent(Settings.ACTION_SETTINGS)
+            s.contains("sharing") || s.contains("nearby") -> Intent(Settings.ACTION_SETTINGS)
+            s.startsWith("custom(") -> {
+                val pkg = s.removePrefix("custom(").substringBefore("/")
+                context.packageManager.getLaunchIntentForPackage(pkg) ?: Intent(Settings.ACTION_SETTINGS)
+            }
             else -> Intent(Settings.ACTION_SETTINGS)
         }
-        launchIntent(intent)
+        collapsePanelsAndLaunch(intent)
     }
 
     // ---- Brightness (perceptual gamma curve) ----
@@ -778,10 +854,11 @@ class SystemUiBridge(
             }
         }
 
+        val pkg = c?.packageName ?: cap?.packageName
         if (!title.isNullOrBlank()) {
-            lastMediaDebug = "active=${c?.packageName ?: cap?.packageName} playing=$isPlayingLive pos=${positionMs / 1000}s/${durationMs / 1000}s"
+            lastMediaDebug = "active=$pkg playing=$isPlayingLive pos=${positionMs / 1000}s/${durationMs / 1000}s"
         }
-        return MediaUiState(title, artist, isPlayingLive, art, positionMs, durationMs)
+        return MediaUiState(title, artist, isPlayingLive, art, positionMs, durationMs, pkg)
     }
 
     fun seekMedia(positionMs: Long) {

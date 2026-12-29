@@ -8,12 +8,15 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
@@ -55,6 +58,27 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#0C1418"))
+            setOnApplyWindowInsetsListener { v, insets ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                } else {
+                    @Suppress("DEPRECATION")
+                    v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                }
+                insets
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.setSystemBarsAppearance(
+                0,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            )
+        }
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = Color.parseColor("#0C1418")
+            window.navigationBarColor = Color.parseColor("#0C1418")
         }
 
         // Top Title Bar
@@ -463,7 +487,7 @@ class MainActivity : Activity() {
             addSlider(card, "Track Alpha", config.sliderTrackAlpha, 60, 255, "") {
                 applyConfig(config.copy(sliderTrackAlpha = it))
             }
-            addSwitch(card, "Haptic Ticks", "Subtle click at min / max / icon tap", config.sliderHaptics) {
+            addSwitch(card, "Haptic & Motion Feedback", "Crisp clicks on tiles, pills, media buttons & sliders", config.sliderHaptics) {
                 applyConfig(config.copy(sliderHaptics = it))
             }
         }
