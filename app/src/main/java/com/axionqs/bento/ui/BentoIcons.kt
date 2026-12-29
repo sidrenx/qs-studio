@@ -45,7 +45,8 @@ fun iconForSpec(spec: String): BentoIcon {
         s.contains("camera") -> BentoIcon.CAMERA
         s.contains("mic") -> BentoIcon.MIC
         s.contains("dolby") || s.contains("spatial") || s.contains("audioeffect") -> BentoIcon.DOLBY
-        s.contains("sound") || s.contains("ringer") || s.contains("vqe") -> BentoIcon.SOUND
+        s.contains("vqe") || s.contains("enhance") -> BentoIcon.SOUND
+        s.contains("sound") || s.contains("ringer") -> BentoIcon.SOUND
         s.contains("qr") -> BentoIcon.QR
         else -> BentoIcon.GRID
     }
@@ -146,12 +147,13 @@ class BentoIconDrawable(
                 canvas.drawPath(path, fillPaint)
             }
             BentoIcon.ROTATION -> {
-                rect.set(5f, 5f, 19f, 19f)
-                canvas.drawArc(rect, -35f, 220f, false, strokePaint)
+                // Clean AxionOS opposing-arrows auto-rotate icon
                 path.reset()
-                path.moveTo(16f, 4f); path.lineTo(19f, 7f); path.lineTo(15.5f, 8.2f)
+                path.moveTo(8f, 18.5f); path.lineTo(8f, 6.5f)
+                path.moveTo(5.2f, 9.5f); path.lineTo(8f, 6.2f); path.lineTo(10.8f, 9.5f)
+                path.moveTo(16f, 5.5f); path.lineTo(16f, 17.5f)
+                path.moveTo(13.2f, 14.5f); path.lineTo(16f, 17.8f); path.lineTo(18.8f, 14.5f)
                 canvas.drawPath(path, strokePaint)
-                canvas.drawRect(9.5f, 9.5f, 14.5f, 16f, strokePaint)
             }
             BentoIcon.DARK_MODE -> {
                 canvas.drawCircle(12f, 12f, 7.5f, strokePaint)
@@ -204,8 +206,9 @@ class BentoIconDrawable(
                 canvas.drawPath(path, fillPaint)
             }
             BentoIcon.EXTRA_DIM -> {
-                canvas.drawCircle(12f, 12f, 4.5f, fillPaint)
-                canvas.drawCircle(12f, 12f, 8f, strokePaint)
+                canvas.drawCircle(12f, 12f, 7.2f, strokePaint)
+                rect.set(7.5f, 7.5f, 16.5f, 16.5f)
+                canvas.drawArc(rect, 90f, 180f, true, fillPaint)
             }
             BentoIcon.CAST -> {
                 rect.set(3f, 5f, 21f, 18f)
@@ -223,13 +226,15 @@ class BentoIconDrawable(
                 canvas.drawLine(19f, 6f, 16f, 4f, strokePaint)
             }
             BentoIcon.BRIGHTNESS, BentoIcon.AUTO_BRIGHTNESS -> {
-                canvas.drawCircle(12f, 12f, 4.2f, strokePaint)
+                canvas.drawCircle(12f, 12f, 3.6f, strokePaint)
+                rect.set(8.4f, 8.4f, 15.6f, 15.6f)
+                canvas.drawArc(rect, -90f, 180f, true, fillPaint)
                 for (i in 0 until 8) {
                     val rad = Math.toRadians(i * 45.0)
-                    val sx = (12f + 6.9f * Math.cos(rad)).toFloat()
-                    val sy = (12f + 6.9f * Math.sin(rad)).toFloat()
-                    val ex = (12f + 9.2f * Math.cos(rad)).toFloat()
-                    val ey = (12f + 9.2f * Math.sin(rad)).toFloat()
+                    val sx = (12f + 6.4f * Math.cos(rad)).toFloat()
+                    val sy = (12f + 6.4f * Math.sin(rad)).toFloat()
+                    val ex = (12f + 8.6f * Math.cos(rad)).toFloat()
+                    val ey = (12f + 8.6f * Math.sin(rad)).toFloat()
                     canvas.drawLine(sx, sy, ex, ey, strokePaint)
                 }
             }
@@ -307,15 +312,16 @@ class BentoIconDrawable(
                 canvas.drawPath(path, fillPaint)
             }
             BentoIcon.SETTINGS -> {
-                canvas.drawCircle(12f, 12f, 3.2f, strokePaint)
                 for (i in 0 until 8) {
-                    val rad = Math.toRadians(i * 45.0)
-                    val sx = (12f + 6f * Math.cos(rad)).toFloat()
-                    val sy = (12f + 6f * Math.sin(rad)).toFloat()
-                    val ex = (12f + 9f * Math.cos(rad)).toFloat()
-                    val ey = (12f + 9f * Math.sin(rad)).toFloat()
-                    canvas.drawLine(sx, sy, ex, ey, strokePaint)
+                    canvas.save()
+                    canvas.rotate(i * 45f, 12f, 12f)
+                    rect.set(10.3f, 3.5f, 13.7f, 6.8f)
+                    canvas.drawRoundRect(rect, 0.9f, 0.9f, fillPaint)
+                    canvas.restore()
                 }
+                canvas.drawCircle(12f, 12f, 6.2f, fillPaint)
+                fillPaint.color = if (Color.luminance(iconTint) > 0.5) Color.parseColor("#1A2328") else Color.parseColor("#B7DEFA")
+                canvas.drawCircle(12f, 12f, 2.7f, fillPaint)
             }
             BentoIcon.MORE -> {
                 canvas.drawCircle(12f, 5.5f, 1.9f, fillPaint)

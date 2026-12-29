@@ -106,8 +106,11 @@ object SystemUiRegistry {
             flashlightControllerRef = WeakReference(obj)
         }
 
-        // 5) Capture real MediaData straight from SystemUI's Media pipeline
+        // 5) Capture real MediaData straight from SystemUI's Media pipeline (A14-A17)
         val mediaClasses = listOf(
+            "com.android.systemui.media.controls.domain.pipeline.MediaDataProcessor",
+            "com.android.systemui.media.controls.domain.pipeline.MediaDataFilterImpl",
+            "com.android.systemui.media.controls.domain.pipeline.MediaDataCombineLatest",
             "com.android.systemui.media.controls.domain.pipeline.MediaDataManager",
             "com.android.systemui.media.controls.domain.pipeline.LegacyMediaDataManagerImpl",
             "com.android.systemui.media.controls.ui.controller.MediaControlPanel",

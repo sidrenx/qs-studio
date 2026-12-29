@@ -161,7 +161,7 @@ class BentoQsView(
                 gravity = Gravity.CENTER_VERTICAL
             }
             val dateTv = TextView(context).apply {
-                text = formatToday()
+                text = if (config.showHeaderDate) formatToday() else ""
                 setTextColor(primaryText)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, config.headerDateSize.toFloat())
             }
@@ -221,7 +221,7 @@ class BentoQsView(
 
         val pillH = dp(config.pillHeight)
         val pillStackH = pillH * 2 + gapV
-        val mediaH = dp(config.mediaHeight)
+        val mediaH = if (config.mediaHeight == 167) pillStackH else dp(config.mediaHeight)
 
         if (config.showMediaCard) {
             val media = MediaCardView(context).apply {
@@ -239,7 +239,7 @@ class BentoQsView(
             mediaCardView = media
             topRow.addView(
                 media,
-                LinearLayout.LayoutParams(twoColW, maxOf(mediaH, pillStackH).let { if (config.mediaHeight > 0) mediaH else it }).apply {
+                LinearLayout.LayoutParams(twoColW, mediaH).apply {
                     marginEnd = gapH
                 }
             )
@@ -286,7 +286,7 @@ class BentoQsView(
         }
         val tileFinalH = if (config.tileSquareLock) tileW else tileH
         val sliderW = (cellW * (config.sliderWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(36))
-        val sliderH = if (config.tileSquareLock && config.sliderHeight == 194) tileFinalH * 2 + gapV else dp(config.sliderHeight)
+        val sliderH = if (config.tileSquareLock && config.sliderHeight == 175) tileFinalH * 2 + gapV else dp(config.sliderHeight)
 
         if (config.showVerticalSliders) {
             val midRow = LinearLayout(context).apply {
@@ -554,11 +554,11 @@ class BentoQsView(
         val labelTv = if (config.tileShowLabel) {
             TextView(context).apply {
                 setTextColor(primaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER
-                setPadding(dp(4), dp(3), dp(4), 0)
+                setPadding(dp(9), dp(2), dp(9), 0)
             }.also { root.addView(it, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
         } else null
 
@@ -619,7 +619,7 @@ class BentoQsView(
                 rootColumn.paddingBottom
             )
         }
-        dateTextView?.text = formatToday()
+        dateTextView?.text = if (config.showHeaderDate) formatToday() else ""
         tileHolders.forEach { applyTileState(it, bridge.readTileState(it.spec)) }
         refreshSliders()
         refreshMedia()

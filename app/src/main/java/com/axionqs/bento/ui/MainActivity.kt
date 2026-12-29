@@ -223,8 +223,11 @@ class MainActivity : Activity() {
 
         // 3) Header
         addSection("Header Row") { card ->
-            addSwitch(card, "Show Header", "Date + Edit / Settings / More buttons", config.showHeader) {
+            addSwitch(card, "Show Header", "Edit / Settings / More circular buttons", config.showHeader) {
                 applyConfig(config.copy(showHeader = it))
+            }
+            addSwitch(card, "Show Date Label", "Off by default (avoids duplicate PixelOS header date)", config.showHeaderDate) {
+                applyConfig(config.copy(showHeaderDate = it))
             }
             addSlider(card, "Date Font Size", config.headerDateSize, 12, 24, "sp") {
                 applyConfig(config.copy(headerDateSize = it))

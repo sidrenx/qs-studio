@@ -538,6 +538,8 @@ class SystemUiBridge(
         (raw.coerceIn(1, 255) / 255f).pow(1f / 2.2f).coerceIn(0f, 1f)
     }.getOrDefault(0.5f)
 
+    private var lastBrightnessWriteMs = 0L
+
     fun setBrightnessProgress(progress: Float) {
         val linear = progress.coerceIn(0.01f, 1f).pow(2.2f).coerceIn(0.01f, 1f)
         runCatching {
@@ -546,9 +548,13 @@ class SystemUiBridge(
                 it.name == "setTemporaryBrightness" && it.parameterCount == 2
             }?.invoke(dm, Display.DEFAULT_DISPLAY, linear)
         }
-        runCatching {
-            val value = (linear * 255f).roundToInt().coerceIn(1, 255)
-            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, value)
+        val now = System.currentTimeMillis()
+        if (now - lastBrightnessWriteMs >= 45L) {
+            lastBrightnessWriteMs = now
+            runCatching {
+                val value = (linear * 255f).roundToInt().coerceIn(1, 255)
+                Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, value)
+            }
         }
     }
 

@@ -82,11 +82,11 @@ class BentoQqsBarView(
         holders.clear()
 
         val padH = dp(config.outerPaddingH)
-        val padTop = dp(config.qqsTopPadding)
+        val padTop = resolveQqsTopPaddingPx()
         setPadding(padH, padTop, padH, dp(10))
 
         val gapH = dp(config.gapH)
-        val gapV = dp(10)
+        val gapV = dp(config.gapV)
         val usableW = (totalW - padH * 2).coerceAtLeast(dp(220))
         val cols = 4
         val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).roundToInt()
@@ -111,14 +111,14 @@ class BentoQqsBarView(
             if (pillSpecs.size < 2 && !pillSpecs.contains("bt") && !pillSpecs.contains("bluetooth")) pillSpecs.add("bt")
         }
 
-        // Row 1: Two 2x1 split-click connectivity pills (Wi-Fi & Bluetooth)
+        // Row 1: Two 2x1 split-click connectivity pills (matches full BentoQsView exactly)
         val pillRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val pillW = (usableW - gapH) / 2
-        val badgeSize = (rowH - dp(16)).coerceIn(dp(34), dp(52))
-        val iconSize = (badgeSize * 0.48f).roundToInt()
+        val badgeSize = dp(config.pillBadgeSize).coerceAtMost(rowH - dp(12))
+        val iconSize = dp(config.pillIconSize).coerceAtMost(badgeSize - dp(8))
 
         pillSpecs.take(2).forEachIndexed { idx, spec ->
             val radius = dpF(config.pillRadius).coerceAtMost(rowH / 2f)
@@ -127,13 +127,13 @@ class BentoQqsBarView(
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                val padStart = ((rowH - badgeSize) / 2).coerceAtLeast(dp(6))
-                setPadding(padStart, 0, dp(12), 0)
+                val padStart = ((rowH - badgeSize) / 2).coerceAtLeast(dp(8))
+                setPadding(padStart, 0, dp(14), 0)
                 background = makeRipple(inactiveSurface, radius)
                 // Remaining area -> native popup dialog!
                 setOnClickListener {
                     bridge.openTileDialog(spec)
-                    postDelayed({ refreshAll() }, 250)
+                    postDelayed({ refreshAll() }, 280)
                 }
                 setOnLongClickListener {
                     bridge.longClickTile(spec)
@@ -146,7 +146,7 @@ class BentoQqsBarView(
                 background = makeRipple(accent, badgeSize / 2f)
                 setOnClickListener {
                     bridge.toggleTileDirect(spec)
-                    postDelayed({ refreshAll() }, 250)
+                    postDelayed({ refreshAll() }, 260)
                 }
             }
             val iv = ImageView(context).apply { setImageDrawable(drawable) }
@@ -155,19 +155,20 @@ class BentoQqsBarView(
 
             val texts = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), 0, 0, 0)
+                setPadding(dp(12), 0, 0, 0)
             }
             val titleTv = TextView(context).apply {
                 setTextColor(primaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, config.pillTitleSize.toFloat())
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             }
             val subTv = TextView(context).apply {
                 setTextColor(secondaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, config.pillSubtitleSize.toFloat())
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
+                visibility = if (config.pillShowSubtitle) View.VISIBLE else View.GONE
             }
             texts.addView(titleTv)
             texts.addView(subTv)
@@ -180,7 +181,7 @@ class BentoQqsBarView(
         }
         addView(pillRow, LayoutParams(LayoutParams.MATCH_PARENT, rowH))
 
-        // Row 2: 4 circular icon tiles (if qqsRowCount >= 2)
+        // Row 2: 4 circular icon tiles (matching full panel width & radius)
         if (config.qqsRowCount >= 2) {
             val remaining = allSpecs.filterNot { pillSpecs.contains(it) }.take(4)
             if (remaining.isNotEmpty()) {
@@ -189,8 +190,9 @@ class BentoQqsBarView(
                     gravity = Gravity.CENTER_VERTICAL
                 }
                 val tileSize = rowH
-                val tRadius = dpF(config.tileRadius).coerceAtMost(minOf(cellW, tileSize) / 2f)
-                val tIconSize = dp(config.tileIconSize).coerceAtMost(tileSize - dp(16))
+                val tW = if (config.tileSquareLock) tileSize else (cellW * (config.tileWidthPercent / 100f)).roundToInt()
+                val tRadius = dpF(config.tileRadius).coerceAtMost(minOf(tW, tileSize) / 2f)
+                val tIconSize = dp(config.tileIconSize).coerceAtMost(minOf(tW, tileSize) - dp(12))
 
                 for (c in 0 until 4) {
                     val spec = remaining.getOrNull(c)
@@ -211,11 +213,7 @@ class BentoQqsBarView(
                         val iv = ImageView(context).apply { setImageDrawable(d) }
                         btn.addView(iv, FrameLayout.LayoutParams(tIconSize, tIconSize, Gravity.CENTER))
                         holders.add(Holder(spec, false, btn, null, iv, null, null, d))
-                        box.addView(btn, FrameLayout.LayoutParams(
-                            if (config.tileSquareLock) tileSize else cellW,
-                            tileSize,
-                            Gravity.CENTER
-                        ))
+                        box.addView(btn, FrameLayout.LayoutParams(tW, tileSize, Gravity.CENTER))
                     }
                     iconRow.addView(box, LinearLayout.LayoutParams(cellW, tileSize).apply {
                         if (c < 3) marginEnd = gapH
@@ -230,7 +228,20 @@ class BentoQqsBarView(
         refreshAll()
     }
 
+    private fun resolveQqsTopPaddingPx(): Int {
+        val fallback = dp(config.qqsTopPadding)
+        val insetTop = runCatching {
+            rootWindowInsets?.getInsets(
+                android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()
+            )?.top ?: 0
+        }.getOrDefault(0)
+        return if (insetTop > 0) maxOf(fallback, insetTop + dp(4)) else fallback
+    }
+
     fun refreshAll() {
+        val targetTop = resolveQqsTopPaddingPx()
+        if (paddingTop != targetTop) setPadding(paddingLeft, targetTop, paddingRight, paddingBottom)
+
         val accent = resolveAccent()
         val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
         val inactiveSurface = QsConfig.applyAlpha(
@@ -239,7 +250,7 @@ class BentoQqsBarView(
         )
         val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
         val rowH = dp(config.qqsTileHeight)
-        val badgeSize = (rowH - dp(16)).coerceIn(dp(34), dp(52))
+        val badgeSize = dp(config.pillBadgeSize).coerceAtMost(rowH - dp(12))
 
         holders.forEach { h ->
             val state: TileUiState = bridge.readTileState(h.spec)
@@ -248,7 +259,7 @@ class BentoQqsBarView(
                 h.badge?.background = makeRipple(badgeBg, badgeSize / 2f)
                 h.drawable.iconTint = if (state.active) activeIcon else primaryText
                 h.titleView?.text = state.label
-                if (state.subtitle.isNotBlank()) {
+                if (config.pillShowSubtitle && state.subtitle.isNotBlank()) {
                     h.subtitleView?.text = state.subtitle
                     h.subtitleView?.visibility = View.VISIBLE
                 } else {

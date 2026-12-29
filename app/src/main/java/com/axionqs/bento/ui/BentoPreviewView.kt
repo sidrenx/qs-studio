@@ -76,8 +76,10 @@ class BentoPreviewView(context: Context) : View(context) {
 
         // Header
         if (cfg.showHeader) {
-            textPaint.textSize = cfg.headerDateSize * s
-            canvas.drawText("Tue, Dec 29", padH, y + 18f * s, textPaint)
+            if (cfg.showHeaderDate) {
+                textPaint.textSize = cfg.headerDateSize * s
+                canvas.drawText("Tue, Dec 29", padH, y + 18f * s, textPaint)
+            }
 
             val bs = cfg.headerBtnSize * s
             val br = (cfg.headerBtnRadius * s).coerceAtMost(bs / 2f)
@@ -155,7 +157,7 @@ class BentoPreviewView(context: Context) : View(context) {
         val tileR = (cfg.tileRadius * s).coerceAtMost(minOf(tileW, tileH) / 2f)
         val tileIcon = (cfg.tileIconSize * s).coerceAtMost(minOf(tileW, tileH) * 0.6f)
 
-        val sliderH = if (cfg.tileSquareLock && cfg.sliderHeight == 194) tileH * 2f + gapV else cfg.sliderHeight * s
+        val sliderH = if (cfg.tileSquareLock && cfg.sliderHeight == 175) tileH * 2f + gapV else cfg.sliderHeight * s
         val sliderW = cellW * (cfg.sliderWidthPercent / 100f)
         val sliderR = (cfg.sliderRadius * s).coerceAtMost(minOf(sliderW, sliderH) / 2f)
 

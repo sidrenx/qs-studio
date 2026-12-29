@@ -12,58 +12,59 @@ data class QsConfig(
 
     // Single-swipe QQS (notification shade top tiles)
     val showBentoQqs: Boolean = true,
-    val qqsTileHeight: Int = 62,      // dp
-    val qqsTopPadding: Int = 46,      // dp (clears status bar on single swipe)
+    val qqsTileHeight: Int = 68,      // dp
+    val qqsTopPadding: Int = 46,      // dp (fallback clearance below status bar)
     val qqsRowCount: Int = 2,         // 1 (pills only) or 2 (pills + 4 icon tiles)
 
     // Grid & Panel
     val columns: Int = 4,
-    val outerPaddingH: Int = 16,      // dp
+    val outerPaddingH: Int = 22,      // dp (matches AxionOS 2.8 breathing room)
     val outerPaddingTop: Int = 108,   // dp (fallback clearance below ShadeHeader on double swipe)
     val autoClearHeader: Boolean = true,
     val extraTopOffset: Int = 6,      // dp added below detected header bottom
-    val outerPaddingBottom: Int = 24, // dp
-    val gapH: Int = 12,               // dp
-    val gapV: Int = 12,               // dp
+    val outerPaddingBottom: Int = 28, // dp
+    val gapH: Int = 16,               // dp
+    val gapV: Int = 15,               // dp
     val panelTintAlpha: Int = 215,    // 0..255
     val panelTintColor: String = "#0C181D",
 
     // Header
     val showHeader: Boolean = true,
-    val headerBottomGap: Int = 16,    // dp
+    val showHeaderDate: Boolean = false, // hidden by default since PixelOS ShadeHeader already shows date
+    val headerBottomGap: Int = 14,    // dp
     val headerDateSize: Int = 16,     // sp
     val headerBtnSize: Int = 38,      // dp
     val headerBtnRadius: Int = 999,   // dp (999 = circle)
 
     // 2x2 Media Card
     val showMediaCard: Boolean = true,
-    val mediaHeight: Int = 188,       // dp
+    val mediaHeight: Int = 167,       // dp (= pillHeight * 2 + gapV)
     val mediaRadius: Int = 28,        // dp
     val mediaPadding: Int = 16,       // dp
-    val mediaBgAlpha: Int = 215,      // 0..255
+    val mediaBgAlpha: Int = 220,      // 0..255
 
     // 2x1 Connectivity Pills (top-right stack next to media)
-    val pillHeight: Int = 88,         // dp
+    val pillHeight: Int = 76,         // dp
     val pillRadius: Int = 999,        // dp (999 = full pill)
-    val pillBadgeSize: Int = 46,      // dp
-    val pillIconSize: Int = 22,       // dp
-    val pillTitleSize: Int = 14,      // sp
+    val pillBadgeSize: Int = 44,      // dp
+    val pillIconSize: Int = 20,       // dp
+    val pillTitleSize: Int = 13,      // sp
     val pillSubtitleSize: Int = 11,   // sp
     val pillShowSubtitle: Boolean = true,
 
     // 1x2 Vertical Capsule Sliders (Volume & Brightness)
     val showVerticalSliders: Boolean = true,
-    val sliderWidthPercent: Int = 100,// 55..100% of a grid column
-    val sliderHeight: Int = 194,      // dp (length)
+    val sliderWidthPercent: Int = 78, // sleek AxionOS 2.8 capsule width
+    val sliderHeight: Int = 175,      // dp (aligns with 2x2 circle grid)
     val sliderRadius: Int = 999,      // dp (999 = capsule)
-    val sliderIconSize: Int = 22,     // dp
+    val sliderIconSize: Int = 21,     // dp
     val sliderHaptics: Boolean = true,
-    val sliderTrackAlpha: Int = 215,  // 0..255
+    val sliderTrackAlpha: Int = 225,  // 0..255
 
     // 1x1 Icon Tiles
     val tileSquareLock: Boolean = true, // true = perfect 1:1 circles matching column width
-    val tileHeight: Int = 91,           // dp (used when tileSquareLock = false)
-    val tileWidthPercent: Int = 100,    // 65..100% of a grid column
+    val tileHeight: Int = 80,           // dp (used when tileSquareLock = false)
+    val tileWidthPercent: Int = 94,     // crisp breathing room between circles
     val tileRadius: Int = 999,          // dp (0=square, 22=squircle, 999=circle)
     val tileIconSize: Int = 22,         // dp
     val tileShowLabel: Boolean = false,
@@ -74,7 +75,7 @@ data class QsConfig(
     val accentColor: String = "#B7DEFA",
     val activeIconColor: String = "#0E1A22",
     val inactiveSurfaceColor: String = "#1A2328",
-    val sliderTrackColor: String = "#141C21",
+    val sliderTrackColor: String = "#10171B",
     val primaryTextColor: String = "#F2F7FA",
     val secondaryTextColor: String = "#A9BBC4",
 
@@ -104,6 +105,7 @@ data class QsConfig(
         put("panelTintColor", panelTintColor)
 
         put("showHeader", showHeader)
+        put("showHeaderDate", showHeaderDate)
         put("headerBottomGap", headerBottomGap)
         put("headerDateSize", headerDateSize)
         put("headerBtnSize", headerBtnSize)
@@ -185,6 +187,7 @@ data class QsConfig(
                     panelTintColor = validHex(j.optString("panelTintColor", d.panelTintColor), d.panelTintColor),
 
                     showHeader = j.optBoolean("showHeader", d.showHeader),
+                    showHeaderDate = j.optBoolean("showHeaderDate", d.showHeaderDate),
                     headerBottomGap = j.optInt("headerBottomGap", d.headerBottomGap).coerceIn(4, 40),
                     headerDateSize = j.optInt("headerDateSize", d.headerDateSize).coerceIn(12, 26),
                     headerBtnSize = j.optInt("headerBtnSize", d.headerBtnSize).coerceIn(28, 56),
