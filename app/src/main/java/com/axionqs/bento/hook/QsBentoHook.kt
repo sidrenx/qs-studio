@@ -324,9 +324,10 @@ object QsBentoHook {
             bridge = bridge,
             config = config,
             onRequestEditMode = {
-                editModeBypass = true
+                lastQsExpansion = 0f
+                lastPanelExpansion = 0f
                 applyVisibility()
-                bridge.openNativeEditMode()
+                bridge.openTileEditorApp()
             },
             onRequestToggleStock = {
                 sessionBypass = !sessionBypass

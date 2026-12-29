@@ -83,7 +83,11 @@ data class QsConfig(
     val secondaryTextColor: String = "#A9BBC4",
 
     // Extra rows
-    val maxIconTileRows: Int = 4
+    val maxIconTileRows: Int = 4,
+
+    // Custom 2D Bento layouts (serialized List<BentoItem> JSON; blank = default AxionOS 2.8)
+    val qsLayoutJson: String = "",
+    val qqsLayoutJson: String = ""
 ) {
     fun toJson(): String = JSONObject().apply {
         put("enabled", enabled)
@@ -156,7 +160,19 @@ data class QsConfig(
         put("secondaryTextColor", secondaryTextColor)
 
         put("maxIconTileRows", maxIconTileRows)
+        put("qsLayoutJson", qsLayoutJson)
+        put("qqsLayoutJson", qqsLayoutJson)
     }.toString()
+
+    fun resolvedFullLayout(availableSpecs: List<String> = emptyList()): List<BentoItem> {
+        val decoded = BentoItem.decodeList(qsLayoutJson)
+        return if (decoded.isNotEmpty()) decoded else BentoItem.defaultFullLayout(availableSpecs)
+    }
+
+    fun resolvedQqsLayout(): List<BentoItem> {
+        val decoded = BentoItem.decodeList(qqsLayoutJson)
+        return if (decoded.isNotEmpty()) decoded else BentoItem.defaultQqsLayout()
+    }
 
     companion object {
         const val PREFS_NAME = "axion_qs_bento_prefs"
@@ -240,7 +256,9 @@ data class QsConfig(
                     primaryTextColor = validHex(j.optString("primaryTextColor", d.primaryTextColor), d.primaryTextColor),
                     secondaryTextColor = validHex(j.optString("secondaryTextColor", d.secondaryTextColor), d.secondaryTextColor),
 
-                    maxIconTileRows = j.optInt("maxIconTileRows", d.maxIconTileRows).coerceIn(1, 6)
+                    maxIconTileRows = j.optInt("maxIconTileRows", d.maxIconTileRows).coerceIn(1, 6),
+                    qsLayoutJson = j.optString("qsLayoutJson", d.qsLayoutJson),
+                    qqsLayoutJson = j.optString("qqsLayoutJson", d.qqsLayoutJson)
                 )
             }.getOrDefault(QsConfig())
         }

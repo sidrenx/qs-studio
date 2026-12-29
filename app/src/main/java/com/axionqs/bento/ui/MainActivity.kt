@@ -93,6 +93,18 @@ class MainActivity : Activity() {
             }
         )
 
+        // Prominent Edit Tiles & Layout CTA
+        root.addView(
+            makeChipButton("Edit Tiles & Layout  (1×1 · 2×1 · 1×2 · 2×2 · 4×1)", "#B7DEFA", "#0E1A22") {
+                startActivity(Intent(this, TileEditorActivity::class.java))
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
+                leftMargin = dp(14)
+                rightMargin = dp(14)
+                bottomMargin = dp(8)
+            }
+        )
+
         // Presets strip
         val presetScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false

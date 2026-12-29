@@ -1,21 +1,24 @@
 package com.axionqs.bento.ui
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.content.res.ColorStateList
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
+import com.axionqs.bento.config.BentoGridPacker
+import com.axionqs.bento.config.BentoItem
 import com.axionqs.bento.config.QsConfig
 import com.axionqs.bento.hook.SystemUiBridge
 import com.axionqs.bento.hook.TileUiState
@@ -25,9 +28,9 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Native 120Hz AxionOS 2.8-style Bento Quick Settings panel injected inside
- * SystemUI's FrameLayoutTouchPassthrough. Every dimension (size, width, height,
- * length, corner radius, gap, icon size, colors) updates live from QsConfig.
+ * Native 120Hz 2D Bento Quick Settings panel powered by BentoGridPacker.
+ * Supports arbitrary per-tile sizes: 1x1, 2x1, 1x2, 2x2 (plus 4x1 & 4x2 for Media/Sliders)
+ * with live customizable dimensions, border radius, gaps, colors, and split-click pills.
  */
 class BentoQsView(
     context: Context,
@@ -44,38 +47,37 @@ class BentoQsView(
     private val scrollView = ScrollView(context).apply {
         isVerticalScrollBarEnabled = true
         overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-        isFillViewport = false
     }
-
     private val rootColumn = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
     }
 
-    private var mediaCardView: MediaCardView? = null
-    private var volumeSlider: VerticalSliderView? = null
-    private var brightnessSlider: VerticalSliderView? = null
+    private val mediaCards = mutableListOf<MediaCardView>()
+    private val compactMedias = mutableListOf<CompactMediaView>()
+    private val volumeSliders = mutableListOf<VerticalSliderView>()
+    private val brightnessSliders = mutableListOf<VerticalSliderView>()
     private var dateTextView: TextView? = null
-    private val tileHolders = mutableListOf<TileViewHolder>()
+    private val tileHolders = mutableListOf<TileHolder>()
 
-    private data class TileViewHolder(
+    private data class TileHolder(
         val spec: String,
-        val isPill: Boolean,
+        val colSpan: Int,
+        val rowSpan: Int,
         val root: View,
         val badge: View?,
         val iconView: ImageView,
         val titleView: TextView?,
         val subtitleView: TextView?,
-        val drawable: BentoIconDrawable
+        val drawable: BentoIconDrawable,
+        val badgeSizePx: Int,
+        val cornerRadiusPx: Float
     )
 
     private var lastBuiltWidthPx = -1
     private var lastConfigJson = ""
 
     init {
-        scrollView.addView(
-            rootColumn,
-            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-        )
+        scrollView.addView(rootColumn, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         applyPanelBackground()
     }
@@ -86,7 +88,8 @@ class BentoQsView(
         config = newConfig
         lastConfigJson = json
         applyPanelBackground()
-        rebuildIfMeasured()
+        val w = if (width > 0) width else resources.displayMetrics.widthPixels
+        if (w > 0) rebuildLayout(w)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -99,37 +102,28 @@ class BentoQsView(
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
-        post {
-            if (width > 0) rebuildLayout(width)
-        }
-    }
-
-    private fun rebuildIfMeasured() {
-        val w = if (width > 0) width else resources.displayMetrics.widthPixels
-        if (w > 0) rebuildLayout(w)
+        post { if (width > 0) rebuildLayout(width) }
     }
 
     private fun resolveAccentColor(): Int {
         if (config.useMonetAccent) {
-            val monet = runCatching {
-                context.getColor(android.R.color.system_accent1_200)
-            }.getOrNull()
-            if (monet != null) return monet
+            runCatching { return context.getColor(android.R.color.system_accent1_200) }
         }
         return QsConfig.parseColorSafe(config.accentColor, Color.parseColor("#B7DEFA"))
     }
 
     private fun applyPanelBackground() {
-        val base = QsConfig.parseColorSafe(config.panelTintColor, Color.parseColor("#0E1B20"))
+        val base = QsConfig.parseColorSafe(config.panelTintColor, Color.parseColor("#0C181D"))
         setBackgroundColor(QsConfig.applyAlpha(base, config.panelTintAlpha))
     }
 
     private fun rebuildLayout(totalWidthPx: Int) {
         rootColumn.removeAllViews()
         tileHolders.clear()
-        mediaCardView = null
-        volumeSlider = null
-        brightnessSlider = null
+        mediaCards.clear()
+        compactMedias.clear()
+        volumeSliders.clear()
+        brightnessSliders.clear()
         dateTextView = null
 
         val padH = dp(config.outerPaddingH)
@@ -142,19 +136,22 @@ class BentoQsView(
         val cols = config.columns.coerceIn(3, 5)
         val usableW = (totalWidthPx - padH * 2).coerceAtLeast(dp(220))
         val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).roundToInt().coerceAtLeast(dp(44))
-        val twoColW = cellW * 2 + gapH
+        val tileW = (cellW * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
+        val rowUnitH = if (config.tileSquareLock) tileW else dp(config.tileHeight)
 
         val accent = resolveAccentColor()
         val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
-        val inactiveSurfaceBase = QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1B2429"))
-        val inactiveSurface = QsConfig.applyAlpha(inactiveSurfaceBase, config.tileBgAlpha)
-        val mediaSurface = QsConfig.applyAlpha(inactiveSurfaceBase, config.mediaBgAlpha)
-        val sliderTrackBase = QsConfig.parseColorSafe(config.sliderTrackColor, Color.parseColor("#151D22"))
-        val sliderTrack = QsConfig.applyAlpha(sliderTrackBase, config.sliderTrackAlpha)
+        val surfaceBase = QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1A2328"))
+        val inactiveSurface = QsConfig.applyAlpha(surfaceBase, config.tileBgAlpha)
+        val mediaSurface = QsConfig.applyAlpha(surfaceBase, config.mediaBgAlpha)
+        val sliderTrack = QsConfig.applyAlpha(
+            QsConfig.parseColorSafe(config.sliderTrackColor, Color.parseColor("#10171B")),
+            config.sliderTrackAlpha
+        )
         val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
         val secondaryText = QsConfig.parseColorSafe(config.secondaryTextColor, Color.parseColor("#A9BBC4"))
 
-        // ---- 1) Header (Date + Edit / Settings / More) ----
+        // ---- 1) Header Row ----
         if (config.showHeader) {
             val header = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -182,10 +179,7 @@ class BentoQsView(
                 makeHeaderButton(BentoIcon.SETTINGS, btnSize, btnRadius, inactiveSurface, primaryText) {
                     bridge.openSettings()
                 }.apply {
-                    setOnLongClickListener {
-                        bridge.openCustomizerApp()
-                        true
-                    }
+                    setOnLongClickListener { bridge.openCustomizerApp(); true }
                 },
                 LinearLayout.LayoutParams(btnSize, btnSize).apply { marginEnd = btnGap }
             )
@@ -195,7 +189,6 @@ class BentoQsView(
                 },
                 LinearLayout.LayoutParams(btnSize, btnSize)
             )
-
             rootColumn.addView(
                 header,
                 LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
@@ -204,367 +197,280 @@ class BentoQsView(
             )
         }
 
-        // Gather user's active QS tile specs
-        val allSpecs = bridge.getTileOrderFromSystem(config.tileOrder)
-        val pillSpecs = mutableListOf<String>()
-        listOf("wifi", "internet", "bt", "bluetooth", "cell").forEach { candidate ->
-            if (pillSpecs.size < 2 && allSpecs.contains(candidate)) pillSpecs.add(candidate)
-        }
-        if (pillSpecs.isEmpty()) pillSpecs.addAll(listOf("wifi", "bt"))
-        val remainingSpecs = allSpecs.filterNot { pillSpecs.contains(it) }
-
-        // ---- 2) Top Bento Row: [2x2 Media Card] + [2x1 Pill Stack] ----
-        val topRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
-        }
-
-        val pillH = dp(config.pillHeight)
-        val pillStackH = pillH * 2 + gapV
-        val mediaH = if (config.mediaHeight == 167) pillStackH else dp(config.mediaHeight)
-
-        if (config.showMediaCard) {
-            val media = MediaCardView(context).apply {
-                cornerRadiusPx = dpF(config.mediaRadius)
-                surfaceColor = mediaSurface
-                cardPaddingPx = dp(config.mediaPadding)
-                accentColor = accent
-                this.primaryTextColor = primaryText
-                this.secondaryTextColor = secondaryText
-                onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
-                onPlayPauseClick = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) }
-                onNextClick = { bridge.mediaNext(); postDelayed({ refreshMedia() }, 200) }
-                onSeekTo = { pos -> bridge.seekMedia(pos); postDelayed({ refreshMedia() }, 180) }
-                onOutputClick = { bridge.openMediaOutput() }
-                onCardClick = { bridge.openMediaApp() }
+        // ---- 2) Dynamic 2D Bento Grid ----
+        val availableSpecs = bridge.getTileOrderFromSystem(config.tileOrder)
+        val layoutItems = config.resolvedFullLayout(availableSpecs).filter { item ->
+            when {
+                item.isMedia -> config.showMediaCard
+                item.isSlider -> config.showVerticalSliders
+                else -> true
             }
-            mediaCardView = media
-            topRow.addView(
-                media,
-                LinearLayout.LayoutParams(twoColW, mediaH).apply {
-                    marginEnd = gapH
-                }
-            )
         }
+        val packed = BentoGridPacker.pack(layoutItems, cols)
 
-        val pillsCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        val pillsWidth = if (config.showMediaCard) usableW - twoColW - gapH else usableW
-        pillSpecs.forEachIndexed { idx, spec ->
-            val pill = buildPillTile(
-                spec = spec,
-                widthPx = pillsWidth,
-                heightPx = pillH,
-                accent = accent,
-                activeIconColor = activeIcon,
-                inactiveSurface = inactiveSurface,
-                primaryText = primaryText,
-                secondaryText = secondaryText
-            )
-            pillsCol.addView(
-                pill,
-                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, pillH).apply {
-                    if (idx == 0) bottomMargin = gapV
-                }
-            )
-        }
-        topRow.addView(pillsCol, LinearLayout.LayoutParams(pillsWidth, LayoutParams.WRAP_CONTENT))
+        val gridCanvas = FrameLayout(context)
+        val gridHeightPx = if (packed.totalRows > 0) {
+            packed.totalRows * rowUnitH + (packed.totalRows - 1) * gapV
+        } else 0
 
-        rootColumn.addView(
-            topRow,
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = gapV
-            }
-        )
+        packed.placements.forEach { p ->
+            val boxW = p.colSpan * cellW + (p.colSpan - 1) * gapH
+            val boxH = p.rowSpan * rowUnitH + (p.rowSpan - 1) * gapV
+            val left = p.col * (cellW + gapH)
+            val top = p.row * (rowUnitH + gapV)
 
-        // ---- 3) Middle Bento Row: [2x2 Small Icon Tiles] + [Two 1x2 Vertical Sliders] ----
-        var consumedSpecs = 0
-        val tileH = if (config.tileSquareLock) cellW else dp(config.tileHeight)
-        val tileW = if (config.tileSquareLock) {
-            (cellW * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
-        } else {
-            (cellW * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
-        }
-        val tileFinalH = if (config.tileSquareLock) tileW else tileH
-        val sliderW = (cellW * (config.sliderWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(36))
-        val sliderH = if (config.tileSquareLock && config.sliderHeight == 175) tileFinalH * 2 + gapV else dp(config.sliderHeight)
+            val item = p.item
+            val view: View
+            val lp: LayoutParams
 
-        if (config.showVerticalSliders) {
-            val midRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-
-            // Left 2x2 icon tiles
-            val leftGrid = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-            }
-            for (r in 0 until 2) {
-                val miniRow = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                for (c in 0 until 2) {
-                    val spec = remainingSpecs.getOrNull(consumedSpecs)
-                    consumedSpecs++
-                    val cellBox = FrameLayout(context)
-                    if (spec != null) {
-                        val tv = buildIconTile(
-                            spec = spec,
-                            widthPx = tileW,
-                            heightPx = tileFinalH,
-                            accent = accent,
-                            activeIconColor = activeIcon,
-                            inactiveSurface = inactiveSurface,
-                            primaryText = primaryText
-                        )
-                        cellBox.addView(tv, LayoutParams(tileW, tileFinalH, Gravity.CENTER))
-                    }
-                    miniRow.addView(
-                        cellBox,
-                        LinearLayout.LayoutParams(cellW, tileFinalH).apply {
-                            if (c == 0) marginEnd = gapH
+            when {
+                item.isMedia -> {
+                    if (p.colSpan >= 2 && p.rowSpan >= 2) {
+                        val mc = MediaCardView(context).apply {
+                            cornerRadiusPx = dpF(config.mediaRadius)
+                            surfaceColor = mediaSurface
+                            cardPaddingPx = dp(config.mediaPadding)
+                            accentColor = accent
+                            this.primaryTextColor = primaryText
+                            this.secondaryTextColor = secondaryText
+                            onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
+                            onPlayPauseClick = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) }
+                            onNextClick = { bridge.mediaNext(); postDelayed({ refreshMedia() }, 200) }
+                            onSeekTo = { pos -> bridge.seekMedia(pos); postDelayed({ refreshMedia() }, 180) }
+                            onOutputClick = { bridge.openMediaOutput() }
+                            onCardClick = { bridge.openMediaApp() }
                         }
-                    )
-                }
-                leftGrid.addView(
-                    miniRow,
-                    LinearLayout.LayoutParams(twoColW, tileFinalH).apply {
-                        if (r == 0) bottomMargin = gapV
+                        mediaCards.add(mc)
+                        view = mc
+                    } else {
+                        val cm = CompactMediaView(context, p.colSpan, p.rowSpan).apply {
+                            cornerRadiusPx = dpF(if (p.colSpan == 1 && p.rowSpan == 1) config.tileRadius else config.mediaRadius)
+                            surfaceColor = mediaSurface
+                            this.primaryTextColor = primaryText
+                            onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
+                            onPlayPauseClick = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) }
+                            onNextClick = { bridge.mediaNext(); postDelayed({ refreshMedia() }, 200) }
+                            onCardClick = { bridge.openMediaApp() }
+                        }
+                        compactMedias.add(cm)
+                        view = cm
                     }
-                )
-            }
-            midRow.addView(
-                leftGrid,
-                LinearLayout.LayoutParams(twoColW, LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = gapH
+                    lp = LayoutParams(boxW, boxH).apply { leftMargin = left; topMargin = top }
                 }
-            )
 
-            // Right two vertical capsule sliders (Volume & Brightness)
-            val slidersRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-
-            val volBox = FrameLayout(context)
-            val volSlider = VerticalSliderView(context, BentoIcon.VOLUME).apply {
-                cornerRadiusPx = dpF(config.sliderRadius)
-                trackColor = sliderTrack
-                fillColor = accent
-                iconColorOnFill = activeIcon
-                iconColorOnTrack = primaryText
-                iconSizePx = dpF(config.sliderIconSize)
-                hapticsEnabled = config.sliderHaptics
-                progress = bridge.getVolumeProgress()
-                onProgressChange = { p, fromUser ->
-                    if (fromUser) bridge.setVolumeProgress(p)
+                item.isSlider -> {
+                    val isVol = item.isVolume
+                    val sl = VerticalSliderView(context, if (isVol) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS).apply {
+                        cornerRadiusPx = dpF(config.sliderRadius)
+                        trackColor = sliderTrack
+                        fillColor = accent
+                        iconColorOnFill = activeIcon
+                        iconColorOnTrack = primaryText
+                        iconSizePx = dpF(config.sliderIconSize)
+                        hapticsEnabled = config.sliderHaptics
+                        showPercentOnLarge = (p.colSpan >= 2 && p.rowSpan >= 2) || p.colSpan >= 4
+                        progress = if (isVol) bridge.getVolumeProgress() else bridge.getBrightnessProgress()
+                        onProgressChange = { prog, fromUser ->
+                            if (fromUser) {
+                                if (isVol) bridge.setVolumeProgress(prog) else bridge.setBrightnessProgress(prog)
+                            }
+                        }
+                        onIconTap = {
+                            if (isVol) {
+                                bridge.toggleVolumeMute()
+                                postDelayed({ refreshSliders() }, 60)
+                            } else {
+                                bridge.toggleAutoBrightness()
+                            }
+                        }
+                    }
+                    if (isVol) volumeSliders.add(sl) else brightnessSliders.add(sl)
+                    val isTallSingle = p.colSpan == 1 && p.rowSpan >= 2
+                    val actualW = if (isTallSingle) (cellW * (config.sliderWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(36)) else boxW
+                    val offsetX = if (isTallSingle) (boxW - actualW) / 2 else 0
+                    view = sl
+                    lp = LayoutParams(actualW, boxH).apply {
+                        leftMargin = left + offsetX
+                        topMargin = top
+                    }
                 }
-                onIconTap = {
-                    bridge.toggleVolumeMute()
-                    postDelayed({ refreshSliders() }, 60)
-                }
-            }
-            volumeSlider = volSlider
-            volBox.addView(volSlider, LayoutParams(sliderW, sliderH, Gravity.CENTER))
 
-            val briBox = FrameLayout(context)
-            val briSlider = VerticalSliderView(context, BentoIcon.BRIGHTNESS).apply {
-                cornerRadiusPx = dpF(config.sliderRadius)
-                trackColor = sliderTrack
-                fillColor = accent
-                iconColorOnFill = activeIcon
-                iconColorOnTrack = primaryText
-                iconSizePx = dpF(config.sliderIconSize)
-                hapticsEnabled = config.sliderHaptics
-                progress = bridge.getBrightnessProgress()
-                onProgressChange = { p, fromUser ->
-                    if (fromUser) bridge.setBrightnessProgress(p)
-                }
-                onIconTap = {
-                    bridge.toggleAutoBrightness()
-                }
-            }
-            brightnessSlider = briSlider
-            briBox.addView(briSlider, LayoutParams(sliderW, sliderH, Gravity.CENTER))
-
-            val sliderColW = ((usableW - twoColW - gapH * 2) / 2f).roundToInt().coerceAtLeast(sliderW)
-            slidersRow.addView(
-                volBox,
-                LinearLayout.LayoutParams(sliderColW, sliderH).apply { marginEnd = gapH }
-            )
-            slidersRow.addView(
-                briBox,
-                LinearLayout.LayoutParams(sliderColW, sliderH)
-            )
-            midRow.addView(slidersRow, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-
-            rootColumn.addView(
-                midRow,
-                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = gapV
-                }
-            )
-        }
-
-        // ---- 4) Bottom Rows: Remaining 1x1 Icon Tiles ----
-        val tailSpecs = remainingSpecs.drop(consumedSpecs).take(cols * config.maxIconTileRows)
-        var i = 0
-        while (i < tailSpecs.size) {
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            for (c in 0 until cols) {
-                val spec = tailSpecs.getOrNull(i + c)
-                val cellBox = FrameLayout(context)
-                if (spec != null) {
-                    val tv = buildIconTile(
-                        spec = spec,
-                        widthPx = tileW,
-                        heightPx = tileFinalH,
+                else -> {
+                    val isSingleCircle = p.colSpan == 1 && p.rowSpan == 1
+                    val actualW = if (isSingleCircle) tileW else boxW
+                    val actualH = if (isSingleCircle && config.tileSquareLock) tileW else boxH
+                    val offX = (boxW - actualW) / 2
+                    val offY = (boxH - actualH) / 2
+                    view = buildTileView(
+                        spec = item.id,
+                        colSpan = p.colSpan,
+                        rowSpan = p.rowSpan,
+                        wPx = actualW,
+                        hPx = actualH,
                         accent = accent,
                         activeIconColor = activeIcon,
                         inactiveSurface = inactiveSurface,
-                        primaryText = primaryText
+                        primaryText = primaryText,
+                        secondaryText = secondaryText
                     )
-                    cellBox.addView(tv, LayoutParams(tileW, tileFinalH, Gravity.CENTER))
-                }
-                row.addView(
-                    cellBox,
-                    LinearLayout.LayoutParams(cellW, tileFinalH).apply {
-                        if (c < cols - 1) marginEnd = gapH
+                    lp = LayoutParams(actualW, actualH).apply {
+                        leftMargin = left + offX
+                        topMargin = top + offY
                     }
-                )
-            }
-            rootColumn.addView(
-                row,
-                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = gapV
                 }
-            )
-            i += cols
+            }
+
+            gridCanvas.addView(view, lp)
         }
 
+        rootColumn.addView(gridCanvas, LinearLayout.LayoutParams(usableW, gridHeightPx))
         refreshAllStates()
     }
 
-    private fun buildPillTile(
+    private fun buildTileView(
         spec: String,
-        widthPx: Int,
-        heightPx: Int,
+        colSpan: Int,
+        rowSpan: Int,
+        wPx: Int,
+        hPx: Int,
         accent: Int,
         activeIconColor: Int,
         inactiveSurface: Int,
         primaryText: Int,
         secondaryText: Int
     ): View {
-        val radius = dpF(config.pillRadius).coerceAtMost(minOf(widthPx, heightPx) / 2f)
-        val badgeSize = dp(config.pillBadgeSize).coerceAtMost(heightPx - dp(12))
-        val iconSize = dp(config.pillIconSize).coerceAtMost(badgeSize - dp(8))
-        val iconDrawable = BentoIconDrawable.forContext(context, iconForSpec(spec), activeIconColor)
+        val iconDrawable = BentoIconDrawable.forContext(context, iconForSpec(spec), primaryText)
 
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            val padStart = ((heightPx - badgeSize) / 2).coerceAtLeast(dp(8))
-            setPadding(padStart, 0, dp(14), 0)
-            background = makeRipple(inactiveSurface, radius)
-            // Remaining area -> open native popup dialog (Bluetooth / Internet sheet)
-            setOnClickListener {
-                bridge.openTileDialog(spec)
-                postDelayed({ refreshTile(spec) }, 280)
+        // 1x1 circle / squircle icon tile
+        if (colSpan == 1 && rowSpan == 1) {
+            val radius = dpF(config.tileRadius).coerceAtMost(minOf(wPx, hPx) / 2f)
+            val iconSize = dp(config.tileIconSize).coerceAtMost(minOf(wPx, hPx) - dp(12))
+            val root = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = makeRipple(inactiveSurface, radius)
+                setOnClickListener {
+                    bridge.clickTile(spec)
+                    postDelayed({ refreshTile(spec) }, 220)
+                }
+                setOnLongClickListener { bridge.longClickTile(spec); true }
             }
-            setOnLongClickListener {
-                bridge.longClickTile(spec)
-                true
-            }
+            val iv = ImageView(context).apply { setImageDrawable(iconDrawable) }
+            root.addView(iv, LinearLayout.LayoutParams(iconSize, iconSize))
+            val labelTv = if (config.tileShowLabel) {
+                TextView(context).apply {
+                    setTextColor(primaryText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER
+                    setPadding(dp(9), dp(2), dp(9), 0)
+                }.also { root.addView(it, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
+            } else null
+            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, null, iv, labelTv, null, iconDrawable, 0, radius))
+            return root
         }
 
-        // Circular icon badge -> direct ON/OFF toggle
+        // 2x1 / 4x1 horizontal pill tile with split-click icon badge
+        if (rowSpan == 1 && colSpan >= 2) {
+            val radius = dpF(config.pillRadius).coerceAtMost(minOf(wPx, hPx) / 2f)
+            val badgeSize = dp(config.pillBadgeSize).coerceAtMost(hPx - dp(12))
+            val iconSize = dp(config.pillIconSize).coerceAtMost(badgeSize - dp(8))
+            val root = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                val padStart = ((hPx - badgeSize) / 2).coerceAtLeast(dp(8))
+                setPadding(padStart, 0, dp(14), 0)
+                background = makeRipple(inactiveSurface, radius)
+                setOnClickListener {
+                    bridge.openTileDialog(spec)
+                    postDelayed({ refreshTile(spec) }, 280)
+                }
+                setOnLongClickListener { bridge.longClickTile(spec); true }
+            }
+            val badge = FrameLayout(context).apply {
+                background = makeRipple(accent, badgeSize / 2f)
+                setOnClickListener {
+                    bridge.toggleTileDirect(spec)
+                    postDelayed({ refreshTile(spec) }, 260)
+                }
+            }
+            val iv = ImageView(context).apply { setImageDrawable(iconDrawable) }
+            badge.addView(iv, LayoutParams(iconSize, iconSize, Gravity.CENTER))
+            root.addView(badge, LinearLayout.LayoutParams(badgeSize, badgeSize))
+
+            val texts = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, 0, 0)
+            }
+            val titleTv = TextView(context).apply {
+                setTextColor(primaryText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, config.pillTitleSize.toFloat())
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val subTv = TextView(context).apply {
+                setTextColor(secondaryText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, config.pillSubtitleSize.toFloat())
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                visibility = if (config.pillShowSubtitle) View.VISIBLE else View.GONE
+            }
+            texts.addView(titleTv)
+            texts.addView(subTv)
+            root.addView(texts, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, badge, iv, titleTv, subTv, iconDrawable, badgeSize, radius))
+            return root
+        }
+
+        // 1x2 vertical pill OR 2x2 large Bento control card
+        val isBigCard = colSpan >= 2 && rowSpan >= 2
+        val radius = dpF(if (isBigCard) config.mediaRadius else config.pillRadius).coerceAtMost(minOf(wPx, hPx) / 2f)
+        val badgeSize = dp(if (isBigCard) 50 else 44).coerceAtMost(minOf(wPx, hPx) - dp(16))
+        val iconSize = (badgeSize * 0.48f).roundToInt()
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (isBigCard) Gravity.START else Gravity.CENTER_HORIZONTAL
+            val pad = dp(if (isBigCard) 16 else 10)
+            setPadding(pad, pad, pad, pad)
+            background = makeRipple(inactiveSurface, radius)
+            setOnClickListener {
+                bridge.openTileDialog(spec)
+                postDelayed({ refreshTile(spec) }, 260)
+            }
+            setOnLongClickListener { bridge.longClickTile(spec); true }
+        }
         val badge = FrameLayout(context).apply {
             background = makeRipple(accent, badgeSize / 2f)
             setOnClickListener {
                 bridge.toggleTileDirect(spec)
-                postDelayed({ refreshTile(spec) }, 260)
+                postDelayed({ refreshTile(spec) }, 240)
             }
         }
-        val iv = ImageView(context).apply {
-            setImageDrawable(iconDrawable)
-        }
+        val iv = ImageView(context).apply { setImageDrawable(iconDrawable) }
         badge.addView(iv, LayoutParams(iconSize, iconSize, Gravity.CENTER))
         root.addView(badge, LinearLayout.LayoutParams(badgeSize, badgeSize))
+        root.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
 
-        val texts = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, 0, 0)
-        }
         val titleTv = TextView(context).apply {
             setTextColor(primaryText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, config.pillTitleSize.toFloat())
-            maxLines = 1
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isBigCard) 15f else 11f)
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
+            gravity = if (isBigCard) Gravity.START else Gravity.CENTER
         }
         val subTv = TextView(context).apply {
             setTextColor(secondaryText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, config.pillSubtitleSize.toFloat())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            visibility = if (config.pillShowSubtitle) View.VISIBLE else View.GONE
+            visibility = if (isBigCard && config.pillShowSubtitle) View.VISIBLE else View.GONE
         }
-        texts.addView(titleTv)
-        texts.addView(subTv)
-        root.addView(texts, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(titleTv, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        root.addView(subTv, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        tileHolders.add(TileViewHolder(spec, true, root, badge, iv, titleTv, subTv, iconDrawable))
-        return root
-    }
-
-    private fun buildIconTile(
-        spec: String,
-        widthPx: Int,
-        heightPx: Int,
-        accent: Int,
-        activeIconColor: Int,
-        inactiveSurface: Int,
-        primaryText: Int
-    ): View {
-        val radius = dpF(config.tileRadius).coerceAtMost(minOf(widthPx, heightPx) / 2f)
-        val iconSize = dp(config.tileIconSize).coerceAtMost(minOf(widthPx, heightPx) - dp(12))
-        val iconDrawable = BentoIconDrawable.forContext(context, iconForSpec(spec), primaryText)
-
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = makeRipple(inactiveSurface, radius)
-            setOnClickListener {
-                bridge.clickTile(spec)
-                postDelayed({ refreshTile(spec) }, 220)
-            }
-            setOnLongClickListener {
-                bridge.longClickTile(spec)
-                true
-            }
-        }
-
-        val iv = ImageView(context).apply {
-            setImageDrawable(iconDrawable)
-        }
-        root.addView(iv, LinearLayout.LayoutParams(iconSize, iconSize))
-
-        val labelTv = if (config.tileShowLabel) {
-            TextView(context).apply {
-                setTextColor(primaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                gravity = Gravity.CENTER
-                setPadding(dp(9), dp(2), dp(9), 0)
-            }.also { root.addView(it, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
-        } else null
-
-        tileHolders.add(TileViewHolder(spec, false, root, null, iv, labelTv, null, iconDrawable))
+        tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, badge, iv, titleTv, subTv, iconDrawable, badgeSize, radius))
         return root
     }
 
@@ -591,19 +497,18 @@ class BentoQsView(
     private fun showMoreMenu(anchor: View) {
         runCatching {
             val menu = PopupMenu(context, anchor)
-            menu.menu.add(0, 1, 0, "Customize Bento QS")
-            menu.menu.add(0, 2, 1, "Switch to Stock QS")
-            menu.menu.add(0, 3, 2, "Power Menu")
-            menu.menu.add(0, 4, 3, "Refresh Tiles")
+            menu.menu.add(0, 1, 0, "Edit Tiles & Layout")
+            menu.menu.add(0, 2, 1, "Customize Sizes & Colors")
+            menu.menu.add(0, 3, 2, "Switch to Stock QS")
+            menu.menu.add(0, 4, 3, "Power Menu")
+            menu.menu.add(0, 5, 4, "Refresh Tiles")
             menu.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
-                    1 -> bridge.openCustomizerApp()
-                    2 -> onRequestToggleStock()
-                    3 -> bridge.openPowerMenu()
-                    4 -> {
-                        bridge.discoverSystemUiGraph()
-                        refreshAllStates()
-                    }
+                    1 -> onRequestEditMode()
+                    2 -> bridge.openCustomizerApp()
+                    3 -> onRequestToggleStock()
+                    4 -> bridge.openPowerMenu()
+                    5 -> { bridge.discoverSystemUiGraph(); refreshAllStates() }
                 }
                 true
             }
@@ -614,12 +519,7 @@ class BentoQsView(
     fun refreshAllStates() {
         val targetTop = resolveTopPaddingPx()
         if (rootColumn.paddingTop != targetTop) {
-            rootColumn.setPadding(
-                rootColumn.paddingLeft,
-                targetTop,
-                rootColumn.paddingRight,
-                rootColumn.paddingBottom
-            )
+            rootColumn.setPadding(rootColumn.paddingLeft, targetTop, rootColumn.paddingRight, rootColumn.paddingBottom)
         }
         dateTextView?.text = if (config.showHeaderDate) formatToday() else ""
         tileHolders.forEach { applyTileState(it, bridge.readTileState(it.spec)) }
@@ -630,38 +530,30 @@ class BentoQsView(
     private fun resolveTopPaddingPx(): Int {
         val fallback = dp(config.outerPaddingTop)
         if (!config.autoClearHeader) return fallback
-
         var detectedBottom = 0
-        // 1) Check WindowInsets (status bar + display cutout)
         runCatching {
-            val wi = rootWindowInsets
-            if (wi != null) {
+            rootWindowInsets?.let { wi ->
                 val insetTop = wi.getInsets(
                     android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()
                 ).top
                 if (insetTop > 0) detectedBottom = maxOf(detectedBottom, insetTop)
             }
         }
-
-        // 2) Scan SystemUI rootView for ShadeHeader / split_shade_status_bar bottom
         runCatching {
             val rv = rootView
-            if (rv is android.view.ViewGroup) {
-                val headerBottom = findHeaderBottom(rv, 0)
-                if (headerBottom > detectedBottom) detectedBottom = headerBottom
+            if (rv is ViewGroup) {
+                val hb = findHeaderBottom(rv, 0)
+                if (hb > detectedBottom) detectedBottom = hb
             }
         }
-
         val withExtra = if (detectedBottom > 0) detectedBottom + dp(config.extraTopOffset) else 0
         return maxOf(fallback, withExtra)
     }
 
-    private fun findHeaderBottom(group: android.view.ViewGroup, depth: Int): Int {
+    private fun findHeaderBottom(group: ViewGroup, depth: Int): Int {
         if (depth > 6) return 0
         var maxBottom = 0
-        val screenH = resources.displayMetrics.heightPixels
-        val maxAllowedHeaderH = (screenH * 0.20f).roundToInt() // never mistake full shade for header
-
+        val maxAllowedH = (resources.displayMetrics.heightPixels * 0.20f).roundToInt()
         for (i in 0 until group.childCount) {
             val child = group.getChildAt(i)
             if (child.visibility != View.VISIBLE || child.tag == "axion_bento_qs_root" || child.tag == "axion_bento_qqs_bar") continue
@@ -674,14 +566,12 @@ class BentoQsView(
                 resName.contains("combined_qs_headers", true) ||
                 resName.contains("shade_header", true) ||
                 resName.contains("qs_header", true)
-            if (isHeader && child.height in dp(28)..maxAllowedHeaderH) {
+            if (isHeader && child.height in dp(28)..maxAllowedH) {
                 val loc = IntArray(2)
                 child.getLocationOnScreen(loc)
                 val bottom = loc[1] + child.height
-                if (bottom in dp(32)..maxAllowedHeaderH) {
-                    maxBottom = maxOf(maxBottom, bottom)
-                }
-            } else if (child is android.view.ViewGroup) {
+                if (bottom in dp(32)..maxAllowedH) maxBottom = maxOf(maxBottom, bottom)
+            } else if (child is ViewGroup) {
                 maxBottom = maxOf(maxBottom, findHeaderBottom(child, depth + 1))
             }
         }
@@ -693,31 +583,29 @@ class BentoQsView(
         tileHolders.filter { it.spec == spec }.forEach { applyTileState(it, state) }
     }
 
-    private fun applyTileState(holder: TileViewHolder, state: TileUiState) {
+    private fun applyTileState(holder: TileHolder, state: TileUiState) {
         val accent = resolveAccentColor()
         val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
         val inactiveSurface = QsConfig.applyAlpha(
-            QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1B2429")),
+            QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1A2328")),
             config.tileBgAlpha
         )
         val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
 
-        if (holder.isPill) {
-            val badgeSize = dp(config.pillBadgeSize)
-            val badgeBg = if (state.active) accent else QsConfig.applyAlpha(Color.WHITE, 36)
-            holder.badge?.background = makeRipple(badgeBg, badgeSize / 2f)
+        if (holder.badge != null) {
+            val badgeBg = if (state.active) accent else QsConfig.applyAlpha(Color.WHITE, 38)
+            holder.badge.background = makeRipple(badgeBg, holder.badgeSizePx / 2f)
             holder.drawable.iconTint = if (state.active) activeIcon else primaryText
             holder.titleView?.text = state.label
-            if (config.pillShowSubtitle && state.subtitle.isNotBlank()) {
+            if (config.pillShowSubtitle && state.subtitle.isNotBlank() && (holder.rowSpan == 1 || holder.colSpan >= 2)) {
                 holder.subtitleView?.text = state.subtitle
                 holder.subtitleView?.visibility = View.VISIBLE
             } else {
                 holder.subtitleView?.visibility = View.GONE
             }
         } else {
-            val radius = dpF(config.tileRadius).coerceAtMost(minOf(holder.root.layoutParams.width, holder.root.layoutParams.height) / 2f)
             val bgColor = if (state.active) accent else inactiveSurface
-            holder.root.background = makeRipple(bgColor, radius)
+            holder.root.background = makeRipple(bgColor, holder.cornerRadiusPx)
             holder.drawable.iconTint = if (state.active) activeIcon else primaryText
             holder.titleView?.text = state.label
             holder.titleView?.setTextColor(if (state.active) activeIcon else primaryText)
@@ -726,25 +614,22 @@ class BentoQsView(
     }
 
     fun refreshSliders() {
-        volumeSlider?.progress = bridge.getVolumeProgress()
-        brightnessSlider?.progress = bridge.getBrightnessProgress()
+        val vp = bridge.getVolumeProgress()
+        val bp = bridge.getBrightnessProgress()
+        volumeSliders.forEach { it.progress = vp }
+        brightnessSliders.forEach { it.progress = bp }
     }
 
     fun refreshMedia() {
         val m = bridge.readMediaState()
-        mediaCardView?.updateMedia(m.title, m.artist, m.playing, m.art, m.positionMs, m.durationMs)
+        mediaCards.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art, m.positionMs, m.durationMs) }
+        compactMedias.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art) }
     }
 
     private fun makeRipple(color: Int, cornerRadius: Float): RippleDrawable {
-        val content = GradientDrawable().apply {
-            setColor(color)
-            this.cornerRadius = cornerRadius
-        }
-        val mask = GradientDrawable().apply {
-            setColor(Color.WHITE)
-            this.cornerRadius = cornerRadius
-        }
-        return RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), content, mask)
+        val content = GradientDrawable().apply { setColor(color); this.cornerRadius = cornerRadius }
+        val mask = GradientDrawable().apply { setColor(Color.WHITE); this.cornerRadius = cornerRadius }
+        return RippleDrawable(ColorStateList.valueOf(Color.argb(65, 255, 255, 255)), content, mask)
     }
 
     private fun formatToday(): String =

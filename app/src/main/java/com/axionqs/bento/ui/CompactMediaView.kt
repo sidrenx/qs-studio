@@ -1,0 +1,211 @@
+package com.axionqs.bento.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * Compact adaptive Media Player for 1x1, 2x1, 1x2, and 4x1 Bento slots.
+ * Full 2x2 / 4x2 slots continue using MediaCardView (with seek bar & timing).
+ */
+class CompactMediaView(
+    context: Context,
+    private val colSpan: Int,
+    private val rowSpan: Int
+) : FrameLayout(context) {
+
+    private val density = context.resources.displayMetrics.density
+    private fun dp(v: Float) = v * density
+
+    var cornerRadiusPx: Float = dp(24f)
+        set(value) { field = value; invalidate() }
+    var surfaceColor: Int = Color.parseColor("#DC1A2328")
+        set(value) { field = value; bgPaint.color = value; invalidate() }
+    var primaryTextColor: Int = Color.parseColor("#F2F7FA")
+        set(value) {
+            field = value
+            titleView.setTextColor(value)
+            artistView.setTextColor(Color.argb(185, Color.red(value), Color.green(value), Color.blue(value)))
+            refreshIcons()
+        }
+
+    var onPrevClick: (() -> Unit)? = null
+    var onPlayPauseClick: (() -> Unit)? = null
+    var onNextClick: (() -> Unit)? = null
+    var onCardClick: (() -> Unit)? = null
+
+    private var playing = false
+    private var albumArt: Bitmap? = null
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = surfaceColor }
+    private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        alpha = 110
+        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0.9f) })
+    }
+    private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(130, 10, 18, 22) }
+    private val clipPath = Path()
+    private val rect = RectF()
+    private val srcRect = Rect()
+
+    private val artBadge = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        background = GradientDrawable().apply {
+            setColor(Color.argb(65, 255, 255, 255))
+            cornerRadius = dp(10f)
+        }
+        clipToOutline = true
+    }
+    private val titleView = TextView(context).apply {
+        text = "No media"
+        setTextColor(primaryTextColor)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (colSpan >= 4) 14f else 12.5f)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    private val artistView = TextView(context).apply {
+        text = ""
+        setTextColor(Color.parseColor("#A9BBC4"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        visibility = View.GONE
+    }
+    private val prevBtn = makeBtn { onPrevClick?.invoke() }
+    private val playBtn = makeBtn { onPlayPauseClick?.invoke() }
+    private val nextBtn = makeBtn { onNextClick?.invoke() }
+
+    init {
+        setWillNotDraw(false)
+        setOnClickListener { onCardClick?.invoke() }
+        buildLayout()
+        refreshIcons()
+    }
+
+    private fun buildLayout() {
+        val p = dp(10f).toInt()
+        when {
+            colSpan == 1 && rowSpan == 1 -> {
+                // 1x1: Play/pause circle with subtle album art behind
+                addView(playBtn, LayoutParams(dp(34f).toInt(), dp(34f).toInt(), Gravity.CENTER))
+            }
+            colSpan == 1 && rowSpan >= 2 -> {
+                // 1x2: Vertical mini player
+                val col = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(p, p, p, p)
+                }
+                val bs = dp(40f).toInt()
+                col.addView(artBadge, LinearLayout.LayoutParams(bs, bs))
+                col.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
+                col.addView(prevBtn, LinearLayout.LayoutParams(dp(30f).toInt(), dp(30f).toInt()))
+                col.addView(playBtn, LinearLayout.LayoutParams(dp(34f).toInt(), dp(34f).toInt()))
+                col.addView(nextBtn, LinearLayout.LayoutParams(dp(30f).toInt(), dp(30f).toInt()))
+                addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            }
+            else -> {
+                // 2x1 or 4x1: Horizontal pill/bar player
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12f).toInt(), 0, dp(10f).toInt(), 0)
+                }
+                val bs = dp(if (colSpan >= 4) 46f else 38f).toInt()
+                row.addView(artBadge, LinearLayout.LayoutParams(bs, bs))
+
+                val texts = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(10f).toInt(), 0, dp(6f).toInt(), 0)
+                }
+                texts.addView(titleView)
+                texts.addView(artistView)
+                row.addView(texts, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+
+                if (colSpan >= 4) {
+                    row.addView(prevBtn, LinearLayout.LayoutParams(dp(34f).toInt(), dp(34f).toInt()))
+                }
+                row.addView(playBtn, LinearLayout.LayoutParams(dp(34f).toInt(), dp(34f).toInt()))
+                row.addView(nextBtn, LinearLayout.LayoutParams(dp(34f).toInt(), dp(34f).toInt()))
+                addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            }
+        }
+    }
+
+    fun updateMedia(title: String?, artist: String?, isPlaying: Boolean, art: Bitmap?) {
+        titleView.text = if (title.isNullOrBlank()) "No media" else title
+        if (colSpan >= 4 && !artist.isNullOrBlank()) {
+            artistView.text = artist
+            artistView.visibility = View.VISIBLE
+        } else {
+            artistView.visibility = View.GONE
+        }
+        playing = isPlaying
+        albumArt = art
+        if (art != null) {
+            artBadge.setPadding(0, 0, 0, 0)
+            artBadge.setImageBitmap(art)
+        } else {
+            val pad = dp(8f).toInt()
+            artBadge.setPadding(pad, pad, pad, pad)
+            artBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, primaryTextColor))
+        }
+        refreshIcons()
+        invalidate()
+    }
+
+    private fun refreshIcons() {
+        prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, primaryTextColor))
+        playBtn.setImageDrawable(BentoIconDrawable.forContext(context, if (playing) BentoIcon.PAUSE else BentoIcon.PLAY, primaryTextColor))
+        nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, primaryTextColor))
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val r = cornerRadiusPx.coerceIn(0f, minOf(w, h) / 2f)
+        rect.set(0f, 0f, w, h)
+        clipPath.reset()
+        clipPath.addRoundRect(rect, r, r, Path.Direction.CW)
+        canvas.save()
+        canvas.clipPath(clipPath)
+        canvas.drawRect(rect, bgPaint)
+        val art = albumArt
+        if (art != null && !art.isRecycled) {
+            val vr = w / h
+            val br = art.width.toFloat() / art.height.toFloat().coerceAtLeast(1f)
+            if (br > vr) {
+                val cw = (art.height * vr).toInt()
+                srcRect.set((art.width - cw) / 2, 0, (art.width + cw) / 2, art.height)
+            } else {
+                val ch = (art.width / vr).toInt()
+                srcRect.set(0, (art.height - ch) / 2, art.width, (art.height + ch) / 2)
+            }
+            canvas.drawBitmap(art, srcRect, rect, artPaint)
+            canvas.drawRect(rect, scrimPaint)
+        }
+        canvas.restore()
+    }
+
+    private fun makeBtn(onClick: () -> Unit) = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        val p = dp(5f).toInt()
+        setPadding(p, p, p, p)
+        setOnClickListener { onClick() }
+    }
+}

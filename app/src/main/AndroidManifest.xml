@@ -33,6 +33,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.TileEditorActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Read-only config bridge + SystemUI diagnostic report sink -->
         <provider
             android:name=".config.ConfigProvider"

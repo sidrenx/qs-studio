@@ -795,6 +795,18 @@ class SystemUiBridge(
         }
     }
 
+    fun openTileEditorApp() {
+        runCatching {
+            val i = Intent().apply {
+                setClassName("com.axionqs.bento", "com.axionqs.bento.ui.TileEditorActivity")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            context.startActivity(i)
+        }.onFailure {
+            openCustomizerApp()
+        }
+    }
+
     fun openPowerMenu() {
         runCatching {
             val svcMgr = Class.forName("android.os.ServiceManager")

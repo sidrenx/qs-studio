@@ -12,9 +12,11 @@ import android.view.View
 import kotlin.math.abs
 
 /**
- * AxionOS 2.8-style vertical capsule slider (Volume & Brightness).
- * Supports custom corner radius, icon size, dynamic fill/track color,
- * smooth drag with haptics, and tap-icon action (mute / auto-brightness).
+ * Adaptive AxionOS / iOS-style capsule slider (Volume & Brightness).
+ * Automatically adapts to ANY Bento size:
+ *   - 1x2 / 2x2 (height >= width): Vertical capsule slider (drag up/down)
+ *   - 2x1 / 4x1 (width > height):  Horizontal capsule slider (drag left/right)
+ *   - 1x1 (nearly square):         Compact vertical fill + icon tap action
  */
 class VerticalSliderView(
     context: Context,
@@ -36,7 +38,7 @@ class VerticalSliderView(
             invalidate()
         }
 
-    var trackColor: Int = Color.parseColor("#D8151D22")
+    var trackColor: Int = Color.parseColor("#E010171B")
         set(value) {
             field = value
             trackPaint.color = value
@@ -69,18 +71,26 @@ class VerticalSliderView(
         }
 
     var hapticsEnabled: Boolean = true
+    var showPercentOnLarge: Boolean = false
     var onProgressChange: ((Float, Boolean) -> Unit)? = null
     var onIconTap: (() -> Unit)? = null
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = trackColor }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        textSize = 13f * context.resources.displayMetrics.density
+    }
     private val clipPath = Path()
     private val rect = RectF()
     private val iconDrawable = BentoIconDrawable(icon, iconColorOnFill, density = context.resources.displayMetrics.density)
 
+    private var downX = 0f
     private var downY = 0f
     private var dragging = false
     private var lastHapticStep = -1
+
+    private val isHorizontal: Boolean get() = width > height * 1.25f
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
@@ -97,27 +107,61 @@ class VerticalSliderView(
         canvas.save()
         canvas.clipPath(clipPath)
 
-        // Track background
+        // Track
         canvas.drawRect(rect, trackPaint)
 
-        // Bottom-anchored fill bar
-        val fillTop = h * (1f - progress)
-        if (fillTop < h) {
-            canvas.drawRect(0f, fillTop, w, h, fillPaint)
-        }
-
-        // Icon centered horizontally near the bottom (switches contrast if fill drops below icon)
-        val iconSize = iconSizePx.coerceIn(12f, minOf(w, h) * 0.65f)
-        val iconBottomMargin = (w - iconSize) / 2f
-        val iconCenterY = (h - iconBottomMargin - iconSize / 2f).coerceIn(iconSize / 2f, h - iconSize / 2f)
-        val iconOnFill = fillTop <= iconCenterY
-        iconDrawable.iconTint = if (iconOnFill) iconColorOnFill else iconColorOnTrack
-
+        val iconSize = iconSizePx.coerceIn(12f, minOf(w, h) * 0.58f)
         val half = (iconSize / 2f).toInt()
-        val cx = (w / 2f).toInt()
-        val cy = iconCenterY.toInt()
-        iconDrawable.setBounds(cx - half, cy - half, cx + half, cy + half)
-        iconDrawable.draw(canvas)
+
+        if (isHorizontal) {
+            // Left-anchored horizontal fill bar (for 2x1 and 4x1 sliders)
+            val fillRight = w * progress
+            if (fillRight > 0f) {
+                canvas.drawRect(0f, 0f, fillRight, h, fillPaint)
+            }
+            val iconCenterX = (h / 2f).coerceIn(iconSize / 2f, w / 2f)
+            val iconCenterY = h / 2f
+            iconDrawable.iconTint = if (fillRight >= iconCenterX) iconColorOnFill else iconColorOnTrack
+            iconDrawable.setBounds(
+                iconCenterX.toInt() - half, iconCenterY.toInt() - half,
+                iconCenterX.toInt() + half, iconCenterY.toInt() + half
+            )
+            iconDrawable.draw(canvas)
+
+            if (showPercentOnLarge) {
+                val pct = "${(progress * 100).toInt()}%"
+                val tx = w - h * 0.55f
+                textPaint.color = if (fillRight >= tx) iconColorOnFill else iconColorOnTrack
+                canvas.drawText(pct, tx, iconCenterY + textPaint.textSize * 0.35f, textPaint)
+            }
+        } else {
+            // Bottom-anchored vertical fill bar (for 1x2, 2x2, and 1x1)
+            val fillTop = h * (1f - progress)
+            if (fillTop < h) {
+                canvas.drawRect(0f, fillTop, w, h, fillPaint)
+            }
+            val isSquare = abs(w - h) < minOf(w, h) * 0.2f
+            val iconCenterX = w / 2f
+            val iconCenterY = if (isSquare) {
+                h / 2f
+            } else {
+                val iconBottomMargin = (minOf(w, h) - iconSize) / 2f
+                (h - iconBottomMargin - iconSize / 2f).coerceIn(iconSize / 2f, h - iconSize / 2f)
+            }
+            iconDrawable.iconTint = if (fillTop <= iconCenterY) iconColorOnFill else iconColorOnTrack
+            iconDrawable.setBounds(
+                iconCenterX.toInt() - half, iconCenterY.toInt() - half,
+                iconCenterX.toInt() + half, iconCenterY.toInt() + half
+            )
+            iconDrawable.draw(canvas)
+
+            if (showPercentOnLarge && !isSquare) {
+                val pct = "${(progress * 100).toInt()}%"
+                val ty = iconCenterY - iconSize * 0.95f
+                textPaint.color = if (fillTop <= ty) iconColorOnFill else iconColorOnTrack
+                canvas.drawText(pct, iconCenterX, ty, textPaint)
+            }
+        }
 
         canvas.restore()
     }
@@ -126,32 +170,28 @@ class VerticalSliderView(
         if (!isEnabled) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                downX = event.x
                 downY = event.y
                 dragging = false
                 parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
-
             MotionEvent.ACTION_MOVE -> {
-                if (!dragging && abs(event.y - downY) > 6f) {
-                    dragging = true
-                }
-                if (dragging) {
-                    updateFromY(event.y, fromUser = true)
-                }
+                val delta = if (isHorizontal) abs(event.x - downX) else abs(event.y - downY)
+                if (!dragging && delta > 6f) dragging = true
+                if (dragging) updateFromTouch(event.x, event.y, true)
                 return true
             }
-
             MotionEvent.ACTION_UP -> {
                 if (dragging) {
-                    updateFromY(event.y, fromUser = true)
+                    updateFromTouch(event.x, event.y, true)
                 } else {
-                    // Quick tap near bottom icon triggers icon action (mute / auto-brightness)
-                    if (event.y > height * 0.68f && onIconTap != null) {
+                    val onIconZone = if (isHorizontal) event.x < height * 0.85f else event.y > height * 0.65f
+                    if (onIconZone && onIconTap != null) {
                         onIconTap?.invoke()
                         if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     } else {
-                        updateFromY(event.y, fromUser = true)
+                        updateFromTouch(event.x, event.y, true)
                     }
                 }
                 dragging = false
@@ -159,7 +199,6 @@ class VerticalSliderView(
                 parent?.requestDisallowInterceptTouchEvent(false)
                 return true
             }
-
             MotionEvent.ACTION_CANCEL -> {
                 dragging = false
                 lastHapticStep = -1
@@ -170,9 +209,12 @@ class VerticalSliderView(
         return super.onTouchEvent(event)
     }
 
-    private fun updateFromY(y: Float, fromUser: Boolean) {
-        val h = height.toFloat().coerceAtLeast(1f)
-        val p = (1f - y / h).coerceIn(0f, 1f)
+    private fun updateFromTouch(x: Float, y: Float, fromUser: Boolean) {
+        val p = if (isHorizontal) {
+            (x / width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        } else {
+            (1f - y / height.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        }
         progress = p
         onProgressChange?.invoke(p, fromUser)
 
