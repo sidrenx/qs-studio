@@ -41,6 +41,7 @@ object QsBentoHook {
     private var lastExpansion = 0f
     private var receiversRegistered = false
     private var healthyPosted = false
+    private var loggedFirstExpansion = false
 
     private val configReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -86,65 +87,100 @@ object QsBentoHook {
             return
         }
 
-        // 1) Mount BentoQsView when QSFragmentCompose creates its view
+        // 1) Mount BentoQsView from onCreateView (confirmed present in PixelOS 17 SystemUI)
+        var viewHookCount = 0
         runCatching {
-            XposedHelpers.findAndHookMethod(
-                qsClass,
-                "onViewCreated",
-                View::class.java,
-                Bundle::class.java,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        runCatching {
-                            val root = param.args[0] as? View ?: return
-                            val fragment = param.thisObject ?: return
-                            handleViewCreated(fragment, root)
-                        }.onFailure {
-                            handleHookFailure("onViewCreated", it)
-                        }
+            val unhooks = XposedBridge.hookAllMethods(qsClass, "onCreateView", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    runCatching {
+                        val root = param.result as? View ?: return
+                        val fragment = param.thisObject ?: return
+                        XposedBridge.log("[AxionQsBento] onCreateView returned ${root.javaClass.name}")
+                        handleViewCreated(fragment, root)
+                    }.onFailure {
+                        handleHookFailure("onCreateView", it)
                     }
                 }
-            )
+            })
+            viewHookCount += unhooks.size
+            XposedBridge.log("[AxionQsBento] Hooked onCreateView x${unhooks.size}")
         }.onFailure {
-            XposedBridge.log("[AxionQsBento] Failed hooking onViewCreated: ${it.message}")
+            XposedBridge.log("[AxionQsBento] Failed hooking onCreateView: ${it.message}")
         }
 
-        // 2) Sync expansion smoothly (supports 4-arg standard AOSP QS.setQsExpansion)
-        hookExpansionMethod(qsClass, "setQsExpansion",
-            arrayOf(Float::class.javaPrimitiveType!!, Float::class.javaPrimitiveType!!, Float::class.javaPrimitiveType!!, Float::class.javaPrimitiveType!!))
-        hookExpansionMethod(qsClass, "setQsExpansion",
-            arrayOf(Float::class.javaPrimitiveType!!, Float::class.javaPrimitiveType!!))
+        // Also try onViewCreated on superclass chain as backup (avoids duplicate mount via tag check)
+        if (viewHookCount == 0) {
+            runCatching {
+                val m = findMethodInHierarchy(qsClass, "onViewCreated", View::class.java, Bundle::class.java)
+                if (m != null) {
+                    XposedBridge.hookMethod(m, object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            if (param.thisObject?.javaClass != qsClass) return
+                            runCatching {
+                                val root = param.args[0] as? View ?: return
+                                handleViewCreated(param.thisObject, root)
+                            }.onFailure { handleHookFailure("onViewCreated", it) }
+                        }
+                    })
+                    XposedBridge.log("[AxionQsBento] Fallback hooked ${m.declaringClass.simpleName}.onViewCreated")
+                } else {
+                    XposedBridge.log("[AxionQsBento] No onViewCreated found in hierarchy")
+                }
+            }
+        }
+
+        // 2) Sync expansion smoothly across all setQsExpansion overloads
+        runCatching {
+            val unhooks = XposedBridge.hookAllMethods(qsClass, "setQsExpansion", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    runCatching {
+                        val exp = (param.args.firstOrNull() as? Float ?: 0f).coerceIn(0f, 1f)
+                        if (!loggedFirstExpansion && exp > 0.05f) {
+                            loggedFirstExpansion = true
+                            XposedBridge.log("[AxionQsBento] setQsExpansion active (exp=$exp, args=${param.args.size})")
+                            // Rescan ViewModel once QS is actually opened (guarantees fields are populated)
+                            bridgeRef?.discoverSystemUiGraph()
+                            appContextRef?.get()?.let { reportStatus(it, "Active on QSFragmentCompose") }
+                        }
+                        lastExpansion = exp
+                        applyVisibility(exp)
+                    }
+                }
+            })
+            XposedBridge.log("[AxionQsBento] Hooked setQsExpansion x${unhooks.size}")
+        }.onFailure {
+            XposedBridge.log("[AxionQsBento] Failed hooking setQsExpansion: ${it.message}")
+        }
 
         // 3) Track setExpanded(boolean)
         runCatching {
-            XposedHelpers.findAndHookMethod(
-                qsClass,
-                "setExpanded",
-                Boolean::class.javaPrimitiveType,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        runCatching {
-                            val expanded = param.args[0] as Boolean
-                            if (!expanded) {
-                                editModeBypass = false
-                                lastExpansion = 0f
-                            } else {
-                                mainHandler.post { bentoViewRef?.get()?.refreshAllStates() }
-                            }
-                            applyVisibility(lastExpansion)
+            val unhooks = XposedBridge.hookAllMethods(qsClass, "setExpanded", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    runCatching {
+                        val expanded = param.args.firstOrNull() as? Boolean ?: return
+                        if (!expanded) {
+                            editModeBypass = false
+                            lastExpansion = 0f
+                        } else {
+                            if (lastExpansion < 0.9f) lastExpansion = 1f
+                            mainHandler.post { bentoViewRef?.get()?.refreshAllStates() }
                         }
+                        applyVisibility(lastExpansion)
                     }
                 }
-            )
+            })
+            XposedBridge.log("[AxionQsBento] Hooked setExpanded x${unhooks.size}")
+        }.onFailure {
+            XposedBridge.log("[AxionQsBento] Failed hooking setExpanded: ${it.message}")
         }
 
-        // 4) Clean up on onDestroyView
+        // 4) Clean up on onDestroyView (declared or inherited)
         runCatching {
-            XposedHelpers.findAndHookMethod(
-                qsClass,
-                "onDestroyView",
-                object : XC_MethodHook() {
+            val m = findMethodInHierarchy(qsClass, "onDestroyView")
+            if (m != null) {
+                XposedBridge.hookMethod(m, object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (param.thisObject?.javaClass != qsClass) return
                         runCatching {
                             bentoViewRef?.get()?.let { v ->
                                 (v.parent as? ViewGroup)?.removeView(v)
@@ -154,28 +190,21 @@ object QsBentoHook {
                             rootFrameRef = null
                         }
                     }
-                }
-            )
+                })
+                XposedBridge.log("[AxionQsBento] Hooked ${m.declaringClass.simpleName}.onDestroyView")
+            }
         }
 
         XposedBridge.log("[AxionQsBento] Hooks registered on $QS_FRAGMENT_COMPOSE")
     }
 
-    private fun hookExpansionMethod(qsClass: Class<*>, name: String, sig: Array<Class<*>>) {
-        runCatching {
-            val args = arrayOfNulls<Any>(sig.size + 1)
-            for (i in sig.indices) args[i] = sig[i]
-            args[sig.size] = object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    runCatching {
-                        val exp = (param.args[0] as? Float ?: 0f).coerceIn(0f, 1f)
-                        lastExpansion = exp
-                        applyVisibility(exp)
-                    }
-                }
-            }
-            XposedHelpers.findAndHookMethod(qsClass, name, *args)
+    private fun findMethodInHierarchy(start: Class<*>, name: String, vararg params: Class<*>): java.lang.reflect.Method? {
+        var c: Class<*>? = start
+        while (c != null && c != Any::class.java) {
+            runCatching { return c!!.getDeclaredMethod(name, *params) }
+            c = c.superclass
         }
+        return null
     }
 
     private fun handleViewCreated(fragment: Any, root: View) {
@@ -267,12 +296,23 @@ object QsBentoHook {
             if (child.tag == "axion_bento_qs_root") continue
             if (child.javaClass.name.contains("ComposeView")) return child
         }
-        return if (frame.childCount > 0) frame.getChildAt(0) else null
+        for (i in 0 until frame.childCount) {
+            val child = frame.getChildAt(i)
+            if (child.tag != "axion_bento_qs_root") return child
+        }
+        return null
     }
 
     private fun applyVisibility(expansion: Float) {
         val bento = bentoViewRef?.get() ?: return
-        val stock = stockComposeRef?.get()
+        var stock = stockComposeRef?.get()
+        if (stock == null) {
+            val frame = rootFrameRef?.get()
+            if (frame != null) {
+                stock = findStockComposeView(frame)
+                stockComposeRef = stock?.let { WeakReference(it) }
+            }
+        }
 
         val shouldShow = config.enabled &&
             !CrashGuard.safeModeActive &&
@@ -284,6 +324,7 @@ object QsBentoHook {
             val mappedAlpha = ((expansion - 0.06f) / 0.45f).coerceIn(0f, 1f)
             if (bento.visibility != View.VISIBLE) {
                 bento.visibility = View.VISIBLE
+                bento.bringToFront()
                 bento.refreshAllStates()
             }
             bento.alpha = mappedAlpha
