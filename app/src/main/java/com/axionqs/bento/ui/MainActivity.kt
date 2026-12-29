@@ -176,7 +176,7 @@ class MainActivity : Activity() {
 
         // 2) Single-Swipe Notification Shade (QQS)
         addSection("Single-Swipe Shade (QQS)") { card ->
-            addSwitch(card, "Customize Single-Swipe QQS", "Replace old square tiles above notifications", config.showBentoQqs) {
+            addSwitch(card, "Customize Single-Swipe QQS", "Media Card (left) + Wi-Fi / BT pills (right)", config.showBentoQqs) {
                 applyConfig(config.copy(showBentoQqs = it))
             }
             addSlider(card, "QQS Row Count (1=pills, 2=+icons)", config.qqsRowCount, 1, 2, "") {

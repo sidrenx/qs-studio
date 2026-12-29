@@ -228,11 +228,13 @@ class BentoQsView(
                 cornerRadiusPx = dpF(config.mediaRadius)
                 surfaceColor = mediaSurface
                 cardPaddingPx = dp(config.mediaPadding)
+                accentColor = accent
                 this.primaryTextColor = primaryText
                 this.secondaryTextColor = secondaryText
-                onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 180) }
-                onPlayPauseClick = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 180) }
-                onNextClick = { bridge.mediaNext(); postDelayed({ refreshMedia() }, 180) }
+                onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
+                onPlayPauseClick = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) }
+                onNextClick = { bridge.mediaNext(); postDelayed({ refreshMedia() }, 200) }
+                onSeekTo = { pos -> bridge.seekMedia(pos); postDelayed({ refreshMedia() }, 180) }
                 onOutputClick = { bridge.openMediaOutput() }
                 onCardClick = { bridge.openMediaApp() }
             }
@@ -730,7 +732,7 @@ class BentoQsView(
 
     fun refreshMedia() {
         val m = bridge.readMediaState()
-        mediaCardView?.updateMedia(m.title, m.artist, m.playing, m.art)
+        mediaCardView?.updateMedia(m.title, m.artist, m.playing, m.art, m.positionMs, m.durationMs)
     }
 
     private fun makeRipple(color: Int, cornerRadius: Float): RippleDrawable {

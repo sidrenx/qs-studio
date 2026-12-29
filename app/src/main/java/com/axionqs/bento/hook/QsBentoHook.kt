@@ -94,9 +94,12 @@ object QsBentoHook {
             return
         }
 
-        // Wire live MediaData callback straight to BentoQsView
+        // Wire live MediaData callback straight to both BentoQsView and BentoQqsBarView
         SystemUiRegistry.onMediaChanged = {
-            mainHandler.post { bentoViewRef?.get()?.refreshMedia() }
+            mainHandler.post {
+                bentoViewRef?.get()?.refreshMedia()
+                qqsBarRef?.get()?.refreshMedia()
+            }
         }
 
         // 1) Mount BentoQsView + BentoQqsBarView from onCreateView
@@ -208,6 +211,7 @@ object QsBentoHook {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (param.thisObject?.javaClass != qsClass) return
                         runCatching {
+                            stopMediaTicker()
                             bentoViewRef?.get()?.let { (it.parent as? ViewGroup)?.removeView(it) }
                             qqsBarRef?.get()?.let { (it.parent as? ViewGroup)?.removeView(it) }
                             bentoViewRef = null
@@ -375,14 +379,16 @@ object QsBentoHook {
             bento.translationY = (1f - mappedAlpha) * -24f
 
             if (qqs != null) {
-                qqs.alpha = (1f - mappedAlpha).coerceIn(0f, 1f)
-                if (mappedAlpha > 0.85f && qqs.visibility != View.GONE) qqs.visibility = View.GONE
+                qqs.alpha = 0f
+                if (qqs.visibility != View.GONE) qqs.visibility = View.GONE
             }
 
             if (stock != null) {
                 stock.alpha = 0f
                 if (stock.visibility != View.INVISIBLE) stock.visibility = View.INVISIBLE
             }
+            setStockMediaHidden(bento.rootView, true)
+            startMediaTicker()
         } else if (showCompactQqs && qqs != null) {
             val qqsAlpha = ((lastPanelExpansion - 0.15f) / 0.35f).coerceIn(0f, 1f)
             bento.alpha = 0f
@@ -399,6 +405,8 @@ object QsBentoHook {
                 stock.alpha = 0f
                 if (stock.visibility != View.INVISIBLE) stock.visibility = View.INVISIBLE
             }
+            setStockMediaHidden(qqs.rootView, true)
+            startMediaTicker()
         } else {
             bento.alpha = 0f
             if (bento.visibility != View.GONE) bento.visibility = View.GONE
@@ -409,6 +417,77 @@ object QsBentoHook {
             if (stock != null) {
                 stock.alpha = 1f
                 if (stock.visibility != View.VISIBLE) stock.visibility = View.VISIBLE
+            }
+            setStockMediaHidden(bento.rootView, false)
+            stopMediaTicker()
+        }
+    }
+
+    private var tickerRunning = false
+    private val mediaTickRunnable = object : Runnable {
+        override fun run() {
+            if (!tickerRunning) return
+            runCatching {
+                val bento = bentoViewRef?.get()
+                if (bento != null && bento.visibility == View.VISIBLE) bento.refreshMedia()
+                val qqs = qqsBarRef?.get()
+                if (qqs != null && qqs.visibility == View.VISIBLE) qqs.refreshMedia()
+            }
+            mainHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    private fun startMediaTicker() {
+        if (tickerRunning) return
+        tickerRunning = true
+        mainHandler.postDelayed(mediaTickRunnable, 1000L)
+    }
+
+    private fun stopMediaTicker() {
+        if (!tickerRunning) return
+        tickerRunning = false
+        mainHandler.removeCallbacks(mediaTickRunnable)
+    }
+
+    private var scannedRootForMedia = false
+
+    private fun setStockMediaHidden(rootView: View?, hide: Boolean) {
+        if (hide && !scannedRootForMedia && rootView is ViewGroup) {
+            scannedRootForMedia = true
+            scanAndRegisterStockMedia(rootView, 0)
+        }
+        val targetVis = if (hide) View.INVISIBLE else View.VISIBLE
+        val targetAlpha = if (hide) 0f else 1f
+        val iter = SystemUiRegistry.stockMediaViews.iterator()
+        while (iter.hasNext()) {
+            val v = iter.next().get() ?: continue
+            if (v.tag == "axion_bento_qs_root" || v.tag == "axion_bento_qqs_bar") continue
+            runCatching {
+                v.alpha = targetAlpha
+                if (v.visibility != targetVis) v.visibility = targetVis
+            }
+        }
+    }
+
+    private fun scanAndRegisterStockMedia(group: ViewGroup, depth: Int) {
+        if (depth > 8) return
+        for (i in 0 until group.childCount) {
+            val child = group.getChildAt(i)
+            if (child.tag == "axion_bento_qs_root" || child.tag == "axion_bento_qqs_bar") continue
+            val name = child.javaClass.name
+            val resName = runCatching {
+                if (child.id != View.NO_ID) child.resources.getResourceEntryName(child.id) else ""
+            }.getOrDefault("")
+            val isMediaHost = name.contains("MediaScrollView", true) ||
+                name.contains("UniqueObjectHostView", true) ||
+                resName.contains("media_carousel", true) ||
+                resName.contains("qs_media_controls", true)
+            if (isMediaHost) {
+                SystemUiRegistry.registerStockMediaView(child)
+                continue
+            }
+            if (child is ViewGroup) {
+                scanAndRegisterStockMedia(child, depth + 1)
             }
         }
     }

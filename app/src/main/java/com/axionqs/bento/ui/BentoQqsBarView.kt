@@ -19,9 +19,10 @@ import com.axionqs.bento.hook.TileUiState
 import kotlin.math.roundToInt
 
 /**
- * Compact Bento Quick-QS bar shown on single swipe down (notification shade).
- * Replaces PixelOS's old square QQS tiles while leaving notifications untouched below.
- * Split pill clicks: icon badge toggles ON/OFF directly, pill body opens native popup dialog.
+ * Single-swipe Bento QQS view:
+ * - Left (cols 1-2): 2x2 Media Card (live album art, seek bar, timing, prev/play/pause/next)
+ * - Right (cols 3-4): Top Wi-Fi pill + Bottom Bluetooth pill (split click: icon toggles, body opens popup dialog)
+ * Matches the full BentoQsView design language identically.
  */
 class BentoQqsBarView(
     context: Context,
@@ -35,16 +36,16 @@ class BentoQqsBarView(
 
     private data class Holder(
         val spec: String,
-        val isPill: Boolean,
         val root: View,
-        val badge: View?,
+        val badge: View,
         val iconView: ImageView,
-        val titleView: TextView?,
-        val subtitleView: TextView?,
+        val titleView: TextView,
+        val subtitleView: TextView,
         val drawable: BentoIconDrawable
     )
 
     private val holders = mutableListOf<Holder>()
+    private var mediaCard: MediaCardView? = null
     private var lastWidthPx = -1
     private var lastConfigJson = ""
 
@@ -80,6 +81,7 @@ class BentoQqsBarView(
     private fun rebuild(totalW: Int) {
         removeAllViews()
         holders.clear()
+        mediaCard = null
 
         val padH = dp(config.outerPaddingH)
         val padTop = resolveQqsTopPaddingPx()
@@ -88,16 +90,19 @@ class BentoQqsBarView(
         val gapH = dp(config.gapH)
         val gapV = dp(config.gapV)
         val usableW = (totalW - padH * 2).coerceAtLeast(dp(220))
-        val cols = 4
+        val cols = config.columns.coerceIn(3, 5)
         val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).roundToInt()
-        val rowH = dp(config.qqsTileHeight)
+        val twoColW = cellW * 2 + gapH
+
+        val pillH = dp(config.pillHeight)
+        val pillStackH = pillH * 2 + gapV
+        val mediaH = if (config.mediaHeight == 167) pillStackH else dp(config.mediaHeight)
 
         val accent = resolveAccent()
         val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
-        val inactiveSurface = QsConfig.applyAlpha(
-            QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1A2328")),
-            config.tileBgAlpha
-        )
+        val surfaceBase = QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1A2328"))
+        val inactiveSurface = QsConfig.applyAlpha(surfaceBase, config.tileBgAlpha)
+        val mediaSurface = QsConfig.applyAlpha(surfaceBase, config.mediaBgAlpha)
         val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
         val secondaryText = QsConfig.parseColorSafe(config.secondaryTextColor, Color.parseColor("#A9BBC4"))
 
@@ -111,26 +116,47 @@ class BentoQqsBarView(
             if (pillSpecs.size < 2 && !pillSpecs.contains("bt") && !pillSpecs.contains("bluetooth")) pillSpecs.add("bt")
         }
 
-        // Row 1: Two 2x1 split-click connectivity pills (matches full BentoQsView exactly)
-        val pillRow = LinearLayout(context).apply {
+        // Exact top Bento row: Left = Media Card (2x2), Right = Wi-Fi (top) + Bluetooth (bottom)
+        val topRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.TOP
         }
-        val pillW = (usableW - gapH) / 2
-        val badgeSize = dp(config.pillBadgeSize).coerceAtMost(rowH - dp(12))
+
+        val media = MediaCardView(context).apply {
+            cornerRadiusPx = dpF(config.mediaRadius)
+            surfaceColor = mediaSurface
+            cardPaddingPx = dp(config.mediaPadding)
+            accentColor = accent
+            this.primaryTextColor = primaryText
+            this.secondaryTextColor = secondaryText
+            onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
+            onPlayPauseClick = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) }
+            onNextClick = { bridge.mediaNext(); postDelayed({ refreshMedia() }, 200) }
+            onSeekTo = { pos -> bridge.seekMedia(pos); postDelayed({ refreshMedia() }, 180) }
+            onOutputClick = { bridge.openMediaOutput() }
+            onCardClick = { bridge.openMediaApp() }
+        }
+        mediaCard = media
+        topRow.addView(media, LinearLayout.LayoutParams(twoColW, mediaH).apply {
+            marginEnd = gapH
+        })
+
+        val pillsCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val pillsWidth = usableW - twoColW - gapH
+        val badgeSize = dp(config.pillBadgeSize).coerceAtMost(pillH - dp(12))
         val iconSize = dp(config.pillIconSize).coerceAtMost(badgeSize - dp(8))
 
         pillSpecs.take(2).forEachIndexed { idx, spec ->
-            val radius = dpF(config.pillRadius).coerceAtMost(rowH / 2f)
+            val radius = dpF(config.pillRadius).coerceAtMost(minOf(pillsWidth, pillH) / 2f)
             val drawable = BentoIconDrawable.forContext(context, iconForSpec(spec), activeIcon)
 
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                val padStart = ((rowH - badgeSize) / 2).coerceAtLeast(dp(8))
+                val padStart = ((pillH - badgeSize) / 2).coerceAtLeast(dp(8))
                 setPadding(padStart, 0, dp(14), 0)
                 background = makeRipple(inactiveSurface, radius)
-                // Remaining area -> native popup dialog!
+                // Body -> native popup dialog (Internet / Bluetooth)
                 setOnClickListener {
                     bridge.openTileDialog(spec)
                     postDelayed({ refreshAll() }, 280)
@@ -141,7 +167,7 @@ class BentoQqsBarView(
                 }
             }
 
-            // Icon badge -> direct ON/OFF toggle!
+            // Icon circle -> direct ON/OFF toggle
             val badge = FrameLayout(context).apply {
                 background = makeRipple(accent, badgeSize / 2f)
                 setOnClickListener {
@@ -174,56 +200,13 @@ class BentoQqsBarView(
             texts.addView(subTv)
             root.addView(texts, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
-            holders.add(Holder(spec, true, root, badge, iv, titleTv, subTv, drawable))
-            pillRow.addView(root, LinearLayout.LayoutParams(pillW, rowH).apply {
-                if (idx == 0) marginEnd = gapH
+            holders.add(Holder(spec, root, badge, iv, titleTv, subTv, drawable))
+            pillsCol.addView(root, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, pillH).apply {
+                if (idx == 0) bottomMargin = gapV
             })
         }
-        addView(pillRow, LayoutParams(LayoutParams.MATCH_PARENT, rowH))
-
-        // Row 2: 4 circular icon tiles (matching full panel width & radius)
-        if (config.qqsRowCount >= 2) {
-            val remaining = allSpecs.filterNot { pillSpecs.contains(it) }.take(4)
-            if (remaining.isNotEmpty()) {
-                val iconRow = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                val tileSize = rowH
-                val tW = if (config.tileSquareLock) tileSize else (cellW * (config.tileWidthPercent / 100f)).roundToInt()
-                val tRadius = dpF(config.tileRadius).coerceAtMost(minOf(tW, tileSize) / 2f)
-                val tIconSize = dp(config.tileIconSize).coerceAtMost(minOf(tW, tileSize) - dp(12))
-
-                for (c in 0 until 4) {
-                    val spec = remaining.getOrNull(c)
-                    val box = FrameLayout(context)
-                    if (spec != null) {
-                        val d = BentoIconDrawable.forContext(context, iconForSpec(spec), primaryText)
-                        val btn = FrameLayout(context).apply {
-                            background = makeRipple(inactiveSurface, tRadius)
-                            setOnClickListener {
-                                bridge.clickTile(spec)
-                                postDelayed({ refreshAll() }, 250)
-                            }
-                            setOnLongClickListener {
-                                bridge.longClickTile(spec)
-                                true
-                            }
-                        }
-                        val iv = ImageView(context).apply { setImageDrawable(d) }
-                        btn.addView(iv, FrameLayout.LayoutParams(tIconSize, tIconSize, Gravity.CENTER))
-                        holders.add(Holder(spec, false, btn, null, iv, null, null, d))
-                        box.addView(btn, FrameLayout.LayoutParams(tW, tileSize, Gravity.CENTER))
-                    }
-                    iconRow.addView(box, LinearLayout.LayoutParams(cellW, tileSize).apply {
-                        if (c < 3) marginEnd = gapH
-                    })
-                }
-                addView(iconRow, LayoutParams(LayoutParams.MATCH_PARENT, tileSize).apply {
-                    topMargin = gapV
-                })
-            }
-        }
+        topRow.addView(pillsCol, LinearLayout.LayoutParams(pillsWidth, LayoutParams.WRAP_CONTENT))
+        addView(topRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         refreshAll()
     }
@@ -235,7 +218,7 @@ class BentoQqsBarView(
                 android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()
             )?.top ?: 0
         }.getOrDefault(0)
-        return if (insetTop > 0) maxOf(fallback, insetTop + dp(4)) else fallback
+        return if (insetTop > 0) maxOf(fallback, insetTop + dp(6)) else fallback
     }
 
     fun refreshAll() {
@@ -244,34 +227,30 @@ class BentoQqsBarView(
 
         val accent = resolveAccent()
         val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
-        val inactiveSurface = QsConfig.applyAlpha(
-            QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1A2328")),
-            config.tileBgAlpha
-        )
         val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
-        val rowH = dp(config.qqsTileHeight)
-        val badgeSize = dp(config.pillBadgeSize).coerceAtMost(rowH - dp(12))
+        val pillH = dp(config.pillHeight)
+        val badgeSize = dp(config.pillBadgeSize).coerceAtMost(pillH - dp(12))
 
         holders.forEach { h ->
             val state: TileUiState = bridge.readTileState(h.spec)
-            if (h.isPill) {
-                val badgeBg = if (state.active) accent else QsConfig.applyAlpha(Color.WHITE, 38)
-                h.badge?.background = makeRipple(badgeBg, badgeSize / 2f)
-                h.drawable.iconTint = if (state.active) activeIcon else primaryText
-                h.titleView?.text = state.label
-                if (config.pillShowSubtitle && state.subtitle.isNotBlank()) {
-                    h.subtitleView?.text = state.subtitle
-                    h.subtitleView?.visibility = View.VISIBLE
-                } else {
-                    h.subtitleView?.visibility = View.GONE
-                }
+            val badgeBg = if (state.active) accent else QsConfig.applyAlpha(Color.WHITE, 38)
+            h.badge.background = makeRipple(badgeBg, badgeSize / 2f)
+            h.drawable.iconTint = if (state.active) activeIcon else primaryText
+            h.titleView.text = state.label
+            if (config.pillShowSubtitle && state.subtitle.isNotBlank()) {
+                h.subtitleView.text = state.subtitle
+                h.subtitleView.visibility = View.VISIBLE
             } else {
-                val r = dpF(config.tileRadius).coerceAtMost(rowH / 2f)
-                h.root.background = makeRipple(if (state.active) accent else inactiveSurface, r)
-                h.drawable.iconTint = if (state.active) activeIcon else primaryText
+                h.subtitleView.visibility = View.GONE
             }
             h.iconView.invalidate()
         }
+        refreshMedia()
+    }
+
+    fun refreshMedia() {
+        val m = bridge.readMediaState()
+        mediaCard?.updateMedia(m.title, m.artist, m.playing, m.art, m.positionMs, m.durationMs)
     }
 
     private fun makeRipple(color: Int, cornerRadius: Float): RippleDrawable {

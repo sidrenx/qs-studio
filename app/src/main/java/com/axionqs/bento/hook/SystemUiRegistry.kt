@@ -8,6 +8,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.media.session.MediaSession
+import android.view.View
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
@@ -48,11 +49,20 @@ object SystemUiRegistry {
         val updatedAt: Long = System.currentTimeMillis()
     )
 
+    // Live floating stock PixelOS media host / carousel views (to hide duplicate overlay)
+    val stockMediaViews = java.util.concurrent.CopyOnWriteArrayList<WeakReference<View>>()
+
     @Volatile var capturedMedia: CapturedMedia? = null
     @Volatile var onMediaChanged: (() -> Unit)? = null
     @Volatile var appContext: Context? = null
 
     val hookStatusLog = mutableListOf<String>()
+
+    fun registerStockMediaView(v: View?) {
+        if (v == null) return
+        if (stockMediaViews.any { it.get() === v }) return
+        stockMediaViews.add(WeakReference(v))
+    }
 
     fun install(lpparam: XC_LoadPackage.LoadPackageParam) {
         val cl = lpparam.classLoader
@@ -106,7 +116,34 @@ object SystemUiRegistry {
             flashlightControllerRef = WeakReference(obj)
         }
 
-        // 5) Capture real MediaData straight from SystemUI's Media pipeline (A14-A17)
+        // 5) Capture stock MediaCarouselController / MediaHierarchyManager views to hide duplicate floating player
+        listOf(
+            "com.android.systemui.media.controls.ui.controller.MediaCarouselController",
+            "com.android.systemui.media.controls.ui.controller.MediaHierarchyManager",
+            "com.android.systemui.media.controls.ui.view.MediaHost"
+        ).forEach { clsName ->
+            hookConstructors(cl, clsName) { obj ->
+                runCatching {
+                    obj.javaClass.declaredFields.forEach { f ->
+                        if (View::class.java.isAssignableFrom(f.type)) {
+                            f.isAccessible = true
+                            val v = f.get(obj) as? View
+                            if (v != null && (f.name.contains("media", true) || f.name.contains("host", true) || f.name.contains("frame", true) || f.name.contains("carousel", true))) {
+                                registerStockMediaView(v)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        hookConstructors(cl, "com.android.systemui.media.controls.ui.view.MediaScrollView") { obj ->
+            if (obj is View) registerStockMediaView(obj)
+        }
+        hookConstructors(cl, "com.android.systemui.util.animation.UniqueObjectHostView") { obj ->
+            if (obj is View) registerStockMediaView(obj)
+        }
+
+        // 6) Capture real MediaData straight from SystemUI's Media pipeline (A14-A17)
         val mediaClasses = listOf(
             "com.android.systemui.media.controls.domain.pipeline.MediaDataProcessor",
             "com.android.systemui.media.controls.domain.pipeline.MediaDataFilterImpl",

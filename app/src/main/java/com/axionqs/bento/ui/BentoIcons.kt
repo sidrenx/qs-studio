@@ -44,8 +44,8 @@ fun iconForSpec(spec: String): BentoIcon {
         s.contains("auto_brightness") -> BentoIcon.AUTO_BRIGHTNESS
         s.contains("camera") -> BentoIcon.CAMERA
         s.contains("mic") -> BentoIcon.MIC
-        s.contains("dolby") || s.contains("spatial") || s.contains("audioeffect") -> BentoIcon.DOLBY
         s.contains("vqe") || s.contains("enhance") -> BentoIcon.SOUND
+        s.contains("dolby") || s.contains("spatial") || s.contains("audioeffect") -> BentoIcon.DOLBY
         s.contains("sound") || s.contains("ringer") -> BentoIcon.SOUND
         s.contains("qr") -> BentoIcon.QR
         else -> BentoIcon.GRID

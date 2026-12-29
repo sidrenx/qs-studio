@@ -41,7 +41,9 @@ data class MediaUiState(
     val title: String? = null,
     val artist: String? = null,
     val playing: Boolean = false,
-    val art: android.graphics.Bitmap? = null
+    val art: android.graphics.Bitmap? = null,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L
 )
 
 /**
@@ -169,23 +171,58 @@ class SystemUiBridge(
         XposedBridge.log("[AxionQsBento] $diagnosticSummary")
     }
 
-    /** Attempts to launch PixelOS's native Compose QS Edit Mode. */
+    /** Attempts to launch PixelOS's native Compose QS Edit Mode cleanly on first tap. */
     fun openNativeEditMode(): Boolean {
         val vm = discoveredViewModel ?: return false
-        val invoked = runCatching {
-            val editMethod = vm.javaClass.methods.firstOrNull {
-                it.name.contains("edit", true) && it.parameterCount == 0
-            }
-            if (editMethod != null) { editMethod.invoke(vm); true } else false
-        }.getOrDefault(false)
-        if (invoked) return true
+        val visited = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
+        val queue = ArrayDeque<Pair<Any, Int>>()
+        queue.add(vm to 0)
+        visited.add(vm)
 
-        return runCatching {
-            val f = vm.javaClass.declaredFields.firstOrNull { it.name.contains("editMode", true) }
-                ?.apply { isAccessible = true }?.get(vm)
-            val m = f?.javaClass?.methods?.firstOrNull { it.name == "startEditing" && it.parameterCount == 0 }
-            if (m != null) { m.invoke(f); true } else false
-        }.getOrDefault(false)
+        while (queue.isNotEmpty() && visited.size < 40) {
+            val (cur, depth) = queue.removeFirst()
+            if (depth > 3) continue
+            // Look for startEditing() / enterEditMode() / setIsEditing(true)
+            val ok = runCatching {
+                val methods = cur.javaClass.methods
+                val startM = methods.firstOrNull {
+                    (it.name.equals("startEditing", true) ||
+                        it.name.equals("enterEditMode", true) ||
+                        it.name.equals("setEditing", true) ||
+                        it.name.equals("onEditClick", true)) && it.parameterCount == 0
+                }
+                if (startM != null) {
+                    XposedBridge.log("[AxionQsBento] Invoking edit mode: ${cur.javaClass.simpleName}.${startM.name}()")
+                    startM.invoke(cur)
+                    return@runCatching true
+                }
+                val boolM = methods.firstOrNull {
+                    (it.name.equals("setIsEditing", true) || it.name.equals("setEditing", true)) &&
+                        it.parameterCount == 1 &&
+                        (it.parameterTypes[0] == Boolean::class.javaPrimitiveType || it.parameterTypes[0] == Boolean::class.javaObjectType)
+                }
+                if (boolM != null) {
+                    XposedBridge.log("[AxionQsBento] Invoking edit mode: ${cur.javaClass.simpleName}.${boolM.name}(true)")
+                    boolM.invoke(cur, true)
+                    return@runCatching true
+                }
+                false
+            }.getOrDefault(false)
+            if (ok) return true
+
+            for (f in cur.javaClass.declaredFields) {
+                if (Modifier.isStatic(f.modifiers)) continue
+                val n = f.name.lowercase()
+                if (n.contains("edit") || n.contains("container") || n.contains("footer") || n.contains("panel") || n.contains("qs")) {
+                    val v = runCatching { f.isAccessible = true; f.get(cur) }.getOrNull() ?: continue
+                    if (v.javaClass.name.startsWith("com.android.systemui") && visited.add(v)) {
+                        queue.add(v to (depth + 1))
+                    }
+                }
+            }
+        }
+        XposedBridge.log("[AxionQsBento] openNativeEditMode: no edit method found on ${vm.javaClass.simpleName}")
+        return false
     }
 
     fun getTileOrderFromSystem(fallbackOrder: String): List<String> {
@@ -633,32 +670,93 @@ class SystemUiBridge(
     }
 
     fun readMediaState(): MediaUiState {
-        // Prefer live MediaData captured from SystemUI's pipeline
-        SystemUiRegistry.capturedMedia?.let { cap ->
-            if (!cap.title.isNullOrBlank()) {
-                lastMediaDebug = "MediaData:${cap.packageName}(playing=${cap.playing})"
-                return MediaUiState(cap.title, cap.artist, cap.playing, cap.art)
-            }
+        val c = getActiveMediaController()
+        val cap = SystemUiRegistry.capturedMedia
+
+        val pb = c?.playbackState
+        val isPlayingLive = when (pb?.state) {
+            PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING -> true
+            PlaybackState.STATE_PAUSED, PlaybackState.STATE_STOPPED -> false
+            else -> cap?.playing ?: false
         }
-        val c = getActiveMediaController() ?: return MediaUiState()
-        val md = c.metadata
+
+        val md = c?.metadata
         val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE)
             ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            ?: cap?.title
         val artist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: cap?.artist
         val art = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-        val playing = c.playbackState?.state == PlaybackState.STATE_PLAYING
-        return MediaUiState(title, artist, playing, art)
+            ?: cap?.art
+
+        val durationMs = md?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
+        var positionMs = pb?.position?.coerceAtLeast(0L) ?: 0L
+        if (pb != null && isPlayingLive && pb.lastPositionUpdateTime > 0L) {
+            val delta = android.os.SystemClock.elapsedRealtime() - pb.lastPositionUpdateTime
+            if (delta > 0L) {
+                positionMs = (positionMs + (delta * pb.playbackSpeed).toLong())
+                    .let { if (durationMs > 0L) it.coerceIn(0L, durationMs) else it }
+            }
+        }
+
+        if (!title.isNullOrBlank()) {
+            lastMediaDebug = "active=${c?.packageName ?: cap?.packageName} playing=$isPlayingLive pos=${positionMs / 1000}s/${durationMs / 1000}s"
+        }
+        return MediaUiState(title, artist, isPlayingLive, art, positionMs, durationMs)
     }
 
-    fun mediaPrev() = runCatching { getActiveMediaController()?.transportControls?.skipToPrevious() }
-    fun mediaNext() = runCatching { getActiveMediaController()?.transportControls?.skipToNext() }
-    fun mediaPlayPause() = runCatching {
-        val c = getActiveMediaController() ?: return@runCatching
-        if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause()
-        else c.transportControls.play()
+    fun seekMedia(positionMs: Long) {
+        runCatching {
+            getActiveMediaController()?.transportControls?.seekTo(positionMs.coerceAtLeast(0L))
+        }
+    }
+
+    fun mediaPrev() {
+        val ok = runCatching {
+            val tc = getActiveMediaController()?.transportControls ?: return@runCatching false
+            tc.skipToPrevious()
+            true
+        }.getOrDefault(false)
+        if (!ok) dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+    }
+
+    fun mediaNext() {
+        val ok = runCatching {
+            val tc = getActiveMediaController()?.transportControls ?: return@runCatching false
+            tc.skipToNext()
+            true
+        }.getOrDefault(false)
+        if (!ok) dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT)
+    }
+
+    fun mediaPlayPause() {
+        val c = getActiveMediaController()
+        if (c != null) {
+            val ok = runCatching {
+                val state = c.playbackState?.state
+                if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) {
+                    c.transportControls.pause()
+                } else {
+                    c.transportControls.play()
+                }
+                true
+            }.getOrDefault(false)
+            if (ok) return
+        }
+        dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+    }
+
+    private fun dispatchMediaKey(keyCode: Int) {
+        runCatching {
+            val am = audioManager ?: return
+            val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
+            val up = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
+            am.dispatchMediaKeyEvent(down)
+            am.dispatchMediaKeyEvent(up)
+        }
     }
 
     fun openMediaApp() {
