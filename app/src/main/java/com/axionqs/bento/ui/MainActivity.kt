@@ -56,6 +56,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         config = ConfigStore.loadConfig(this)
+        syncConfigIfAppUpdated()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -399,7 +400,10 @@ class MainActivity : Activity() {
             addSlider(card, "Vertical Gap", config.gapV, 4, 24, "dp") {
                 applyConfig(config.copy(gapV = it))
             }
-            addSlider(card, "Background Tint Alpha", config.panelTintAlpha, 0, 255, "") {
+            addSwitch(card, "Translucent Glass Backdrop", "Let PixelOS 17 live blurred wallpaper shine through (caps tint ≤90)", config.panelTranslucentMode) {
+                applyConfig(config.copy(panelTranslucentMode = it), immediateSave = true)
+            }
+            addSlider(card, "Background Tint Alpha (0 = Clear)", config.panelTintAlpha, 0, 255, "") {
                 applyConfig(config.copy(panelTintAlpha = it))
             }
             addSlider(card, "Bottom Icon Tile Rows (default)", config.maxIconTileRows, 1, 6, "") {
@@ -610,7 +614,7 @@ class MainActivity : Activity() {
             addSwitch(card, "Use Dynamic Monet Accent", "Follow PixelOS wallpaper palette", config.useMonetAccent) {
                 applyConfig(config.copy(useMonetAccent = it))
             }
-            addSwitch(card, "Axion 2.8 Adaptive Glass Tint", "lStar 6/98 @ 52% when blur ON, accent2 fallback when blur OFF", config.useAxionGlassTint) {
+            addSwitch(card, "Axion 2.8 Adaptive Glass Tint", "lStar 6/98 @ ~50% when blur ON, accent2 fallback when blur OFF", config.useAxionGlassTint) {
                 applyConfig(config.copy(useAxionGlassTint = it))
             }
             addHexRow(card, "Accent Color", config.accentColor) {
@@ -862,6 +866,24 @@ class MainActivity : Activity() {
                 if (!isFinishing && !isDestroyed) toast(result)
             }
         }.start()
+    }
+
+    private fun syncConfigIfAppUpdated() {
+        runCatching {
+            val prefs = getSharedPreferences("axion_qs_app_state", Context.MODE_PRIVATE)
+            val pi = packageManager.getPackageInfo(packageName, 0)
+            val currentVer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pi.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pi.versionCode.toLong()
+            }
+            val lastVer = prefs.getLong("last_synced_version_code", -1L)
+            if (currentVer != lastVer) {
+                ConfigStore.saveConfig(this, config, notifySystemUi = true, syncCommit = true)
+                prefs.edit().putLong("last_synced_version_code", currentVer).apply()
+            }
+        }
     }
 
     private fun toast(msg: String) =

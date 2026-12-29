@@ -84,6 +84,17 @@ class BentoQsView(
         overScrollMode = View.OVER_SCROLL_ALWAYS
         isNestedScrollingEnabled = true
         isFillViewport = false
+        clipChildren = true
+        clipToPadding = true
+    }
+    private val outerColumn = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        clipChildren = true
+        clipToPadding = true
+    }
+    private val headerSlot = FrameLayout(context).apply {
+        clipChildren = true
+        clipToPadding = true
     }
     private val rootColumn = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -115,34 +126,89 @@ class BentoQsView(
 
     private var lastBuiltWidthPx = -1
     private var lastConfigJson = ""
+    var lastBuildError: String? = null
+        private set
 
     init {
+        clipChildren = true
+        clipToPadding = true
         scrollView.addView(rootColumn, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        outerColumn.addView(headerSlot, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        outerColumn.addView(scrollView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(outerColumn, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         applyPanelBackground()
+        val initJson = config.toJson()
+        lastConfigJson = initJson
+        val initW = resources.displayMetrics.widthPixels
+        if (initW > 0) rebuildLayoutSafe(initW)
+    }
+
+    fun contentItemCount(): Int =
+        tileHolders.size + mediaCards.size + compactMedias.size +
+            volumeSliders.size + brightnessSliders.size + ringerSliders.size +
+            autoBrightControls.size + volMuteControls.size
+
+    fun isLayoutEmpty(): Boolean =
+        rootColumn.childCount == 0 || contentItemCount() == 0
+
+    fun ensureLayoutBuilt() {
+        if (isLayoutEmpty()) {
+            val w = if (width > 0) width else resources.displayMetrics.widthPixels
+            if (w > 0) {
+                if (width > 0) lastBuiltWidthPx = w
+                rebuildLayoutSafe(w)
+            }
+        }
     }
 
     fun updateConfig(newConfig: QsConfig, forceRebuild: Boolean = false) {
         val json = newConfig.toJson()
-        if (!forceRebuild && json == lastConfigJson) return
+        if (!forceRebuild && json == lastConfigJson && !isLayoutEmpty()) return
         config = newConfig
         lastConfigJson = json
         applyPanelBackground()
         val w = if (width > 0) width else resources.displayMetrics.widthPixels
-        if (w > 0) rebuildLayout(w)
+        if (w > 0) {
+            if (width > 0) lastBuiltWidthPx = w
+            rebuildLayoutSafe(w)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        ensureLayoutBuilt()
+        post {
+            updateTopClearance()
+            refreshAllStates()
+        }
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (changedView === this && visibility == View.VISIBLE) {
+            ensureLayoutBuilt()
+            requestLayout()
+            post { updateTopClearance() }
+        }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w > 0 && w != lastBuiltWidthPx) {
+        if (w > 0 && (w != lastBuiltWidthPx || isLayoutEmpty())) {
             lastBuiltWidthPx = w
-            rebuildLayout(w)
+            rebuildLayoutSafe(w)
         }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
-        post { if (width > 0) rebuildLayout(width) }
+        post {
+            val w = if (width > 0) width else resources.displayMetrics.widthPixels
+            if (w > 0) {
+                if (width > 0) lastBuiltWidthPx = w
+                rebuildLayoutSafe(w)
+            }
+        }
     }
 
     private fun resolveAccentColor(): Int {
@@ -157,7 +223,19 @@ class BentoQsView(
 
     private fun applyPanelBackground() {
         val base = QsConfig.parseColorSafe(config.panelTintColor, Color.parseColor("#0C181D"))
-        setBackgroundColor(QsConfig.applyAlpha(base, config.panelTintAlpha))
+        val alpha = config.effectivePanelAlpha()
+        if (alpha <= 0) {
+            background = null
+        } else if (config.panelTranslucentMode) {
+            // Subtle translucent scrim so PixelOS 17 live blurred wallpaper/app shines through clearly
+            val topA = (alpha * 0.45f).roundToInt().coerceIn(0, 255)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(QsConfig.applyAlpha(base, topA), QsConfig.applyAlpha(base, alpha))
+            )
+        } else {
+            setBackgroundColor(QsConfig.applyAlpha(base, alpha))
+        }
     }
 
     private fun openExpandedMediaPopup(accent: Int, activeIcon: Int) {
@@ -179,7 +257,18 @@ class BentoQsView(
         )
     }
 
+    private fun rebuildLayoutSafe(totalWidthPx: Int) {
+        try {
+            rebuildLayout(totalWidthPx)
+            lastBuildError = null
+        } catch (t: Throwable) {
+            lastBuildError = "${t.javaClass.simpleName}: ${t.message}"
+            android.util.Log.e("AxionQsBento", "rebuildLayout failed", t)
+        }
+    }
+
     private fun rebuildLayout(totalWidthPx: Int) {
+        headerSlot.removeAllViews()
         rootColumn.removeAllViews()
         tileHolders.clear()
         mediaCards.clear()
@@ -194,7 +283,13 @@ class BentoQsView(
         val padH = dp(config.outerPaddingH)
         val padTop = resolveTopPaddingPx()
         val padBot = dp(config.outerPaddingBottom)
-        rootColumn.setPadding(padH, padTop, padH, padBot)
+        outerColumn.setPadding(0, padTop, 0, 0)
+        val contentTopPad = if (config.showHeader) dp((config.headerBottomGap - 8).coerceAtLeast(0)) else 0
+        val navInsetBot = runCatching {
+            rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
+        }.getOrDefault(0)
+        val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(24))
+        rootColumn.setPadding(padH, contentTopPad, padH, safeBot)
 
         val gapH = dp(config.gapH)
         val gapV = dp(config.gapV)
@@ -216,8 +311,10 @@ class BentoQsView(
         val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
         val secondaryText = QsConfig.parseColorSafe(config.secondaryTextColor, Color.parseColor("#A9BBC4"))
 
-        // ---- 1) Header Row ----
+        // ---- 1) Pinned Header Row (stays cleanly below ShadeHeader while grid scrolls underneath) ----
         if (config.showHeader) {
+            headerSlot.visibility = View.VISIBLE
+            headerSlot.setPadding(padH, 0, padH, dp(config.headerBottomGap.coerceAtMost(8)))
             val header = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -254,24 +351,26 @@ class BentoQsView(
                 },
                 LinearLayout.LayoutParams(btnSize, btnSize)
             )
-            rootColumn.addView(
+            headerSlot.addView(
                 header,
-                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(config.headerBottomGap)
-                }
+                LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             )
+        } else {
+            headerSlot.visibility = View.GONE
+            headerSlot.setPadding(0, 0, 0, 0)
         }
 
         // ---- 2) Dynamic 2D Bento Grid ----
         val availableSpecs = bridge.getTileOrderFromSystem(config.tileOrder)
         val isCustomLayout = config.qsLayoutJson.isNotBlank()
-        val rawLayout = config.resolvedFullLayout(availableSpecs).filter { item ->
+        val filteredLayout = config.resolvedFullLayout(availableSpecs).filter { item ->
             when {
                 item.isMedia -> config.showMediaCard
                 item.isSlider -> config.showVerticalSliders
                 else -> true
             }
         }
+        val rawLayout = if (filteredLayout.isNotEmpty()) filteredLayout else BentoItem.defaultFullLayout(availableSpecs)
         val packedRaw = BentoGridPacker.pack(rawLayout, cols)
         val layoutItems = if (!isCustomLayout) {
             // Respect maxIconTileRows for the default layout without truncating custom TileEditor layouts
@@ -309,13 +408,6 @@ class BentoQsView(
             cursorY += rowHeights[r] + if (r < packed.totalRows - 1) gapV else 0
         }
         val gridHeightPx = cursorY
-        val navInsetBot = runCatching {
-            rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
-        }.getOrDefault(0)
-        val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(24))
-        if (rootColumn.paddingBottom != safeBot) {
-            rootColumn.setPadding(padH, padTop, padH, safeBot)
-        }
 
         packed.placements.forEach { p ->
             val boxW = p.colSpan * cellW + (p.colSpan - 1) * gapH
@@ -745,11 +837,23 @@ class BentoQsView(
         }
     }
 
-    fun refreshAllStates() {
+    private fun updateTopClearance() {
         val targetTop = resolveTopPaddingPx()
-        if (rootColumn.paddingTop != targetTop) {
-            rootColumn.setPadding(rootColumn.paddingLeft, targetTop, rootColumn.paddingRight, rootColumn.paddingBottom)
+        if (outerColumn.paddingTop != targetTop) {
+            outerColumn.setPadding(0, targetTop, 0, 0)
         }
+        val navInsetBot = runCatching {
+            rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
+        }.getOrDefault(0)
+        val safeBot = (dp(config.outerPaddingBottom) + navInsetBot).coerceAtLeast(dp(24))
+        if (rootColumn.paddingBottom != safeBot) {
+            rootColumn.setPadding(rootColumn.paddingLeft, rootColumn.paddingTop, rootColumn.paddingRight, safeBot)
+        }
+    }
+
+    fun refreshAllStates() {
+        ensureLayoutBuilt()
+        updateTopClearance()
         dateTextView?.text = if (config.showHeaderDate) formatToday() else ""
         tileHolders.forEach { applyTileState(it, bridge.readTileState(it.spec)) }
         refreshControls()

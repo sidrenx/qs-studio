@@ -28,7 +28,8 @@ data class QsConfig(
     val outerPaddingBottom: Int = 28, // dp
     val gapH: Int = 16,               // dp
     val gapV: Int = 15,               // dp
-    val panelTintAlpha: Int = 215,    // 0..255
+    val panelTranslucentMode: Boolean = true, // let PixelOS 17 live blur show through (caps alpha <= 90)
+    val panelTintAlpha: Int = 48,     // 0..255 (0 = pure transparent blur)
     val panelTintColor: String = "#0C181D",
 
     // Header
@@ -119,6 +120,7 @@ data class QsConfig(
         put("outerPaddingBottom", outerPaddingBottom)
         put("gapH", gapH)
         put("gapV", gapV)
+        put("panelTranslucentMode", panelTranslucentMode)
         put("panelTintAlpha", panelTintAlpha)
         put("panelTintColor", panelTintColor)
 
@@ -190,6 +192,10 @@ data class QsConfig(
         return if (decoded.isNotEmpty()) decoded else BentoItem.defaultQqsLayout()
     }
 
+    /** Caps panel scrim alpha to <=90 in translucent glass mode so live ROM blur always shines through. */
+    fun effectivePanelAlpha(): Int =
+        if (panelTranslucentMode) panelTintAlpha.coerceIn(0, 90) else panelTintAlpha.coerceIn(0, 255)
+
     companion object {
         const val PREFS_NAME = "axion_qs_bento_prefs"
         const val KEY_CONFIG_JSON = "config_json"
@@ -226,6 +232,7 @@ data class QsConfig(
                     outerPaddingBottom = j.optInt("outerPaddingBottom", d.outerPaddingBottom).coerceIn(0, 80),
                     gapH = j.optInt("gapH", d.gapH).coerceIn(4, 28),
                     gapV = j.optInt("gapV", d.gapV).coerceIn(4, 28),
+                    panelTranslucentMode = j.optBoolean("panelTranslucentMode", d.panelTranslucentMode),
                     panelTintAlpha = j.optInt("panelTintAlpha", d.panelTintAlpha).coerceIn(0, 255),
                     panelTintColor = validHex(j.optString("panelTintColor", d.panelTintColor), d.panelTintColor),
 
@@ -331,13 +338,13 @@ data class QsConfig(
                     }
                 }.getOrNull()
                 if (color != null) {
-                    return applyAlpha(color, if (blurOn) 0x8A else 235)
+                    return applyAlpha(color, if (blurOn) 0x80 else 225)
                 }
             }
             return if (blurOn) {
-                applyAlpha(Color.parseColor(if (dark) "#0E1113" else "#F7F9FA"), 0x8A)
+                applyAlpha(Color.parseColor(if (dark) "#0E1113" else "#F7F9FA"), 0x80)
             } else {
-                applyAlpha(Color.parseColor(if (dark) "#23323B" else "#E6EEF2"), 235)
+                applyAlpha(Color.parseColor(if (dark) "#23323B" else "#E6EEF2"), 225)
             }
         }
 
@@ -356,17 +363,29 @@ data class QsConfig(
         )
 
         val presets: List<Pair<String, QsConfig>> = listOf(
-            "AxionOS 2.8" to QsConfig(),
-            "Axion 2.8 Glass" to QsConfig(
-                outerPaddingH = 22, gapH = 22, gapV = 22,
+            "PixelOS 17 Glass" to QsConfig(
+                panelTranslucentMode = true, panelTintAlpha = 0,
+                outerPaddingH = 18, gapH = 14, gapV = 14,
                 headerBtnSize = 36, headerBtnRadius = 999,
-                mediaHeight = 166, mediaRadius = 28, mediaPadding = 16,
-                pillHeight = 72, pillRadius = 999, pillBadgeSize = 48, pillIconSize = 24,
-                sliderStyle = 1, sliderWidthPercent = 82, sliderHeight = 166, sliderRadius = 24,
-                tileSquareLock = true, tileHeight = 72, tileWidthPercent = 96, tileRadius = 999, tileIconSize = 24,
+                mediaHeight = 166, mediaRadius = 28, mediaPadding = 16, mediaBgAlpha = 140,
+                pillHeight = 72, pillRadius = 999, pillBadgeSize = 46, pillIconSize = 22,
+                sliderStyle = 1, sliderWidthPercent = 82, sliderHeight = 166, sliderRadius = 24, sliderTrackAlpha = 135,
+                tileSquareLock = true, tileHeight = 72, tileWidthPercent = 96, tileRadius = 999, tileIconSize = 23, tileBgAlpha = 135,
                 useMonetAccent = true, useAxionGlassTint = true, areaPressScale = true,
                 qqsTileHeight = 64
             ),
+            "Axion 2.8 Glass" to QsConfig(
+                panelTranslucentMode = true, panelTintAlpha = 36,
+                outerPaddingH = 22, gapH = 22, gapV = 22,
+                headerBtnSize = 36, headerBtnRadius = 999,
+                mediaHeight = 166, mediaRadius = 28, mediaPadding = 16, mediaBgAlpha = 148,
+                pillHeight = 72, pillRadius = 999, pillBadgeSize = 48, pillIconSize = 24,
+                sliderStyle = 1, sliderWidthPercent = 82, sliderHeight = 166, sliderRadius = 24, sliderTrackAlpha = 148,
+                tileSquareLock = true, tileHeight = 72, tileWidthPercent = 96, tileRadius = 999, tileIconSize = 24, tileBgAlpha = 142,
+                useMonetAccent = true, useAxionGlassTint = true, areaPressScale = true,
+                qqsTileHeight = 64
+            ),
+            "AxionOS 2.8" to QsConfig(),
             "Compact" to QsConfig(
                 outerPaddingH = 14, gapH = 10, gapV = 10,
                 mediaHeight = 160, mediaRadius = 24,
@@ -385,6 +404,10 @@ data class QsConfig(
             "Monet Rounded" to QsConfig(
                 useMonetAccent = true, mediaRadius = 30, pillRadius = 28,
                 sliderRadius = 28, tileRadius = 999, headerBtnRadius = 999, tileSquareLock = true
+            ),
+            "Solid Dark" to QsConfig(
+                panelTranslucentMode = false, panelTintAlpha = 225,
+                useAxionGlassTint = false, tileBgAlpha = 215, mediaBgAlpha = 220, sliderTrackAlpha = 225
             )
         )
     }

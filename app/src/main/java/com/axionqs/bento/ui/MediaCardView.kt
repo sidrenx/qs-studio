@@ -299,7 +299,10 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             .forEach(::detachFromParent)
 
         val pad = cardPaddingPx.coerceIn(dpI(8f), dpI(18f))
-        val outSz = dpI(28f)
+        val outSz = if (mediaStyle == 0) dpI(24f) else dpI(28f)
+        val outPad = if (mediaStyle == 0) dpI(4f) else dpI(5.5f)
+        outputBtn.setPadding(outPad, outPad, outPad, outPad)
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (mediaStyle == 0) 12f else 13.5f)
         val btnH = dpI(28f)
 
         seekBarView.useWave = (mediaStyle == 0)
@@ -314,11 +317,11 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 val topRow = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dpI(12f), dpI(10f), dpI(8f), dpI(4f))
+                    setPadding(dpI(9f), dpI(9f), dpI(5f), dpI(4f))
                 }
-                val iconSz = dpI(22f)
+                val iconSz = dpI(19f)
                 topRow.addView(appIconBadge, LinearLayout.LayoutParams(iconSz, iconSz).apply {
-                    marginEnd = dpI(8f)
+                    marginEnd = dpI(5f)
                     gravity = Gravity.TOP
                     topMargin = dpI(2f)
                 })
@@ -334,7 +337,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 topRow.addView(texts, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                 topRow.addView(outputBtn, LinearLayout.LayoutParams(outSz, outSz).apply {
                     gravity = Gravity.TOP
-                    marginStart = dpI(4f)
+                    marginStart = dpI(2f)
                 })
                 outer.addView(topRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP))
 

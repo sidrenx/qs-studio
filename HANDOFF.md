@@ -28,7 +28,7 @@ Next task:
   - `custom(com.google.android.gms/.nearby.sharing.SharingTileService)` (Quick Share)
 
 ## 3. Current Release State
-- **Latest release:** `v0.4.0-alpha` (`versionCode = 14`)
+- **Latest release:** `v0.4.1-alpha` (`versionCode = 15`)
 - **Repo:** `https://github.com/sidrenx/axion-qs-bento` (private, branch `main`)
 - **What's already shipped:**
   - `v0.1.0`–`v0.1.1`: Core LSPosed module (`QSFragmentCompose` `onCreateView`/`setQsExpansion`/`setExpanded` hooks), `CrashGuard` circuit breaker, `ConfigProvider` + `XSharedPreferences` dual config bridge.
@@ -39,16 +39,21 @@ Next task:
   - `v0.3.3`–`v0.3.4`: **Pixel Squiggly** default media player design (6 total styles), `BentoMotion` spring-bounce click animation & `VibrationEffect`-backed haptics, deterministic Torch ON/OFF toggle, edge-to-edge `WindowInsets` fix (placed **after `setContentView`** to avoid `DecorView` NPE).
   - `v0.3.5`: `SystemUiDialogs` (floating in-shade Torch intensity slider popup + dedicated floating Wi-Fi-only popup matching Bluetooth), reliable `openMediaApp()` shade collapse + BAL-allowed `PendingIntent` + package launch fallback, compact `40×34dp` Play/Pause pill, dynamic per-row `pillHeight` in Full QS, and touch-intercept-safe vertical scrolling in `BentoQsView`.
   - `v0.3.6` (`commit 7a19b50`): Full bug/UX/perf audit fixes across hooks, dialogs, media, sliders, preview, editor, `CrashGuard` atomic write, `RECEIVER_EXPORTED` API guards, `MediaController` caching, `WeakReference` pruning, and non-blocking saves.
-  - `v0.4.0` (Phase 1 AxionOS 2.8/2.9 parity, based on `AxionAOSP/android_axion_sdk` Apache-2.0):
+  - `v0.4.0` (`commit 2a17444`, Phase 1 AxionOS 2.8/2.9 parity, based on `AxionAOSP/android_axion_sdk` Apache-2.0):
     - Exact **Axion 2.8 Glass** preset (`72dp`/`22dp`/`48dp`/`36dp` header) + adaptive `lStar 6/98 @ 52%` frosted tint with `system_accent2` blur-off fallback.
     - **Axion 2.8 area-aware press physics** (`0.92f..0.98f` via `PathInterpolator(0, 0, 0.1, 1)`).
     - **M3 Expressive vertical/horizontal slider style** (segmented rounded track + `6dp` gap + `4dp` capsule thumb bar).
     - New built-in Bento controls: **`Ringer Mode` 3-way pill slider (`control:ringer`)**, **`Auto Brightness` (`control:auto_brightness`)**, **`Volume Mute` (`control:volume_mute`)**.
     - **Expanded Media Player Popup** (Axion 2.9: `FLAG_BLUR_BEHIND` `90px`, `dim 0.25/0.65`, portrait/landscape layouts, seek bar, inline volume slider, Output/Open buttons; long-press or single-tap configurable).
     - **`Running Services`** overflow menu item, `generationId`-keyed `MediaArtUtils` LRU cache (8 entries), and offscreen `isShown` media update gating.
+  - `v0.4.1`: Live-device bug fixes & visual polish:
+    - Fixed scrolling overlap over PixelOS `ShadeHeader` by pinning Edit/Settings/More header slot outside `ScrollView` with top clearance on `outerColumn`.
+    - Fixed Full QS missing after APK updates until tapping a preset (eager layout build on `init`/attach/show, `rebuildLayoutSafe`, fallback if filtered layout empty, `MainActivity` version-change config sync, enriched diagnostics).
+    - Restored PixelOS 17 translucent blurred shade vibe (`panelTranslucentMode = true` by default capping scrim ≤90 with top-to-bottom frosted gradient, `0` = pure transparent, `0x80` glass tile tint, new **`PixelOS 17 Glass`** & **`Solid Dark`** presets, translucent mock wallpaper backdrop in `BentoPreviewView`).
+    - Polished `M3 Expressive` slider thumb bar with curve-aware rounded-corner chord inset (fixes flat strip at `0%`/`100%`) and tightened `MediaCardView` Style 0 header so `"No media playing"` fits cleanly.
 - **Planned next phases:**
-  - Phase 2 (`v0.4.1-alpha`): Bluetooth Fast Pair `productImage` + L/R/Case battery + `2×2` multi-device pager, multi-session media carousel, `2×2` Stacked Tiles.
-  - Phase 3 (`v0.5.0-alpha`): Cross-ROM `QsHostAdapter` (`ComposeQsHostAdapter`, `LegacyQsHostAdapter`, `SceneContainerHostAdapter`, optional overlay fallback).
+  - Phase 2 (`v0.5.0-alpha`): Bluetooth Fast Pair `productImage` + L/R/Case battery + `2×2` multi-device pager, multi-session media carousel, `2×2` Stacked Tiles.
+  - Phase 3 (`v0.6.0-alpha`): Cross-ROM `QsHostAdapter` (`ComposeQsHostAdapter`, `LegacyQsHostAdapter`, `SceneContainerHostAdapter`, optional overlay fallback).
 
 ## 4. Key Files
 | File | Responsibility |

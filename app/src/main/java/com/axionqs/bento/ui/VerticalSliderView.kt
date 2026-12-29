@@ -195,11 +195,13 @@ class VerticalSliderView(
         val thumbThick = 4f * density
         val innerR = 2f * density
         val outerR = cornerRadiusPx.coerceAtMost(minOf(w, h) / 3.333f).coerceAtLeast(innerR)
-        val thumbInset = 0f
+        val edgePad = 3f * density
+        val baseSidePad = 1.5f * density
 
         if (isHorizontal) {
-            val usable = (w - thumbThick).coerceAtLeast(1f)
-            val thumbCenter = thumbThick / 2f + usable * progress
+            val minC = edgePad + thumbThick / 2f
+            val maxC = (w - edgePad - thumbThick / 2f).coerceAtLeast(minC)
+            val thumbCenter = minC + (maxC - minC) * progress
             val actRight = (thumbCenter - thumbThick / 2f - gap).coerceAtLeast(0f)
             val inactLeft = (thumbCenter + thumbThick / 2f + gap).coerceAtMost(w)
 
@@ -217,6 +219,12 @@ class VerticalSliderView(
                 clipPath.reset(); clipPath.addRoundRect(segRect, radii, Path.Direction.CW)
                 canvas.drawPath(clipPath, trackPaint)
             }
+            val distEdge = minOf(thumbCenter, w - thumbCenter)
+            val curveInset = if (distEdge < outerR) {
+                val dy = outerR - distEdge
+                outerR - kotlin.math.sqrt((outerR * outerR - dy * dy).coerceAtLeast(0f))
+            } else 0f
+            val thumbInset = (baseSidePad + curveInset).coerceAtMost(h * 0.28f)
             segRect.set(thumbCenter - thumbThick / 2f, thumbInset, thumbCenter + thumbThick / 2f, h - thumbInset)
             canvas.drawRoundRect(segRect, thumbThick / 2f, thumbThick / 2f, fillPaint)
 
@@ -227,8 +235,9 @@ class VerticalSliderView(
             iconDrawable.setBounds(iconCx.toInt() - half, (h / 2f).toInt() - half, iconCx.toInt() + half, (h / 2f).toInt() + half)
             iconDrawable.draw(canvas)
         } else {
-            val usable = (h - thumbThick).coerceAtLeast(1f)
-            val thumbCenter = thumbThick / 2f + usable * (1f - progress)
+            val minC = edgePad + thumbThick / 2f
+            val maxC = (h - edgePad - thumbThick / 2f).coerceAtLeast(minC)
+            val thumbCenter = minC + (maxC - minC) * (1f - progress)
             val inactBottom = (thumbCenter - thumbThick / 2f - gap).coerceAtLeast(0f)
             val actTop = (thumbCenter + thumbThick / 2f + gap).coerceAtMost(h)
 
@@ -246,6 +255,12 @@ class VerticalSliderView(
                 clipPath.reset(); clipPath.addRoundRect(segRect, radii, Path.Direction.CW)
                 canvas.drawPath(clipPath, fillPaint)
             }
+            val distEdge = minOf(thumbCenter, h - thumbCenter)
+            val curveInset = if (distEdge < outerR) {
+                val dy = outerR - distEdge
+                outerR - kotlin.math.sqrt((outerR * outerR - dy * dy).coerceAtLeast(0f))
+            } else 0f
+            val thumbInset = (baseSidePad + curveInset).coerceAtMost(w * 0.28f)
             segRect.set(thumbInset, thumbCenter - thumbThick / 2f, w - thumbInset, thumbCenter + thumbThick / 2f)
             canvas.drawRoundRect(segRect, thumbThick / 2f, thumbThick / 2f, fillPaint)
 

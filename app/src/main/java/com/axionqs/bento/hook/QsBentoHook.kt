@@ -402,6 +402,7 @@ object QsBentoHook {
         qqsBarRef = WeakReference(qqsBar)
         scannedRootForMedia = false
         lastStockMediaHidden = null
+        runCatching { bento.ensureLayoutBuilt() }
 
         registerObservers(ctx)
         reportStatus(ctx, "Active on QSFragmentCompose")
@@ -460,6 +461,12 @@ object QsBentoHook {
             if (bento.visibility != View.VISIBLE) {
                 bento.visibility = View.VISIBLE
                 bento.bringToFront()
+                bento.ensureLayoutBuilt()
+                bento.requestLayout()
+                bento.refreshAllStates()
+            } else if (bento.isLayoutEmpty()) {
+                bento.ensureLayoutBuilt()
+                bento.requestLayout()
                 bento.refreshAllStates()
             }
             bento.alpha = mappedAlpha
@@ -637,12 +644,16 @@ object QsBentoHook {
     }
 
     private fun reportStatus(ctx: Context, status: String) {
+        val bento = bentoViewRef?.get()
+        val qqs = qqsBarRef?.get()
         val diag = buildString {
             append("Status: $status\n")
             append("SafeMode: ${CrashGuard.safeModeActive}\n")
-            append("Enabled: ${config.enabled}\n")
-            append("BentoMounted: ${bentoViewRef?.get() != null}\n")
-            append("QqsMounted: ${qqsBarRef?.get() != null}\n")
+            append("Enabled: ${config.enabled} Bypass(cfg/sess/edit)=${config.forceBypass}/$sessionBypass/$editModeBypass\n")
+            append("BlurOn: ${QsConfig.isWindowBlurEnabled(ctx)} Translucent: ${config.panelTranslucentMode} Alpha: ${config.panelTintAlpha} (eff=${config.effectivePanelAlpha()})\n")
+            append("QsExp: $lastQsExpansion PanelExp: $lastPanelExpansion\n")
+            append("Bento: mounted=${bento != null} size=${bento?.width ?: -1}x${bento?.height ?: -1} vis=${bento?.visibility ?: -1} items=${bento?.contentItemCount() ?: -1} err=${bento?.lastBuildError ?: "none"}\n")
+            append("Qqs: mounted=${qqs != null} size=${qqs?.width ?: -1}x${qqs?.height ?: -1} vis=${qqs?.visibility ?: -1}\n")
             bridgeRef?.diagnosticSummary?.let { append("\n").append(it) }
         }
         ConfigStore.reportStatusToApp(ctx, status, diag)

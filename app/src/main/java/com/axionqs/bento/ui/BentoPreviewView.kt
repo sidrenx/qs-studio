@@ -194,10 +194,43 @@ class BentoPreviewView(context: Context) : View(context) {
         val primaryText = QsConfig.parseColorSafe(cfg.primaryTextColor, Color.parseColor("#F2F7FA"))
         val secondaryText = QsConfig.parseColorSafe(cfg.secondaryTextColor, Color.parseColor("#A9BBC4"))
 
-        // Rounded phone preview background (respects actual panelTintAlpha!)
+        // Rounded phone preview with soft blurred-wallpaper mock backdrop behind translucent panel
         rect.set(0f, 0f, w, h)
-        bgPaint.color = QsConfig.applyAlpha(panelBase, cfg.panelTintAlpha)
-        canvas.drawRoundRect(rect, 22f * s, 22f * s, bgPaint)
+        clipPath.reset()
+        clipPath.addRoundRect(rect, 22f * s, 22f * s, Path.Direction.CW)
+        canvas.save()
+        canvas.clipPath(clipPath)
+        bgPaint.shader = android.graphics.LinearGradient(
+            0f, 0f, w, h,
+            intArrayOf(
+                Color.parseColor("#183247"),
+                Color.parseColor("#35284A"),
+                Color.parseColor("#1B3B48"),
+                Color.parseColor("#0F1E28")
+            ),
+            floatArrayOf(0f, 0.35f, 0.72f, 1f),
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(rect, bgPaint)
+        bgPaint.shader = null
+        val effPanelAlpha = cfg.effectivePanelAlpha()
+        if (effPanelAlpha > 0) {
+            if (cfg.panelTranslucentMode) {
+                val topA = (effPanelAlpha * 0.45f).roundToInt().coerceIn(0, 255)
+                bgPaint.shader = android.graphics.LinearGradient(
+                    0f, 0f, 0f, h,
+                    intArrayOf(QsConfig.applyAlpha(panelBase, topA), QsConfig.applyAlpha(panelBase, effPanelAlpha)),
+                    floatArrayOf(0f, 1f),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(rect, bgPaint)
+                bgPaint.shader = null
+            } else {
+                bgPaint.color = QsConfig.applyAlpha(panelBase, effPanelAlpha)
+                canvas.drawRect(rect, bgPaint)
+            }
+        }
+        canvas.restore()
 
         val padH = cfg.outerPaddingH * s
         var y = 16f * s
@@ -610,11 +643,15 @@ class BentoPreviewView(context: Context) : View(context) {
             val thumb = 4f * s
             val innerR = 2f * s
             val outerR = (cfg.sliderRadius * s).coerceAtMost(minOf(w, h) / 3.333f).coerceAtLeast(innerR)
+            val edgePad = 3f * s
+            val baseSidePad = 1.5f * s
             val iconSz = (cfg.sliderIconSize * s).coerceAtMost(minOf(w, h) * 0.5f)
             accentPaint.color = accent
             cardPaint.color = trackColor
             if (isHoriz) {
-                val tc = left + thumb / 2f + (w - thumb).coerceAtLeast(1f) * prog
+                val minC = left + edgePad + thumb / 2f
+                val maxC = (left + w - edgePad - thumb / 2f).coerceAtLeast(minC)
+                val tc = minC + (maxC - minC) * prog
                 val actR = (tc - thumb / 2f - gap).coerceAtLeast(left)
                 val inactL = (tc + thumb / 2f + gap).coerceAtMost(left + w)
                 if (actR > left + 1f) {
@@ -631,11 +668,19 @@ class BentoPreviewView(context: Context) : View(context) {
                     clipPath.reset(); clipPath.addRoundRect(segRect, segRadii, Path.Direction.CW)
                     canvas.drawPath(clipPath, cardPaint)
                 }
-                segRect.set(tc - thumb / 2f, top, tc + thumb / 2f, top + h)
+                val distEdge = minOf(tc - left, left + w - tc)
+                val curveInset = if (distEdge < outerR) {
+                    val dy = outerR - distEdge
+                    outerR - kotlin.math.sqrt((outerR * outerR - dy * dy).coerceAtLeast(0f))
+                } else 0f
+                val ti = (baseSidePad + curveInset).coerceAtMost(h * 0.28f)
+                segRect.set(tc - thumb / 2f, top + ti, tc + thumb / 2f, top + h - ti)
                 canvas.drawRoundRect(segRect, thumb / 2f, thumb / 2f, accentPaint)
                 drawIcon(canvas, if (isVol) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS, left + h / 2f, top + h / 2f, iconSz, activeIcon)
             } else {
-                val tc = top + thumb / 2f + (h - thumb).coerceAtLeast(1f) * (1f - prog)
+                val minC = top + edgePad + thumb / 2f
+                val maxC = (top + h - edgePad - thumb / 2f).coerceAtLeast(minC)
+                val tc = minC + (maxC - minC) * (1f - prog)
                 val inactB = (tc - thumb / 2f - gap).coerceAtLeast(top)
                 val actT = (tc + thumb / 2f + gap).coerceAtMost(top + h)
                 if (inactB > top + 1f) {
@@ -652,7 +697,13 @@ class BentoPreviewView(context: Context) : View(context) {
                     clipPath.reset(); clipPath.addRoundRect(segRect, segRadii, Path.Direction.CW)
                     canvas.drawPath(clipPath, accentPaint)
                 }
-                segRect.set(left, tc - thumb / 2f, left + w, tc + thumb / 2f)
+                val distEdge = minOf(tc - top, top + h - tc)
+                val curveInset = if (distEdge < outerR) {
+                    val dy = outerR - distEdge
+                    outerR - kotlin.math.sqrt((outerR * outerR - dy * dy).coerceAtLeast(0f))
+                } else 0f
+                val ti = (baseSidePad + curveInset).coerceAtMost(w * 0.28f)
+                segRect.set(left + ti, tc - thumb / 2f, left + w - ti, tc + thumb / 2f)
                 canvas.drawRoundRect(segRect, thumb / 2f, thumb / 2f, accentPaint)
                 drawIcon(canvas, if (isVol) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS, left + w / 2f, top + h - (w / 2f).coerceAtMost(h * 0.28f), iconSz, activeIcon)
             }
