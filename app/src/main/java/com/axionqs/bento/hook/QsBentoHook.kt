@@ -288,6 +288,24 @@ object QsBentoHook {
             }
         }
 
+        // 4c) React promptly to orientation / dark-light mode changes
+        runCatching {
+            val m = findMethodInHierarchy(qsClass, "onConfigurationChanged", android.content.res.Configuration::class.java)
+            if (m != null) {
+                XposedBridge.hookMethod(m, object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        mainHandler.post {
+                            runCatching {
+                                bentoViewRef?.get()?.ensureLayoutBuilt()
+                                bentoViewRef?.get()?.refreshAllStates()
+                                qqsBarRef?.get()?.refreshAll()
+                            }
+                        }
+                    }
+                })
+            }
+        }
+
         XposedBridge.log("[AxionQsBento] Hooks registered on $QS_FRAGMENT_COMPOSE")
     }
 
@@ -296,6 +314,7 @@ object QsBentoHook {
         if (CrashGuard.safeModeActive || editModeBypass || sessionBypass) return false
         if (qqsBarRef?.get() == null) return false
         val ctx = appContextRef?.get() ?: return false
+        if (ctx.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) return false
         val km = keyguardManager ?: (ctx.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager)
             ?.also { keyguardManager = it }
         val locked = runCatching { km?.isKeyguardLocked == true }.getOrDefault(false)
@@ -646,11 +665,13 @@ object QsBentoHook {
     private fun reportStatus(ctx: Context, status: String) {
         val bento = bentoViewRef?.get()
         val qqs = qqsBarRef?.get()
+        val isLand = ctx.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val diag = buildString {
             append("Status: $status\n")
             append("SafeMode: ${CrashGuard.safeModeActive}\n")
             append("Enabled: ${config.enabled} Bypass(cfg/sess/edit)=${config.forceBypass}/$sessionBypass/$editModeBypass\n")
-            append("BlurOn: ${QsConfig.isWindowBlurEnabled(ctx)} Translucent: ${config.panelTranslucentMode} Alpha: ${config.panelTintAlpha} (eff=${config.effectivePanelAlpha()})\n")
+            append("Orient: ${if (isLand) "LANDSCAPE" else "PORTRAIT"} Cols: ${config.effectiveColumns(isLand)} Theme: mode=${config.themeMode} dark=${config.isDarkResolved(ctx)}\n")
+            append("BlurOn: ${QsConfig.isWindowBlurEnabled(ctx)} Translucent: ${config.panelTranslucentMode} Intensity: ${config.transparencyIntensity}% Alpha: ${config.panelTintAlpha} (eff=${config.effectivePanelAlpha()})\n")
             append("QsExp: $lastQsExpansion PanelExp: $lastPanelExpansion\n")
             append("Bento: mounted=${bento != null} size=${bento?.width ?: -1}x${bento?.height ?: -1} vis=${bento?.visibility ?: -1} items=${bento?.contentItemCount() ?: -1} err=${bento?.lastBuildError ?: "none"}\n")
             append("Qqs: mounted=${qqs != null} size=${qqs?.width ?: -1}x${qqs?.height ?: -1} vis=${qqs?.visibility ?: -1}\n")

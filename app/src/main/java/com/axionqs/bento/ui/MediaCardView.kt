@@ -124,18 +124,14 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     var primaryTextColor: Int = Color.parseColor("#F2F7FA")
         set(value) {
             field = value
-            val iconCol = if (mediaStyle == 0) Color.WHITE else value
-            titleView.setTextColor(iconCol)
-            prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, iconCol))
-            nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, iconCol))
-            outputBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, iconCol))
+            syncStyle0Colors()
             updatePlayButtonAppearance()
         }
 
     var secondaryTextColor: Int = Color.parseColor("#A9BBC4")
         set(value) {
             field = value
-            artistView.setTextColor(if (mediaStyle == 0) Color.argb(225, 240, 245, 248) else value)
+            syncStyle0Colors()
             elapsedView.setTextColor(value)
             durationView.setTextColor(value)
         }
@@ -718,9 +714,35 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         }
     }
 
+    private fun syncStyle0Colors() {
+        val hasArt = processedArt?.croppedThumb?.let { !it.isRecycled } == true
+        val useWhite = mediaStyle == 0 && hasArt
+        val fg = if (useWhite) Color.WHITE else primaryTextColor
+        val sub = if (useWhite) Color.argb(225, 240, 245, 248) else secondaryTextColor
+        titleView.setTextColor(fg)
+        artistView.setTextColor(sub)
+        if (mediaStyle == 0) {
+            if (useWhite) {
+                titleView.setShadowLayer(6f, 0f, 1.5f, Color.argb(180, 0, 0, 0))
+                artistView.setShadowLayer(5f, 0f, 1f, Color.argb(165, 0, 0, 0))
+            } else {
+                titleView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                artistView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            }
+        }
+        prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, fg))
+        nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, fg))
+        outputBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, fg))
+        if (currentPackageName.isNullOrBlank()) {
+            appIconBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, fg))
+        }
+        seekBarView.trackColor = if (useWhite) Color.argb(120, 255, 255, 255) else Color.argb(72, Color.red(primaryTextColor), Color.green(primaryTextColor), Color.blue(primaryTextColor))
+    }
+
     private fun updateAppIconBadge(pkg: String?) {
+        val fg = if (mediaStyle == 0 && processedArt?.croppedThumb?.let { !it.isRecycled } == true) Color.WHITE else primaryTextColor
         if (pkg.isNullOrBlank()) {
-            appIconBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, Color.WHITE))
+            appIconBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, fg))
             appIconBadge.background = null
             appIconBadge.setPadding(0, 0, 0, 0)
             return
@@ -746,7 +768,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         } else {
             appIconBadge.background = null
             appIconBadge.setPadding(0, 0, 0, 0)
-            appIconBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, Color.WHITE))
+            appIconBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, fg))
         }
     }
 
@@ -760,6 +782,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             thumbView.setPadding(p, p, p, p)
             thumbView.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, primaryTextColor))
         }
+        syncStyle0Colors()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -782,35 +805,36 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             // 0) PIXEL SQUIGGLY: full crisp trimmed art + subtle top & bottom scrims (middle stays 100% vivid!)
             0 -> {
                 canvas.drawRect(rect, bgPaint)
-                if (proc != null && !proc.croppedThumb.isRecycled) {
+                val hasArt = proc != null && !proc.croppedThumb.isRecycled
+                if (hasArt && proc != null) {
                     MediaArtUtils.computeCenterCropSrc(proc.croppedThumb.width, proc.croppedThumb.height, w, h, srcRect)
                     dstRect.set(0, 0, w.roundToInt(), h.roundToInt())
                     artPaint.alpha = 255
                     canvas.drawBitmap(proc.croppedThumb, srcRect, dstRect, artPaint)
+                    if (topGradient == null || bottomGradient == null || lastGradientH != h || lastGradientDim != dimAlpha || lastGradientStyle != 0) {
+                        lastGradientH = h
+                        lastGradientDim = dimAlpha
+                        lastGradientStyle = 0
+                        val edgeA = (dimAlpha * 0.9f + 95).toInt().coerceAtMost(215)
+                        topGradient = LinearGradient(
+                            0f, 0f, 0f, h * 0.42f,
+                            intArrayOf(Color.argb(edgeA, 0, 0, 0), Color.TRANSPARENT),
+                            floatArrayOf(0f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                        bottomGradient = LinearGradient(
+                            0f, h * 0.62f, 0f, h,
+                            intArrayOf(Color.TRANSPARENT, Color.argb((edgeA * 1.05f).toInt().coerceAtMost(225), 0, 0, 0)),
+                            floatArrayOf(0f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    overlayPaint.shader = topGradient
+                    canvas.drawRect(0f, 0f, w, h * 0.45f, overlayPaint)
+                    overlayPaint.shader = bottomGradient
+                    canvas.drawRect(0f, h * 0.60f, w, h, overlayPaint)
+                    overlayPaint.shader = null
                 }
-                if (topGradient == null || bottomGradient == null || lastGradientH != h || lastGradientDim != dimAlpha || lastGradientStyle != 0) {
-                    lastGradientH = h
-                    lastGradientDim = dimAlpha
-                    lastGradientStyle = 0
-                    val edgeA = (dimAlpha * 0.9f + 95).toInt().coerceAtMost(215)
-                    topGradient = LinearGradient(
-                        0f, 0f, 0f, h * 0.42f,
-                        intArrayOf(Color.argb(edgeA, 0, 0, 0), Color.TRANSPARENT),
-                        floatArrayOf(0f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                    bottomGradient = LinearGradient(
-                        0f, h * 0.62f, 0f, h,
-                        intArrayOf(Color.TRANSPARENT, Color.argb((edgeA * 1.05f).toInt().coerceAtMost(225), 0, 0, 0)),
-                        floatArrayOf(0f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                }
-                overlayPaint.shader = topGradient
-                canvas.drawRect(0f, 0f, w, h * 0.45f, overlayPaint)
-                overlayPaint.shader = bottomGradient
-                canvas.drawRect(0f, h * 0.60f, w, h, overlayPaint)
-                overlayPaint.shader = null
             }
 
             // 1) SHOWCASE: full crisp trimmed art + smooth bottom-only gradient scrim
@@ -987,12 +1011,18 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 thumbPaint.color = value
                 invalidate()
             }
+        var trackColor: Int = Color.argb(110, 255, 255, 255)
+            set(value) {
+                field = value
+                trackPaint.color = value
+                invalidate()
+            }
         var isDragging = false
             private set
         var onSeekRelease: ((Float) -> Unit)? = null
 
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(110, 255, 255, 255)
+            color = trackColor
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
         }

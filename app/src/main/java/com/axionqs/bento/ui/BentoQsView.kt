@@ -125,9 +125,31 @@ class BentoQsView(
     )
 
     private var lastBuiltWidthPx = -1
+    private var lastBuiltOrientation = -1
+    private var lastUiNightMask = -1
     private var lastConfigJson = ""
     var lastBuildError: String? = null
         private set
+
+    private fun currentNightMask(): Int =
+        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+
+    private fun isLandscapeView(widthPx: Int = width): Boolean {
+        val dm = resources.displayMetrics
+        val w = if (widthPx > 0) widthPx else dm.widthPixels
+        val h = if (height > 0) height else dm.heightPixels
+        return resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE || w > h
+    }
+
+    private fun horizontalInsets(): Pair<Int, Int> = runCatching {
+        val wi = rootWindowInsets ?: return@runCatching 0 to 0
+        val ins = wi.getInsets(
+            android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()
+        )
+        ins.left to ins.right
+    }.getOrDefault(0 to 0)
+
+    private fun currentPalette() = config.resolvePalette(context)
 
     init {
         clipChildren = true
@@ -136,9 +158,15 @@ class BentoQsView(
         outerColumn.addView(headerSlot, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         outerColumn.addView(scrollView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(outerColumn, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        setOnApplyWindowInsetsListener { _, insets ->
+            post { updateTopClearance() }
+            insets
+        }
         applyPanelBackground()
         val initJson = config.toJson()
         lastConfigJson = initJson
+        lastBuiltOrientation = resources.configuration.orientation
+        lastUiNightMask = currentNightMask()
         val initW = resources.displayMetrics.widthPixels
         if (initW > 0) rebuildLayoutSafe(initW)
     }
@@ -152,10 +180,15 @@ class BentoQsView(
         rootColumn.childCount == 0 || contentItemCount() == 0
 
     fun ensureLayoutBuilt() {
-        if (isLayoutEmpty()) {
+        val curOrient = resources.configuration.orientation
+        val curNight = currentNightMask()
+        if (isLayoutEmpty() || curOrient != lastBuiltOrientation || curNight != lastUiNightMask) {
             val w = if (width > 0) width else resources.displayMetrics.widthPixels
             if (w > 0) {
                 if (width > 0) lastBuiltWidthPx = w
+                lastBuiltOrientation = curOrient
+                lastUiNightMask = curNight
+                applyPanelBackground()
                 rebuildLayoutSafe(w)
             }
         }
@@ -166,6 +199,8 @@ class BentoQsView(
         if (!forceRebuild && json == lastConfigJson && !isLayoutEmpty()) return
         config = newConfig
         lastConfigJson = json
+        lastBuiltOrientation = resources.configuration.orientation
+        lastUiNightMask = currentNightMask()
         applyPanelBackground()
         val w = if (width > 0) width else resources.displayMetrics.widthPixels
         if (w > 0) {
@@ -176,6 +211,7 @@ class BentoQsView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        requestApplyInsets()
         ensureLayoutBuilt()
         post {
             updateTopClearance()
@@ -194,41 +230,40 @@ class BentoQsView(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w > 0 && (w != lastBuiltWidthPx || isLayoutEmpty())) {
+        val curOrient = resources.configuration.orientation
+        val curNight = currentNightMask()
+        if (w > 0 && (w != lastBuiltWidthPx || curOrient != lastBuiltOrientation || curNight != lastUiNightMask || isLayoutEmpty())) {
             lastBuiltWidthPx = w
+            lastBuiltOrientation = curOrient
+            lastUiNightMask = curNight
+            applyPanelBackground()
             rebuildLayoutSafe(w)
         }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
+        lastBuiltWidthPx = -1
         post {
             val w = if (width > 0) width else resources.displayMetrics.widthPixels
             if (w > 0) {
-                if (width > 0) lastBuiltWidthPx = w
+                lastBuiltWidthPx = w
+                lastBuiltOrientation = resources.configuration.orientation
+                lastUiNightMask = currentNightMask()
+                applyPanelBackground()
                 rebuildLayoutSafe(w)
             }
         }
     }
 
-    private fun resolveAccentColor(): Int {
-        if (config.useMonetAccent) {
-            runCatching { return context.getColor(android.R.color.system_accent1_200) }
-        }
-        return QsConfig.parseColorSafe(config.accentColor, Color.parseColor("#B7DEFA"))
-    }
-
-    private fun resolveInactiveSurface(): Int =
-        QsConfig.resolveGlassSurface(context, config.inactiveSurfaceColor, config.tileBgAlpha, config.useAxionGlassTint)
-
     private fun applyPanelBackground() {
-        val base = QsConfig.parseColorSafe(config.panelTintColor, Color.parseColor("#0C181D"))
-        val alpha = config.effectivePanelAlpha()
+        val pal = currentPalette()
+        val base = pal.panelBase
+        val alpha = pal.panelAlpha
         if (alpha <= 0) {
             background = null
         } else if (config.panelTranslucentMode) {
-            // Subtle translucent scrim so PixelOS 17 live blurred wallpaper/app shines through clearly
-            val topA = (alpha * 0.45f).roundToInt().coerceIn(0, 255)
+            val topA = (alpha * 0.42f).roundToInt().coerceIn(0, 255)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(QsConfig.applyAlpha(base, topA), QsConfig.applyAlpha(base, alpha))
@@ -280,54 +315,64 @@ class BentoQsView(
         volMuteControls.clear()
         dateTextView = null
 
-        val padH = dp(config.outerPaddingH)
-        val padTop = resolveTopPaddingPx()
-        val padBot = dp(config.outerPaddingBottom)
+        val pal = currentPalette()
+        val isLand = isLandscapeView(totalWidthPx)
+        val (insetL, insetR) = horizontalInsets()
+        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(18) else config.outerPaddingH)
+        val padL = padH + insetL
+        val padR = padH + insetR
+        val padTop = resolveTopPaddingPx(isLand)
+        val padBot = dp(if (isLand) config.outerPaddingBottom.coerceAtMost(18) else config.outerPaddingBottom)
         outerColumn.setPadding(0, padTop, 0, 0)
         val contentTopPad = if (config.showHeader) dp((config.headerBottomGap - 8).coerceAtLeast(0)) else 0
         val navInsetBot = runCatching {
             rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
         }.getOrDefault(0)
-        val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(24))
-        rootColumn.setPadding(padH, contentTopPad, padH, safeBot)
+        val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(if (isLand) 18 else 24))
+        rootColumn.setPadding(padL, contentTopPad, padR, safeBot)
 
-        val gapH = dp(config.gapH)
-        val gapV = dp(config.gapV)
-        val cols = config.columns.coerceIn(3, 5)
-        val usableW = (totalWidthPx - padH * 2).coerceAtLeast(dp(220))
+        val gapH = dp(if (isLand) config.gapH.coerceAtMost(12) else config.gapH)
+        val gapV = dp(if (isLand) config.gapV.coerceAtMost(12) else config.gapV)
+        val cols = config.effectiveColumns(isLand)
+        val usableW = (totalWidthPx - padL - padR).coerceAtLeast(dp(220))
         val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).roundToInt().coerceAtLeast(dp(44))
-        val tileW = (cellW * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
-        val rowUnitH = if (config.tileSquareLock) tileW else dp(config.tileHeight)
+        val maxLandCell = dp(74)
+        val effectiveCellSize = if (isLand) cellW.coerceAtMost(maxLandCell) else cellW
+        val tileW = (effectiveCellSize * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
+        val rowUnitH = if (isLand) {
+            minOf(if (config.tileSquareLock) tileW else dp(config.tileHeight), dp(64))
+        } else {
+            if (config.tileSquareLock) tileW else dp(config.tileHeight)
+        }
+        val pillH = if (isLand) dp(config.pillHeight.coerceAtMost(62)) else dp(config.pillHeight)
+        val mediaH = if (isLand) dp(config.mediaHeight.coerceAtMost(136)) else dp(config.mediaHeight)
+        val sliderH = if (isLand) dp(config.sliderHeight.coerceAtMost(136)) else dp(config.sliderHeight)
 
-        val accent = resolveAccentColor()
-        val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
-        val surfaceBase = QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1A2328"))
-        val inactiveSurface = resolveInactiveSurface()
-        val mediaSurface = if (config.useAxionGlassTint) inactiveSurface else QsConfig.applyAlpha(surfaceBase, config.mediaBgAlpha)
-        val sliderTrack = if (config.useAxionGlassTint && config.sliderStyle == 1) inactiveSurface else QsConfig.applyAlpha(
-            QsConfig.parseColorSafe(config.sliderTrackColor, Color.parseColor("#10171B")),
-            config.sliderTrackAlpha
-        )
-        val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
-        val secondaryText = QsConfig.parseColorSafe(config.secondaryTextColor, Color.parseColor("#A9BBC4"))
+        val accent = pal.accent
+        val activeIcon = pal.activeIcon
+        val inactiveSurface = pal.inactiveSurface
+        val mediaSurface = pal.mediaSurface
+        val sliderTrack = pal.sliderTrack
+        val primaryText = pal.primaryText
+        val secondaryText = pal.secondaryText
 
         // ---- 1) Pinned Header Row (stays cleanly below ShadeHeader while grid scrolls underneath) ----
         if (config.showHeader) {
             headerSlot.visibility = View.VISIBLE
-            headerSlot.setPadding(padH, 0, padH, dp(config.headerBottomGap.coerceAtMost(8)))
+            headerSlot.setPadding(padL, 0, padR, dp(if (isLand) 6 else config.headerBottomGap.coerceAtMost(8)))
             val header = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
             val dateTv = TextView(context).apply {
-                text = if (config.showHeaderDate) formatToday() else ""
+                text = if (config.showHeaderDate || isLand) formatToday() else ""
                 setTextColor(primaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, config.headerDateSize.toFloat())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isLand) 14f else config.headerDateSize.toFloat())
             }
             dateTextView = dateTv
             header.addView(dateTv, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
-            val btnSize = dp(config.headerBtnSize)
+            val btnSize = dp(if (isLand) config.headerBtnSize.coerceAtMost(34) else config.headerBtnSize)
             val btnRadius = dpF(config.headerBtnRadius)
             val btnGap = dp(8)
 
@@ -395,9 +440,9 @@ class BentoQsView(
             val hasMedia2x2 = overlapping.any { it.item.isMedia && it.rowSpan >= 2 }
             val hasSlider1x2 = overlapping.any { it.item.isSlider && it.rowSpan >= 2 }
             when {
-                hasPill && !hasCircle -> dp(config.pillHeight)
-                hasMedia2x2 && !hasCircle && !hasPill -> ((dp(config.mediaHeight) - gapV) / 2).coerceAtLeast(dp(56))
-                hasSlider1x2 && !hasCircle && !hasPill && !hasMedia2x2 -> ((dp(config.sliderHeight) - gapV) / 2).coerceAtLeast(dp(56))
+                hasPill && !hasCircle -> pillH
+                hasMedia2x2 && !hasCircle && !hasPill -> ((mediaH - gapV) / 2).coerceAtLeast(dp(52))
+                hasSlider1x2 && !hasCircle && !hasPill && !hasMedia2x2 -> ((sliderH - gapV) / 2).coerceAtLeast(dp(52))
                 else -> rowUnitH
             }
         }
@@ -838,23 +883,33 @@ class BentoQsView(
     }
 
     private fun updateTopClearance() {
-        val targetTop = resolveTopPaddingPx()
+        val isLand = isLandscapeView()
+        val targetTop = resolveTopPaddingPx(isLand)
         if (outerColumn.paddingTop != targetTop) {
             outerColumn.setPadding(0, targetTop, 0, 0)
         }
+        val (insetL, insetR) = horizontalInsets()
+        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(18) else config.outerPaddingH)
+        val padL = padH + insetL
+        val padR = padH + insetR
         val navInsetBot = runCatching {
             rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
         }.getOrDefault(0)
-        val safeBot = (dp(config.outerPaddingBottom) + navInsetBot).coerceAtLeast(dp(24))
-        if (rootColumn.paddingBottom != safeBot) {
-            rootColumn.setPadding(rootColumn.paddingLeft, rootColumn.paddingTop, rootColumn.paddingRight, safeBot)
+        val padBot = dp(if (isLand) config.outerPaddingBottom.coerceAtMost(18) else config.outerPaddingBottom)
+        val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(if (isLand) 18 else 24))
+        if (rootColumn.paddingLeft != padL || rootColumn.paddingRight != padR || rootColumn.paddingBottom != safeBot) {
+            rootColumn.setPadding(padL, rootColumn.paddingTop, padR, safeBot)
+        }
+        if (config.showHeader && (headerSlot.paddingLeft != padL || headerSlot.paddingRight != padR)) {
+            headerSlot.setPadding(padL, 0, padR, headerSlot.paddingBottom)
         }
     }
 
     fun refreshAllStates() {
         ensureLayoutBuilt()
         updateTopClearance()
-        dateTextView?.text = if (config.showHeaderDate) formatToday() else ""
+        val isLand = isLandscapeView()
+        dateTextView?.text = if (config.showHeaderDate || isLand) formatToday() else ""
         tileHolders.forEach { applyTileState(it, bridge.readTileState(it.spec)) }
         refreshControls()
         refreshSliders()
@@ -862,10 +917,11 @@ class BentoQsView(
     }
 
     private fun refreshControls() {
-        val accent = resolveAccentColor()
-        val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
-        val inactiveSurface = resolveInactiveSurface()
-        val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
+        val pal = currentPalette()
+        val accent = pal.accent
+        val activeIcon = pal.activeIcon
+        val inactiveSurface = pal.inactiveSurface
+        val primaryText = pal.primaryText
 
         val rm = bridge.getRingerModeIndex()
         val zen = bridge.isZenMuted()
@@ -875,7 +931,7 @@ class BentoQsView(
         autoBrightControls.forEach { (v, dr) ->
             val r = dpF(config.tileRadius).coerceAtMost(minOf(v.width.takeIf { it > 0 } ?: dp(68), v.height.takeIf { it > 0 } ?: dp(68)) / 2f)
             val bg = if (autoOn) accent else inactiveSurface
-            v.background = makeRipple(bg, r)
+            v.background = makeRipple(bg, r, if (autoOn) Color.TRANSPARENT else pal.glassStroke, pal.ripple)
             dr.iconTint = if (autoOn) activeIcon else primaryText
             dr.cutoutColor = bg
             dr.invalidateSelf()
@@ -885,7 +941,7 @@ class BentoQsView(
         volMuteControls.forEach { (v, dr) ->
             val r = dpF(config.tileRadius).coerceAtMost(minOf(v.width.takeIf { it > 0 } ?: dp(68), v.height.takeIf { it > 0 } ?: dp(68)) / 2f)
             val bg = if (muted) accent else inactiveSurface
-            v.background = makeRipple(bg, r)
+            v.background = makeRipple(bg, r, if (muted) Color.TRANSPARENT else pal.glassStroke, pal.ripple)
             dr.iconTint = if (muted) activeIcon else primaryText
             dr.cutoutColor = bg
             dr.invalidateSelf()
@@ -894,8 +950,8 @@ class BentoQsView(
 
     private val tmpLoc = IntArray(2)
 
-    private fun resolveTopPaddingPx(): Int {
-        val fallback = dp(config.outerPaddingTop)
+    private fun resolveTopPaddingPx(isLand: Boolean = isLandscapeView()): Int {
+        val fallback = if (isLand) dp(config.extraTopOffset.coerceAtLeast(8) + 22) else dp(config.outerPaddingTop)
         if (!config.autoClearHeader) return fallback
         var detectedBottom = 0
         runCatching {
@@ -906,13 +962,15 @@ class BentoQsView(
                 if (insetTop > 0) detectedBottom = maxOf(detectedBottom, insetTop)
             }
         }
-        runCatching {
-            val rv = rootView
-            if (rv is ViewGroup) {
-                getLocationOnScreen(tmpLoc)
-                val selfY = tmpLoc[1]
-                val hb = findHeaderBottom(rv, 0, selfY)
-                if (hb > detectedBottom) detectedBottom = hb
+        if (!isLand) {
+            runCatching {
+                val rv = rootView
+                if (rv is ViewGroup) {
+                    getLocationOnScreen(tmpLoc)
+                    val selfY = tmpLoc[1]
+                    val hb = findHeaderBottom(rv, 0, selfY)
+                    if (hb > detectedBottom) detectedBottom = hb
+                }
             }
         }
         val withExtra = if (detectedBottom > 0) detectedBottom + dp(config.extraTopOffset) else 0
@@ -954,17 +1012,21 @@ class BentoQsView(
     }
 
     private fun applyTileState(holder: TileHolder, state: TileUiState) {
-        val accent = resolveAccentColor()
-        val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
-        val inactiveSurface = resolveInactiveSurface()
-        val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
+        val pal = currentPalette()
+        val accent = pal.accent
+        val activeIcon = pal.activeIcon
+        val inactiveSurface = pal.inactiveSurface
+        val primaryText = pal.primaryText
 
         if (holder.badge != null) {
-            val badgeBg = if (state.active) accent else QsConfig.applyAlpha(Color.WHITE, 38)
-            holder.badge.background = makeRipple(badgeBg, holder.badgeSizePx / 2f)
+            holder.root.background = makeRipple(inactiveSurface, holder.cornerRadiusPx, pal.glassStroke, pal.ripple)
+            val badgeBg = if (state.active) accent else pal.inactiveBadge
+            holder.badge.background = makeRipple(badgeBg, holder.badgeSizePx / 2f, Color.TRANSPARENT, pal.ripple)
             holder.drawable.iconTint = if (state.active) activeIcon else primaryText
-            holder.drawable.cutoutColor = if (state.active) accent else Color.parseColor("#2A353B")
+            holder.drawable.cutoutColor = if (state.active) accent else pal.cutoutInactive
             holder.titleView?.text = state.label
+            holder.titleView?.setTextColor(primaryText)
+            holder.subtitleView?.setTextColor(pal.secondaryText)
             if (config.pillShowSubtitle && state.subtitle.isNotBlank() && (holder.rowSpan == 1 || holder.colSpan >= 2)) {
                 holder.subtitleView?.text = state.subtitle
                 holder.subtitleView?.visibility = View.VISIBLE
@@ -973,7 +1035,7 @@ class BentoQsView(
             }
         } else {
             val bgColor = if (state.active) accent else inactiveSurface
-            holder.root.background = makeRipple(bgColor, holder.cornerRadiusPx)
+            holder.root.background = makeRipple(bgColor, holder.cornerRadiusPx, if (state.active) Color.TRANSPARENT else pal.glassStroke, pal.ripple)
             holder.drawable.iconTint = if (state.active) activeIcon else primaryText
             holder.drawable.cutoutColor = bgColor
             holder.titleView?.text = state.label
@@ -999,10 +1061,21 @@ class BentoQsView(
         compactMedias.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art) }
     }
 
-    private fun makeRipple(color: Int, cornerRadius: Float): RippleDrawable {
-        val content = GradientDrawable().apply { setColor(color); this.cornerRadius = cornerRadius }
+    private fun makeRipple(
+        color: Int,
+        cornerRadius: Float,
+        strokeColor: Int = Color.TRANSPARENT,
+        rippleColor: Int = Color.argb(65, 255, 255, 255)
+    ): RippleDrawable {
+        val content = GradientDrawable().apply {
+            setColor(color)
+            this.cornerRadius = cornerRadius
+            if (strokeColor != Color.TRANSPARENT) {
+                setStroke(dp(1).coerceAtLeast(1), strokeColor)
+            }
+        }
         val mask = GradientDrawable().apply { setColor(Color.WHITE); this.cornerRadius = cornerRadius }
-        return RippleDrawable(ColorStateList.valueOf(Color.argb(65, 255, 255, 255)), content, mask)
+        return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
     }
 
     private fun formatToday(): String =

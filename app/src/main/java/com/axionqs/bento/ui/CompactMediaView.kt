@@ -38,6 +38,8 @@ class CompactMediaView(
     var primaryTextColor: Int = Color.parseColor("#F2F7FA")
         set(value) {
             field = value
+            val darkInk = com.axionqs.bento.config.QsConfig.isLightColor(value).not()
+            placeholderBadgeBg.setColor(if (darkInk) Color.argb(26, 17, 28, 34) else Color.argb(65, 255, 255, 255))
             titleView.setTextColor(value)
             artistView.setTextColor(Color.argb(185, Color.red(value), Color.green(value), Color.blue(value)))
             refreshIcons()

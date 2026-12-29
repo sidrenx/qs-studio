@@ -52,7 +52,11 @@ object SystemUiDialogs {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 setDimAmount(0.50f)
-                val w = (context.resources.displayMetrics.widthPixels * 0.90f).roundToInt()
+                val dm = context.resources.displayMetrics
+                val d = dm.density
+                val isLandscape = dm.widthPixels > dm.heightPixels
+                val maxW = ((if (isLandscape) 600f else 420f) * d).roundToInt()
+                val w = (dm.widthPixels * if (isLandscape) 0.72f else 0.90f).roundToInt().coerceAtMost(maxW)
                 setLayout(w, WindowManager.LayoutParams.WRAP_CONTENT)
             }
         }
@@ -158,15 +162,24 @@ object SystemUiDialogs {
             onStateChanged(on)
         }
 
+        val dark = com.axionqs.bento.config.QsConfig.isDarkUi(context)
+        val cardBg = Color.parseColor(if (dark) "#F5172228" else "#F7F4F8FB")
+        val cardStroke = Color.parseColor(if (dark) "#2B414D" else "#C6D4DF")
+        val fgColor = Color.parseColor(if (dark) "#F2F7FA" else "#111C22")
+        val subColor = Color.parseColor(if (dark) "#9FB4BF" else "#4C626E")
+        val chipBg = Color.parseColor(if (dark) "#22333D" else "#E0EAF1")
+        val inactiveBadgeBg = Color.parseColor(if (dark) "#253640" else "#DCE6EE")
+        val activeInk = if (com.axionqs.bento.config.QsConfig.isLightColor(accentColor)) Color.parseColor("#0E1A22") else Color.WHITE
+
         showDialogSafely(
             context = context,
             cardBuilder = { dialog ->
                 val card = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#F5172228"))
+                        setColor(cardBg)
                         cornerRadius = dpF(28)
-                        setStroke(dp(1), Color.parseColor("#2B414D"))
+                        setStroke(dp(1), cardStroke)
                     }
                     setPadding(dp(20), dp(18), dp(20), dp(16))
                 }
@@ -178,7 +191,7 @@ object SystemUiDialogs {
                 }
                 val iconBadge = FrameLayout(context).apply {
                     background = GradientDrawable().apply {
-                        setColor(if (isOn) accentColor else Color.parseColor("#253640"))
+                        setColor(if (isOn) accentColor else inactiveBadgeBg)
                         cornerRadius = 999f
                     }
                 }
@@ -186,9 +199,9 @@ object SystemUiDialogs {
                     setImageDrawable(BentoIconDrawable.forContext(
                         context,
                         BentoIcon.FLASHLIGHT,
-                        if (isOn) Color.parseColor("#0E1A22") else Color.WHITE
+                        if (isOn) activeInk else fgColor
                     ).apply {
-                        cutoutColor = if (isOn) accentColor else Color.parseColor("#253640")
+                        cutoutColor = if (isOn) accentColor else inactiveBadgeBg
                     })
                 }
                 iconBadge.addView(iconView, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
@@ -200,13 +213,13 @@ object SystemUiDialogs {
                 }
                 titleCol.addView(TextView(context).apply {
                     text = "Torch"
-                    setTextColor(Color.parseColor("#F2F7FA"))
+                    setTextColor(fgColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
                 })
                 val pct = if (maxLevel > 1) "${((currentLevel / maxLevel.toFloat()) * 100f).roundToInt()}%" else if (isOn) "On" else "Off"
                 val subTv = TextView(context).apply {
                     text = if (maxLevel > 1) "Brightness · $pct" else "Status · $pct"
-                    setTextColor(Color.parseColor("#9FB4BF"))
+                    setTextColor(subColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 }
                 titleCol.addView(subTv)
@@ -214,7 +227,7 @@ object SystemUiDialogs {
 
                 val presetChips = mutableListOf<Pair<Int, Button>>()
                 fun syncUi() {
-                    val badgeBg = if (isOn) accentColor else Color.parseColor("#253640")
+                    val badgeBg = if (isOn) accentColor else inactiveBadgeBg
                     iconBadge.background = GradientDrawable().apply {
                         setColor(badgeBg)
                         cornerRadius = 999f
@@ -222,7 +235,7 @@ object SystemUiDialogs {
                     iconView.setImageDrawable(BentoIconDrawable.forContext(
                         context,
                         BentoIcon.FLASHLIGHT,
-                        if (isOn) Color.parseColor("#0E1A22") else Color.WHITE
+                        if (isOn) activeInk else fgColor
                     ).apply { cutoutColor = badgeBg })
                     val p = if (maxLevel > 1) "${((currentLevel / maxLevel.toFloat()) * 100f).roundToInt()}%" else if (isOn) "On" else "Off"
                     subTv.text = if (maxLevel > 1) {
@@ -233,10 +246,10 @@ object SystemUiDialogs {
                     presetChips.forEach { (lv, btn) ->
                         val active = isOn && currentLevel == lv
                         btn.background = GradientDrawable().apply {
-                            setColor(if (active) accentColor else Color.parseColor("#22333D"))
+                            setColor(if (active) accentColor else chipBg)
                             cornerRadius = dpF(999)
                         }
-                        btn.setTextColor(Color.parseColor(if (active) "#0E1A22" else "#E6F1F7"))
+                        btn.setTextColor(if (active) activeInk else fgColor)
                     }
                 }
 
@@ -294,7 +307,7 @@ object SystemUiDialogs {
                     }
                     listOf(25, 50, 75, 100).forEachIndexed { idx, p ->
                         val targetLv = ((p / 100f) * maxLevel).roundToInt().coerceIn(1, maxLevel)
-                        val chip = makePill(context, "$p%", Color.parseColor("#22333D"), Color.parseColor("#E6F1F7"), dpF(999), hapticsEnabled) {
+                        val chip = makePill(context, "$p%", chipBg, fgColor, dpF(999), hapticsEnabled) {
                             if (hapticsEnabled) BentoMotion.performHaptic(it, BentoMotion.HapticKind.TAP)
                             seek.progress = (targetLv - 1).coerceIn(0, maxLevel - 1)
                             applyTorch(true, targetLv)
@@ -310,7 +323,7 @@ object SystemUiDialogs {
                 } else {
                     card.addView(TextView(context).apply {
                         text = "Hardware camera HAL reports fixed single-level brightness on this device. Use the switch above to toggle Torch."
-                        setTextColor(Color.parseColor("#8FA4B0"))
+                        setTextColor(subColor)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                         setPadding(0, dp(14), 0, dp(14))
                     })
@@ -323,7 +336,7 @@ object SystemUiDialogs {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.END
                 }
-                footer.addView(makePill(context, "Done", accentColor, Color.parseColor("#0E1A22"), dpF(999), hapticsEnabled) {
+                footer.addView(makePill(context, "Done", accentColor, activeInk, dpF(999), hapticsEnabled) {
                     dialog.dismiss()
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)))
                 card.addView(footer)
@@ -370,15 +383,29 @@ object SystemUiDialogs {
             }.getOrDefault("On")
         }
 
+        val dark = com.axionqs.bento.config.QsConfig.isDarkUi(context)
+        val dm = context.resources.displayMetrics
+        val listMaxH = if (dm.widthPixels > dm.heightPixels) {
+            (dm.heightPixels * 0.36f).roundToInt().coerceIn(dp(110), dp(170))
+        } else dp(235)
+        val cardBg = Color.parseColor(if (dark) "#F5172228" else "#F7F4F8FB")
+        val cardStroke = Color.parseColor(if (dark) "#2B414D" else "#C6D4DF")
+        val fgColor = Color.parseColor(if (dark) "#F2F7FA" else "#111C22")
+        val subColor = Color.parseColor(if (dark) "#9FB4BF" else "#4C626E")
+        val rowBg = Color.parseColor(if (dark) "#1E2C34" else "#E6EEF4")
+        val chipBg = Color.parseColor(if (dark) "#22333D" else "#DDE7EF")
+        val inactiveBadgeBg = Color.parseColor(if (dark) "#253640" else "#DCE6EE")
+        val activeInk = if (com.axionqs.bento.config.QsConfig.isLightColor(accentColor)) Color.parseColor("#0E1A22") else Color.WHITE
+
         showDialogSafely(
             context = context,
             cardBuilder = { dialog ->
                 val card = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#F5172228"))
+                        setColor(cardBg)
                         cornerRadius = dpF(28)
-                        setStroke(dp(1), Color.parseColor("#2B414D"))
+                        setStroke(dp(1), cardStroke)
                     }
                     setPadding(dp(18), dp(18), dp(18), dp(14))
                 }
@@ -393,14 +420,14 @@ object SystemUiDialogs {
                 }
                 val iconBadge = FrameLayout(context).apply {
                     background = GradientDrawable().apply {
-                        setColor(if (enabled) accentColor else Color.parseColor("#253640"))
+                        setColor(if (enabled) accentColor else inactiveBadgeBg)
                         cornerRadius = 999f
                     }
                 }
                 val iconView = ImageView(context).apply {
                     setImageDrawable(BentoIconDrawable.forContext(
                         context, BentoIcon.WIFI,
-                        if (enabled) Color.parseColor("#0E1A22") else Color.WHITE
+                        if (enabled) activeInk else fgColor
                     ))
                 }
                 iconBadge.addView(iconView, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
@@ -412,12 +439,12 @@ object SystemUiDialogs {
                 }
                 titleCol.addView(TextView(context).apply {
                     text = "Wi-Fi"
-                    setTextColor(Color.parseColor("#F2F7FA"))
+                    setTextColor(fgColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
                 })
                 val statusTv = TextView(context).apply {
                     text = readConnectedDetails()
-                    setTextColor(Color.parseColor("#9FB4BF"))
+                    setTextColor(subColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
@@ -430,7 +457,7 @@ object SystemUiDialogs {
                     isVerticalScrollBarEnabled = true
                 }
                 scroll.addView(listContainer)
-                val scrollLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(235)).apply {
+                val scrollLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, listMaxH).apply {
                     bottomMargin = dp(10)
                 }
 
@@ -441,7 +468,7 @@ object SystemUiDialogs {
                         scroll.layoutParams = scrollLp
                         listContainer.addView(TextView(context).apply {
                             text = "Turn on Wi-Fi to see nearby networks"
-                            setTextColor(Color.parseColor("#8FA4B0"))
+                            setTextColor(subColor)
                             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                             setPadding(dp(6), dp(14), dp(6), dp(14))
                             gravity = Gravity.CENTER
@@ -449,7 +476,7 @@ object SystemUiDialogs {
                         return
                     }
 
-                    scrollLp.height = dp(235)
+                    scrollLp.height = listMaxH
                     scroll.layoutParams = scrollLp
 
                     val curSsid = readConnectedSsid()
@@ -458,9 +485,9 @@ object SystemUiDialogs {
                             orientation = LinearLayout.HORIZONTAL
                             gravity = Gravity.CENTER_VERTICAL
                             background = GradientDrawable().apply {
-                                setColor(Color.argb(46, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                                setColor(Color.argb(if (dark) 46 else 32, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
                                 cornerRadius = dpF(18)
-                                setStroke(dp(1), Color.argb(95, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                                setStroke(dp(1), Color.argb(if (dark) 95 else 110, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
                             }
                             setPadding(dp(12), dp(10), dp(12), dp(10))
                             setOnClickListener {
@@ -474,7 +501,7 @@ object SystemUiDialogs {
                         val cols = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
                         cols.addView(TextView(context).apply {
                             text = curSsid
-                            setTextColor(Color.parseColor("#F2F7FA"))
+                            setTextColor(fgColor)
                             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                             maxLines = 1
                             ellipsize = TextUtils.TruncateAt.END
@@ -510,14 +537,14 @@ object SystemUiDialogs {
                     if (scans.isNotEmpty()) {
                         listContainer.addView(TextView(context).apply {
                             text = "Available networks"
-                            setTextColor(Color.parseColor("#8FA4B0"))
+                            setTextColor(subColor)
                             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                             setPadding(dp(6), dp(2), dp(6), dp(6))
                         })
                     } else if (curSsid.isNullOrBlank()) {
                         listContainer.addView(TextView(context).apply {
                             text = "Scanning for Wi-Fi networks…"
-                            setTextColor(Color.parseColor("#8FA4B0"))
+                            setTextColor(subColor)
                             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                             setPadding(dp(6), dp(14), dp(6), dp(14))
                             gravity = Gravity.CENTER
@@ -545,7 +572,7 @@ object SystemUiDialogs {
                             orientation = LinearLayout.HORIZONTAL
                             gravity = Gravity.CENTER_VERTICAL
                             background = GradientDrawable().apply {
-                                setColor(Color.parseColor("#1E2C34"))
+                                setColor(rowBg)
                                 cornerRadius = dpF(16)
                             }
                             setPadding(dp(12), dp(9), dp(12), dp(9))
@@ -567,19 +594,19 @@ object SystemUiDialogs {
                             }
                         }
                         row.addView(ImageView(context).apply {
-                            setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.WIFI, Color.parseColor("#DCEBF2")))
+                            setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.WIFI, fgColor))
                         }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) })
                         val cols = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
                         cols.addView(TextView(context).apply {
                             text = ssid
-                            setTextColor(Color.parseColor("#F2F7FA"))
+                            setTextColor(fgColor)
                             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                             maxLines = 1
                             ellipsize = TextUtils.TruncateAt.END
                         })
                         cols.addView(TextView(context).apply {
                             text = "$sigLabel · $secType"
-                            setTextColor(Color.parseColor("#8FA4B0"))
+                            setTextColor(subColor)
                             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                         })
                         row.addView(cols, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -599,12 +626,12 @@ object SystemUiDialogs {
                             wm?.setWifiEnabled(checked)
                         }
                         iconBadge.background = GradientDrawable().apply {
-                            setColor(if (checked) accentColor else Color.parseColor("#253640"))
+                            setColor(if (checked) accentColor else inactiveBadgeBg)
                             cornerRadius = 999f
                         }
                         iconView.setImageDrawable(BentoIconDrawable.forContext(
                             context, BentoIcon.WIFI,
-                            if (checked) Color.parseColor("#0E1A22") else Color.WHITE
+                            if (checked) activeInk else fgColor
                         ))
                         statusTv.text = if (checked) "Turning on…" else "Off"
                         populateNetworks()
@@ -627,12 +654,12 @@ object SystemUiDialogs {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                 }
-                footer.addView(makePill(context, "See all", Color.parseColor("#22333D"), Color.parseColor("#DCEBF2"), dpF(999), hapticsEnabled) {
+                footer.addView(makePill(context, "See all", chipBg, fgColor, dpF(999), hapticsEnabled) {
                     dialog.dismiss()
                     onOpenWifiSettings()
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)))
                 footer.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-                footer.addView(makePill(context, "Done", accentColor, Color.parseColor("#0E1A22"), dpF(999), hapticsEnabled) {
+                footer.addView(makePill(context, "Done", accentColor, activeInk, dpF(999), hapticsEnabled) {
                     dialog.dismiss()
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)))
                 card.addView(footer)

@@ -57,13 +57,41 @@ class BentoQqsBarView(
     private val volMuteControls = mutableListOf<Pair<View, BentoIconDrawable>>()
 
     private var lastWidthPx = -1
+    private var lastOrientation = -1
+    private var lastUiNightMask = -1
     private var lastConfigJson = ""
     private var lastPackedHeightPx = 0
     private var cachedGridHeightPx = -1
     private var cachedGridConfigKey = ""
 
+    private fun currentNightMask(): Int =
+        resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+
+    private fun isLandscapeView(widthPx: Int = width): Boolean {
+        val dm = resources.displayMetrics
+        val w = if (widthPx > 0) widthPx else dm.widthPixels
+        val h = if (height > 0) height else dm.heightPixels
+        return resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE || w > h
+    }
+
+    private fun horizontalInsets(): Pair<Int, Int> = runCatching {
+        val wi = rootWindowInsets ?: return@runCatching 0 to 0
+        val ins = wi.getInsets(
+            android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()
+        )
+        ins.left to ins.right
+    }.getOrDefault(0 to 0)
+
+    private fun currentPalette() = config.resolvePalette(context)
+
     init {
         setBackgroundColor(Color.TRANSPARENT)
+        lastOrientation = resources.configuration.orientation
+        lastUiNightMask = currentNightMask()
+        setOnApplyWindowInsetsListener { _, insets ->
+            post { refreshAll() }
+            insets
+        }
     }
 
     fun updateConfig(newConfig: QsConfig, forceRebuild: Boolean = false) {
@@ -71,28 +99,44 @@ class BentoQqsBarView(
         if (!forceRebuild && json == lastConfigJson) return
         config = newConfig
         lastConfigJson = json
+        lastOrientation = resources.configuration.orientation
+        lastUiNightMask = currentNightMask()
         cachedGridHeightPx = -1
         val w = if (width > 0) width else resources.displayMetrics.widthPixels
-        if (w > 0) rebuild(w)
+        if (w > 0) rebuildSafe(w)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w > 0 && w != lastWidthPx) {
+        val curOrient = resources.configuration.orientation
+        val curNight = currentNightMask()
+        if (w > 0 && (w != lastWidthPx || curOrient != lastOrientation || curNight != lastUiNightMask)) {
             lastWidthPx = w
-            rebuild(w)
+            lastOrientation = curOrient
+            lastUiNightMask = curNight
+            cachedGridHeightPx = -1
+            rebuildSafe(w)
         }
     }
 
-    private fun resolveAccent(): Int {
-        if (config.useMonetAccent) {
-            runCatching { return context.getColor(android.R.color.system_accent1_200) }
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration?) {
+        super.onConfigurationChanged(newConfig)
+        lastWidthPx = -1
+        cachedGridHeightPx = -1
+        post {
+            val w = if (width > 0) width else resources.displayMetrics.widthPixels
+            if (w > 0) {
+                lastWidthPx = w
+                lastOrientation = resources.configuration.orientation
+                lastUiNightMask = currentNightMask()
+                rebuildSafe(w)
+            }
         }
-        return QsConfig.parseColorSafe(config.accentColor, Color.parseColor("#B7DEFA"))
     }
 
-    private fun resolveInactiveSurface(): Int =
-        QsConfig.resolveGlassSurface(context, config.inactiveSurfaceColor, config.tileBgAlpha, config.useAxionGlassTint)
+    private fun rebuildSafe(totalW: Int) {
+        runCatching { rebuild(totalW) }
+    }
 
     private fun openExpandedMediaPopup(accent: Int, activeIcon: Int) {
         SystemUiDialogs.showExpandedMediaDialog(
@@ -135,29 +179,30 @@ class BentoQqsBarView(
         autoBrightControls.clear()
         volMuteControls.clear()
 
-        val padH = dp(config.outerPaddingH)
-        val padTop = resolveQqsTopPaddingPx()
-        setPadding(padH, padTop, padH, dp(10))
+        val pal = currentPalette()
+        val isLand = isLandscapeView(totalW)
+        val (insetL, insetR) = horizontalInsets()
+        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(18) else config.outerPaddingH)
+        val padL = padH + insetL
+        val padR = padH + insetR
+        val padTop = resolveQqsTopPaddingPx(isLand)
+        setPadding(padL, padTop, padR, dp(8))
 
-        val gapH = dp(config.gapH)
-        val gapV = dp(config.gapV)
-        val cols = config.columns.coerceIn(3, 5)
-        val usableW = (totalW - padH * 2).coerceAtLeast(dp(220))
+        val gapH = dp(if (isLand) config.gapH.coerceAtMost(12) else config.gapH)
+        val gapV = dp(if (isLand) config.gapV.coerceAtMost(10) else config.gapV)
+        val cols = config.effectiveColumns(isLand)
+        val usableW = (totalW - padL - padR).coerceAtLeast(dp(220))
         val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).roundToInt()
-        val rowUnitH = dp(config.pillHeight) // crisp compact unit height matching pills
-        val extraIconRowH = dp(config.qqsTileHeight)
+        val rowUnitH = if (isLand) dp(config.pillHeight.coerceAtMost(58)) else dp(config.pillHeight)
+        val extraIconRowH = if (isLand) dp(config.qqsTileHeight.coerceAtMost(54)) else dp(config.qqsTileHeight)
 
-        val accent = resolveAccent()
-        val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
-        val surfaceBase = QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1A2328"))
-        val inactiveSurface = resolveInactiveSurface()
-        val mediaSurface = if (config.useAxionGlassTint) inactiveSurface else QsConfig.applyAlpha(surfaceBase, config.mediaBgAlpha)
-        val sliderTrack = if (config.useAxionGlassTint && config.sliderStyle == 1) inactiveSurface else QsConfig.applyAlpha(
-            QsConfig.parseColorSafe(config.sliderTrackColor, Color.parseColor("#10171B")),
-            config.sliderTrackAlpha
-        )
-        val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
-        val secondaryText = QsConfig.parseColorSafe(config.secondaryTextColor, Color.parseColor("#A9BBC4"))
+        val accent = pal.accent
+        val activeIcon = pal.activeIcon
+        val inactiveSurface = pal.inactiveSurface
+        val mediaSurface = pal.mediaSurface
+        val sliderTrack = pal.sliderTrack
+        val primaryText = pal.primaryText
+        val secondaryText = pal.secondaryText
 
         val packed = BentoGridPacker.pack(resolvedQqsItems(cols), cols)
         val rowHeights = IntArray(packed.totalRows) { r ->
@@ -418,8 +463,8 @@ class BentoQqsBarView(
         return root
     }
 
-    private fun resolveQqsTopPaddingPx(): Int {
-        val fallback = dp(config.qqsTopPadding)
+    private fun resolveQqsTopPaddingPx(isLand: Boolean = isLandscapeView()): Int {
+        val fallback = if (isLand) dp(24) else dp(config.qqsTopPadding)
         val insetTop = runCatching {
             rootWindowInsets?.getInsets(
                 android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()
@@ -429,15 +474,16 @@ class BentoQqsBarView(
     }
 
     fun getDesiredBottomPx(): Int {
-        val padTop = resolveQqsTopPaddingPx()
-        val key = "${config.qqsLayoutJson}|${config.columns}|${config.pillHeight}|${config.gapV}|${config.qqsShowIconRow}|${config.qqsTileHeight}"
+        val isLand = isLandscapeView()
+        val padTop = resolveQqsTopPaddingPx(isLand)
+        val cols = config.effectiveColumns(isLand)
+        val key = "${config.qqsLayoutJson}|$cols|${config.pillHeight}|${config.gapV}|${config.qqsShowIconRow}|${config.qqsTileHeight}|$isLand"
         val gridH = if (cachedGridHeightPx >= 0 && cachedGridConfigKey == key) {
             cachedGridHeightPx
         } else {
-            val cols = config.columns.coerceIn(3, 5)
-            val gapV = dp(config.gapV)
-            val rowUnitH = dp(config.pillHeight)
-            val extraIconRowH = dp(config.qqsTileHeight)
+            val gapV = dp(if (isLand) config.gapV.coerceAtMost(10) else config.gapV)
+            val rowUnitH = if (isLand) dp(config.pillHeight.coerceAtMost(58)) else dp(config.pillHeight)
+            val extraIconRowH = if (isLand) dp(config.qqsTileHeight.coerceAtMost(54)) else dp(config.qqsTileHeight)
             val packed = BentoGridPacker.pack(resolvedQqsItems(cols), cols)
             var cursorY = 0
             for (r in 0 until packed.totalRows) {
@@ -450,25 +496,49 @@ class BentoQqsBarView(
             cursorY
         }
         val computed = padTop + gridH + dp(config.qqsBottomGap)
-        return if (measuredHeight > dp(100) && visibility == View.VISIBLE) maxOf(measuredHeight - dp(10) + dp(config.qqsBottomGap), computed) else computed
+        return if (measuredHeight > dp(100) && visibility == View.VISIBLE) maxOf(measuredHeight - dp(8) + dp(config.qqsBottomGap), computed) else computed
     }
 
     fun refreshAll() {
-        val targetTop = resolveQqsTopPaddingPx()
-        if (paddingTop != targetTop) setPadding(paddingLeft, targetTop, paddingRight, paddingBottom)
-        val accent = resolveAccent()
-        val activeIcon = QsConfig.parseColorSafe(config.activeIconColor, Color.parseColor("#0E1A22"))
-        val inactiveSurface = resolveInactiveSurface()
-        val primaryText = QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
+        val curOrient = resources.configuration.orientation
+        val curNight = currentNightMask()
+        if (curOrient != lastOrientation || curNight != lastUiNightMask) {
+            val w = if (width > 0) width else resources.displayMetrics.widthPixels
+            if (w > 0) {
+                lastWidthPx = w
+                lastOrientation = curOrient
+                lastUiNightMask = curNight
+                cachedGridHeightPx = -1
+                rebuildSafe(w)
+                return
+            }
+        }
+        val isLand = isLandscapeView()
+        val (insetL, insetR) = horizontalInsets()
+        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(18) else config.outerPaddingH)
+        val padL = padH + insetL
+        val padR = padH + insetR
+        val targetTop = resolveQqsTopPaddingPx(isLand)
+        if (paddingTop != targetTop || paddingLeft != padL || paddingRight != padR) {
+            setPadding(padL, targetTop, padR, paddingBottom)
+        }
+        val pal = currentPalette()
+        val accent = pal.accent
+        val activeIcon = pal.activeIcon
+        val inactiveSurface = pal.inactiveSurface
+        val primaryText = pal.primaryText
 
         holders.forEach { h ->
             val state: TileUiState = bridge.readTileState(h.spec)
             if (h.badge != null) {
-                val badgeBg = if (state.active) accent else QsConfig.applyAlpha(Color.WHITE, 38)
-                h.badge.background = makeRipple(badgeBg, h.badgeSizePx / 2f)
+                h.root.background = makeRipple(inactiveSurface, h.cornerRadiusPx, pal.glassStroke, pal.ripple)
+                val badgeBg = if (state.active) accent else pal.inactiveBadge
+                h.badge.background = makeRipple(badgeBg, h.badgeSizePx / 2f, Color.TRANSPARENT, pal.ripple)
                 h.drawable.iconTint = if (state.active) activeIcon else primaryText
-                h.drawable.cutoutColor = if (state.active) accent else Color.parseColor("#2A353B")
+                h.drawable.cutoutColor = if (state.active) accent else pal.cutoutInactive
                 h.titleView?.text = state.label
+                h.titleView?.setTextColor(primaryText)
+                h.subtitleView?.setTextColor(pal.secondaryText)
                 if (!h.isVertical && config.pillShowSubtitle && state.subtitle.isNotBlank()) {
                     h.subtitleView?.text = state.subtitle
                     h.subtitleView?.visibility = View.VISIBLE
@@ -477,7 +547,7 @@ class BentoQqsBarView(
                 }
             } else {
                 val bgColor = if (state.active) accent else inactiveSurface
-                h.root.background = makeRipple(bgColor, h.cornerRadiusPx)
+                h.root.background = makeRipple(bgColor, h.cornerRadiusPx, if (state.active) Color.TRANSPARENT else pal.glassStroke, pal.ripple)
                 h.drawable.iconTint = if (state.active) activeIcon else primaryText
                 h.drawable.cutoutColor = bgColor
             }
@@ -490,7 +560,7 @@ class BentoQqsBarView(
         autoBrightControls.forEach { (v, dr) ->
             val r = dpF(config.tileRadius).coerceAtMost(minOf(v.width.takeIf { it > 0 } ?: dp(68), v.height.takeIf { it > 0 } ?: dp(68)) / 2f)
             val bg = if (autoOn) accent else inactiveSurface
-            v.background = makeRipple(bg, r)
+            v.background = makeRipple(bg, r, if (autoOn) Color.TRANSPARENT else pal.glassStroke, pal.ripple)
             dr.iconTint = if (autoOn) activeIcon else primaryText
             dr.cutoutColor = bg
             dr.invalidateSelf()
@@ -499,7 +569,7 @@ class BentoQqsBarView(
         volMuteControls.forEach { (v, dr) ->
             val r = dpF(config.tileRadius).coerceAtMost(minOf(v.width.takeIf { it > 0 } ?: dp(68), v.height.takeIf { it > 0 } ?: dp(68)) / 2f)
             val bg = if (muted) accent else inactiveSurface
-            v.background = makeRipple(bg, r)
+            v.background = makeRipple(bg, r, if (muted) Color.TRANSPARENT else pal.glassStroke, pal.ripple)
             dr.iconTint = if (muted) activeIcon else primaryText
             dr.cutoutColor = bg
             dr.invalidateSelf()
@@ -521,9 +591,20 @@ class BentoQqsBarView(
         compactMedias.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art) }
     }
 
-    private fun makeRipple(color: Int, cornerRadius: Float): RippleDrawable {
-        val content = GradientDrawable().apply { setColor(color); this.cornerRadius = cornerRadius }
+    private fun makeRipple(
+        color: Int,
+        cornerRadius: Float,
+        strokeColor: Int = Color.TRANSPARENT,
+        rippleColor: Int = Color.argb(65, 255, 255, 255)
+    ): RippleDrawable {
+        val content = GradientDrawable().apply {
+            setColor(color)
+            this.cornerRadius = cornerRadius
+            if (strokeColor != Color.TRANSPARENT) {
+                setStroke(dp(1).coerceAtLeast(1), strokeColor)
+            }
+        }
         val mask = GradientDrawable().apply { setColor(Color.WHITE); this.cornerRadius = cornerRadius }
-        return RippleDrawable(ColorStateList.valueOf(Color.argb(65, 255, 255, 255)), content, mask)
+        return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
     }
 }

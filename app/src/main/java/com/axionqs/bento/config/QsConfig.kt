@@ -21,6 +21,7 @@ data class QsConfig(
 
     // Grid & Panel
     val columns: Int = 4,
+    val landscapeColumns: Int = 0,    // 0 = Auto responsive (2x portrait, clamped 6..8), or 6..8
     val outerPaddingH: Int = 22,      // dp (matches AxionOS 2.8 breathing room)
     val outerPaddingTop: Int = 108,   // dp (fallback clearance below ShadeHeader on double swipe)
     val autoClearHeader: Boolean = true,
@@ -28,8 +29,10 @@ data class QsConfig(
     val outerPaddingBottom: Int = 28, // dp
     val gapH: Int = 16,               // dp
     val gapV: Int = 15,               // dp
-    val panelTranslucentMode: Boolean = true, // let PixelOS 17 live blur show through (caps alpha <= 90)
-    val panelTintAlpha: Int = 48,     // 0..255 (0 = pure transparent blur)
+    val themeMode: Int = 0,           // 0 = Auto (Follow System), 1 = Dark, 2 = Light
+    val panelTranslucentMode: Boolean = true, // let PixelOS 17 live blur show through
+    val transparencyIntensity: Int = 55, // 0..100% (0 = Solid, 55 = Frosted Glass, 100 = Ultra Clear)
+    val panelTintAlpha: Int = 48,     // 0..255 base scrim tint ceiling
     val panelTintColor: String = "#0C181D",
 
     // Header
@@ -113,6 +116,7 @@ data class QsConfig(
         put("qqsRowCount", qqsRowCount)
 
         put("columns", columns)
+        put("landscapeColumns", landscapeColumns)
         put("outerPaddingH", outerPaddingH)
         put("outerPaddingTop", outerPaddingTop)
         put("autoClearHeader", autoClearHeader)
@@ -120,7 +124,9 @@ data class QsConfig(
         put("outerPaddingBottom", outerPaddingBottom)
         put("gapH", gapH)
         put("gapV", gapV)
+        put("themeMode", themeMode)
         put("panelTranslucentMode", panelTranslucentMode)
+        put("transparencyIntensity", transparencyIntensity)
         put("panelTintAlpha", panelTintAlpha)
         put("panelTintColor", panelTintColor)
 
@@ -192,9 +198,41 @@ data class QsConfig(
         return if (decoded.isNotEmpty()) decoded else BentoItem.defaultQqsLayout()
     }
 
-    /** Caps panel scrim alpha to <=90 in translucent glass mode so live ROM blur always shines through. */
-    fun effectivePanelAlpha(): Int =
-        if (panelTranslucentMode) panelTintAlpha.coerceIn(0, 90) else panelTintAlpha.coerceIn(0, 255)
+    /** Responsive column count: portrait uses columns (3..5); landscape uses auto 2x (clamped 6..8) or override. */
+    fun effectiveColumns(isLandscape: Boolean): Int {
+        val base = columns.coerceIn(3, 5)
+        if (!isLandscape) return base
+        return if (landscapeColumns in 6..8) landscapeColumns else (base * 2).coerceIn(6, 8)
+    }
+
+    /** Resolves dark/light mode honoring user themeMode (0=Auto System, 1=Dark, 2=Light). */
+    fun isDarkResolved(context: android.content.Context): Boolean = when (themeMode) {
+        1 -> true
+        2 -> false
+        else -> isDarkUi(context)
+    }
+
+    /** 0..100% transparency intensity -> panel scrim alpha. 100% = fully clear (0), 0% = opaque ceiling. */
+    fun effectivePanelAlpha(): Int {
+        if (!panelTranslucentMode) return panelTintAlpha.coerceIn(0, 255)
+        val t = transparencyIntensity.coerceIn(0, 100) / 100f
+        // When user sets transparencyIntensity high (e.g. 85-100%), panel scrim fades down cleanly to 0
+        val cap = ((1f - t) * 210f).toInt().coerceIn(0, 210)
+        return minOf(panelTintAlpha.coerceIn(0, 255), cap).let {
+            if (t >= 0.90f) 0 else if (panelTintAlpha == 0) 0 else cap.coerceAtMost(96)
+        }
+    }
+
+    /** Scales a surface's opacity cleanly from transparencyIntensity (0%=solid 255, 55%=~145, 100%=~58). */
+    fun effectiveSurfaceAlpha(baseAlpha: Int): Int {
+        if (!panelTranslucentMode) return baseAlpha.coerceIn(40, 255)
+        val t = transparencyIntensity.coerceIn(0, 100) / 100f
+        val target = (250f - t * 192f).toInt().coerceIn(54, 255)
+        return target
+    }
+
+    fun resolvePalette(context: android.content.Context): QsPalette =
+        QsPalette.resolve(context, this)
 
     companion object {
         const val PREFS_NAME = "axion_qs_bento_prefs"
@@ -225,6 +263,7 @@ data class QsConfig(
                     qqsRowCount = j.optInt("qqsRowCount", d.qqsRowCount).coerceIn(1, 2),
 
                     columns = j.optInt("columns", d.columns).coerceIn(3, 5),
+                    landscapeColumns = j.optInt("landscapeColumns", d.landscapeColumns).let { if (it == 0) 0 else it.coerceIn(6, 8) },
                     outerPaddingH = j.optInt("outerPaddingH", d.outerPaddingH).coerceIn(4, 36),
                     outerPaddingTop = j.optInt("outerPaddingTop", d.outerPaddingTop).coerceIn(0, 180),
                     autoClearHeader = j.optBoolean("autoClearHeader", d.autoClearHeader),
@@ -232,7 +271,9 @@ data class QsConfig(
                     outerPaddingBottom = j.optInt("outerPaddingBottom", d.outerPaddingBottom).coerceIn(0, 80),
                     gapH = j.optInt("gapH", d.gapH).coerceIn(4, 28),
                     gapV = j.optInt("gapV", d.gapV).coerceIn(4, 28),
+                    themeMode = j.optInt("themeMode", d.themeMode).coerceIn(0, 2),
                     panelTranslucentMode = j.optBoolean("panelTranslucentMode", d.panelTranslucentMode),
+                    transparencyIntensity = j.optInt("transparencyIntensity", d.transparencyIntensity).coerceIn(0, 100),
                     panelTintAlpha = j.optInt("panelTintAlpha", d.panelTintAlpha).coerceIn(0, 255),
                     panelTintColor = validHex(j.optString("panelTintColor", d.panelTintColor), d.panelTintColor),
 
@@ -319,15 +360,30 @@ data class QsConfig(
             return mode != android.content.res.Configuration.UI_MODE_NIGHT_NO
         }
 
+        fun isLightColor(color: Int): Boolean {
+            val r = Color.red(color) / 255.0
+            val g = Color.green(color) / 255.0
+            val b = Color.blue(color) / 255.0
+            val lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            return lum > 0.56
+        }
+
         /**
-         * Resolves AxionOS 2.8 surfaceEffect1 (lStar 6/98 @ 52% alpha when blur ON)
+         * Resolves AxionOS 2.8 surfaceEffect1 (lStar 6/98 @ transparencyIntensity when blur ON)
          * or system_accent2_800/50 fallback when blur is OFF.
          */
-        fun resolveGlassSurface(context: android.content.Context, fallbackHex: String, fallbackAlpha: Int, useAxionGlass: Boolean): Int {
+        fun resolveGlassSurface(
+            context: android.content.Context,
+            fallbackHex: String,
+            fallbackAlpha: Int,
+            useAxionGlass: Boolean,
+            darkOverride: Boolean? = null
+        ): Int {
+            val dark = darkOverride ?: isDarkUi(context)
             if (!useAxionGlass) {
-                return applyAlpha(parseColorSafe(fallbackHex, Color.parseColor("#1A2328")), fallbackAlpha)
+                val base = if (dark) parseColorSafe(fallbackHex, Color.parseColor("#1A2328")) else Color.parseColor("#FFFFFF")
+                return applyAlpha(base, fallbackAlpha)
             }
-            val dark = isDarkUi(context)
             val blurOn = isWindowBlurEnabled(context)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                 val color = runCatching {
@@ -338,15 +394,17 @@ data class QsConfig(
                     }
                 }.getOrNull()
                 if (color != null) {
-                    return applyAlpha(color, if (blurOn) 0x80 else 225)
+                    return applyAlpha(color, if (blurOn) fallbackAlpha.coerceIn(54, 210) else fallbackAlpha.coerceAtLeast(200))
                 }
             }
             return if (blurOn) {
-                applyAlpha(Color.parseColor(if (dark) "#0E1113" else "#F7F9FA"), 0x80)
+                applyAlpha(Color.parseColor(if (dark) "#0E1113" else "#F7F9FA"), fallbackAlpha.coerceIn(54, 210))
             } else {
-                applyAlpha(Color.parseColor(if (dark) "#23323B" else "#E6EEF2"), 225)
+                applyAlpha(Color.parseColor(if (dark) "#23323B" else "#E6EEF2"), fallbackAlpha.coerceAtLeast(200))
             }
         }
+
+        val themeModeNames: List<String> = listOf("Auto", "Dark", "Light")
 
         val mediaStyleNames: List<String> = listOf(
             "Pixel Squiggly",
@@ -364,7 +422,7 @@ data class QsConfig(
 
         val presets: List<Pair<String, QsConfig>> = listOf(
             "PixelOS 17 Glass" to QsConfig(
-                panelTranslucentMode = true, panelTintAlpha = 0,
+                panelTranslucentMode = true, transparencyIntensity = 68, panelTintAlpha = 24,
                 outerPaddingH = 18, gapH = 14, gapV = 14,
                 headerBtnSize = 36, headerBtnRadius = 999,
                 mediaHeight = 166, mediaRadius = 28, mediaPadding = 16, mediaBgAlpha = 140,
@@ -375,7 +433,7 @@ data class QsConfig(
                 qqsTileHeight = 64
             ),
             "Axion 2.8 Glass" to QsConfig(
-                panelTranslucentMode = true, panelTintAlpha = 36,
+                panelTranslucentMode = true, transparencyIntensity = 52, panelTintAlpha = 42,
                 outerPaddingH = 22, gapH = 22, gapV = 22,
                 headerBtnSize = 36, headerBtnRadius = 999,
                 mediaHeight = 166, mediaRadius = 28, mediaPadding = 16, mediaBgAlpha = 148,
@@ -384,6 +442,13 @@ data class QsConfig(
                 tileSquareLock = true, tileHeight = 72, tileWidthPercent = 96, tileRadius = 999, tileIconSize = 24, tileBgAlpha = 142,
                 useMonetAccent = true, useAxionGlassTint = true, areaPressScale = true,
                 qqsTileHeight = 64
+            ),
+            "Frosted Light" to QsConfig(
+                themeMode = 2,
+                panelTranslucentMode = true, transparencyIntensity = 48, panelTintAlpha = 52,
+                sliderStyle = 1, useMonetAccent = true, useAxionGlassTint = true, areaPressScale = true,
+                outerPaddingH = 18, gapH = 14, gapV = 14,
+                pillHeight = 72, tileSquareLock = true, tileRadius = 999
             ),
             "AxionOS 2.8" to QsConfig(),
             "Compact" to QsConfig(
@@ -406,9 +471,144 @@ data class QsConfig(
                 sliderRadius = 28, tileRadius = 999, headerBtnRadius = 999, tileSquareLock = true
             ),
             "Solid Dark" to QsConfig(
-                panelTranslucentMode = false, panelTintAlpha = 225,
+                themeMode = 1,
+                panelTranslucentMode = false, transparencyIntensity = 0, panelTintAlpha = 225,
                 useAxionGlassTint = false, tileBgAlpha = 215, mediaBgAlpha = 220, sliderTrackAlpha = 225
             )
         )
+    }
+}
+
+/**
+ * Single source of truth for adaptive Dark/Light/Monet/Transparency colors across SystemUI and Companion App.
+ */
+data class QsPalette(
+    val isDark: Boolean,
+    val panelBase: Int,
+    val panelAlpha: Int,
+    val accent: Int,
+    val activeIcon: Int,
+    val inactiveSurface: Int,
+    val mediaSurface: Int,
+    val sliderTrack: Int,
+    val primaryText: Int,
+    val secondaryText: Int,
+    val inactiveBadge: Int,
+    val ripple: Int,
+    val cutoutInactive: Int,
+    val glassStroke: Int,
+    val dialogBg: Int,
+    val dialogStroke: Int,
+    val dialogChipBg: Int
+) {
+    companion object {
+        fun resolve(context: android.content.Context, config: QsConfig): QsPalette {
+            val dark = config.isDarkResolved(context)
+            val blurOn = QsConfig.isWindowBlurEnabled(context)
+
+            val rawAccent = if (config.useMonetAccent && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                runCatching {
+                    context.getColor(
+                        if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600
+                    )
+                }.getOrDefault(QsConfig.parseColorSafe(config.accentColor, Color.parseColor(if (dark) "#B7DEFA" else "#1B6EA5")))
+            } else if (!dark && config.accentColor.equals("#B7DEFA", ignoreCase = true)) {
+                Color.parseColor("#1B6EA5")
+            } else {
+                QsConfig.parseColorSafe(config.accentColor, Color.parseColor(if (dark) "#B7DEFA" else "#1B6EA5"))
+            }
+
+            // Guarantee crisp icon contrast on active accent regardless of dark/light/wallpaper Monet shade
+            val activeIcon = if (QsConfig.isLightColor(rawAccent)) {
+                Color.parseColor("#0E1A22")
+            } else {
+                Color.WHITE
+            }
+
+            val panelBase = if (dark) {
+                QsConfig.parseColorSafe(config.panelTintColor, Color.parseColor("#0C181D"))
+            } else {
+                if (config.panelTintColor.equals("#0C181D", ignoreCase = true)) Color.parseColor("#EAF0F5")
+                else QsConfig.parseColorSafe(config.panelTintColor, Color.parseColor("#EAF0F5"))
+            }
+            val panelAlpha = config.effectivePanelAlpha()
+
+            val tileAlpha = config.effectiveSurfaceAlpha(config.tileBgAlpha)
+            val mediaAlpha = config.effectiveSurfaceAlpha(config.mediaBgAlpha)
+            val trackAlpha = config.effectiveSurfaceAlpha(config.sliderTrackAlpha)
+
+            val inactiveSurface = QsConfig.resolveGlassSurface(
+                context = context,
+                fallbackHex = config.inactiveSurfaceColor,
+                fallbackAlpha = tileAlpha,
+                useAxionGlass = config.useAxionGlassTint,
+                darkOverride = dark
+            )
+            val mediaSurface = if (config.useAxionGlassTint) {
+                QsConfig.applyAlpha(inactiveSurface, mediaAlpha)
+            } else {
+                val base = if (dark) QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1A2328"))
+                else Color.parseColor("#FFFFFF")
+                QsConfig.applyAlpha(base, mediaAlpha)
+            }
+            val sliderTrack = if (config.useAxionGlassTint && config.sliderStyle == 1) {
+                QsConfig.applyAlpha(inactiveSurface, trackAlpha)
+            } else {
+                val base = if (dark) QsConfig.parseColorSafe(config.sliderTrackColor, Color.parseColor("#10171B"))
+                else Color.parseColor("#D9E3EA")
+                QsConfig.applyAlpha(base, trackAlpha)
+            }
+
+            val primaryText = if (dark) {
+                if (config.primaryTextColor.equals("#111C22", ignoreCase = true)) Color.parseColor("#F2F7FA")
+                else QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
+            } else {
+                if (config.primaryTextColor.equals("#F2F7FA", ignoreCase = true)) Color.parseColor("#111C22")
+                else QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#111C22"))
+            }
+            val secondaryText = if (dark) {
+                QsConfig.parseColorSafe(config.secondaryTextColor, Color.parseColor("#A9BBC4"))
+            } else {
+                if (config.secondaryTextColor.equals("#A9BBC4", ignoreCase = true)) Color.parseColor("#4A5F6B")
+                else QsConfig.parseColorSafe(config.secondaryTextColor, Color.parseColor("#4A5F6B"))
+            }
+
+            val inactiveBadge = if (dark) Color.argb(40, 255, 255, 255) else Color.argb(24, 17, 28, 34)
+            val ripple = if (dark) Color.argb(65, 255, 255, 255) else Color.argb(42, 17, 28, 34)
+            val cutoutInactive = if (dark) Color.parseColor("#2A353B") else Color.parseColor("#DCE5EC")
+            val glassStroke = if (config.panelTranslucentMode) {
+                if (dark) Color.argb(38, 255, 255, 255) else Color.argb(55, 255, 255, 255)
+            } else {
+                Color.TRANSPARENT
+            }
+
+            val dialogBg = if (blurOn) {
+                Color.argb(if (dark) 182 else 208, if (dark) 18 else 242, if (dark) 26 else 246, if (dark) 31 else 250)
+            } else {
+                Color.parseColor(if (dark) "#F5172228" else "#F7F3F7FB")
+            }
+            val dialogStroke = if (dark) Color.parseColor("#2B414D") else Color.parseColor("#C7D5DF")
+            val dialogChipBg = if (dark) Color.parseColor("#22333D") else Color.parseColor("#E1EAF0")
+
+            return QsPalette(
+                isDark = dark,
+                panelBase = panelBase,
+                panelAlpha = panelAlpha,
+                accent = rawAccent,
+                activeIcon = activeIcon,
+                inactiveSurface = inactiveSurface,
+                mediaSurface = mediaSurface,
+                sliderTrack = sliderTrack,
+                primaryText = primaryText,
+                secondaryText = secondaryText,
+                inactiveBadge = inactiveBadge,
+                ripple = ripple,
+                cutoutInactive = cutoutInactive,
+                glassStroke = glassStroke,
+                dialogBg = dialogBg,
+                dialogStroke = dialogStroke,
+                dialogChipBg = dialogChipBg
+            )
+        }
     }
 }

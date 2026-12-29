@@ -288,6 +288,20 @@ class TileEditorActivity : Activity() {
         renderAll()
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        lastGridWidthPx = -1
+        gridWrapper.post {
+            val innerW = gridWrapper.width - gridWrapper.paddingLeft - gridWrapper.paddingRight
+            if (innerW > dp(180)) {
+                lastGridWidthPx = innerW
+                renderGrid()
+            } else {
+                renderAll()
+            }
+        }
+    }
+
     private fun markDirty() {
         isDirty = true
         if (::saveBtn.isInitialized) saveBtn.text = "Save •"

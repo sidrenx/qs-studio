@@ -42,8 +42,18 @@ class BentoPreviewView(context: Context) : View(context) {
             invalidate()
         }
 
+    var previewLandscape: Boolean = false
+        set(value) {
+            field = value
+            requestLayout()
+            invalidate()
+        }
+
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
     private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -67,7 +77,7 @@ class BentoPreviewView(context: Context) : View(context) {
         icons.getOrPut(i) { BentoIconDrawable(i, density = context.resources.displayMetrics.density) }
 
     private fun resolveActiveItems(): List<BentoItem> {
-        val cols = config.columns.coerceIn(3, 5)
+        val cols = config.effectiveColumns(previewLandscape)
         return if (previewQqs) {
             val base = config.resolvedQqsLayout()
             if (!config.qqsShowIconRow) base
@@ -108,10 +118,10 @@ class BentoPreviewView(context: Context) : View(context) {
     }
 
     private fun computeRowHeights(packed: com.axionqs.bento.config.PackedBentoGrid, rowUnitH: Float, gapV: Float, s: Float): FloatArray {
-        val pillH = config.pillHeight * s
-        val qqsExtraH = config.qqsTileHeight * s
-        val mediaHalfH = ((config.mediaHeight * s - gapV) / 2f).coerceAtLeast(56f * s)
-        val sliderHalfH = ((config.sliderHeight * s - gapV) / 2f).coerceAtLeast(56f * s)
+        val pillH = (if (previewLandscape) config.pillHeight.coerceAtMost(62) else config.pillHeight) * s
+        val qqsExtraH = (if (previewLandscape) config.qqsTileHeight.coerceAtMost(54) else config.qqsTileHeight) * s
+        val mediaHalfH = (((if (previewLandscape) config.mediaHeight.coerceAtMost(136) else config.mediaHeight) * s - gapV) / 2f).coerceAtLeast(52f * s)
+        val sliderHalfH = (((if (previewLandscape) config.sliderHeight.coerceAtMost(136) else config.sliderHeight) * s - gapV) / 2f).coerceAtLeast(52f * s)
         return FloatArray(packed.totalRows) { r ->
             if (previewQqs) {
                 val onlySingle = packed.placements.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 && it.row == r } &&
@@ -133,27 +143,29 @@ class BentoPreviewView(context: Context) : View(context) {
         }
     }
 
+    private fun refWidthDp(): Float = if (previewLandscape) 860f else 432f
+
     private fun computeDesiredHeightPx(wPx: Int): Int {
-        val s = wPx / 432f
+        val s = wPx / refWidthDp()
         val cfg = config
-        val padH = cfg.outerPaddingH * s
-        val gapH = cfg.gapH * s
-        val gapV = cfg.gapV * s
-        val cols = cfg.columns.coerceIn(3, 5)
+        val padH = (if (previewLandscape) cfg.outerPaddingH.coerceAtMost(18) else cfg.outerPaddingH) * s
+        val gapH = (if (previewLandscape) cfg.gapH.coerceAtMost(12) else cfg.gapH) * s
+        val gapV = (if (previewLandscape) cfg.gapV.coerceAtMost(12) else cfg.gapV) * s
+        val cols = cfg.effectiveColumns(previewLandscape)
         val usableW = (wPx - padH * 2f).coerceAtLeast(60f)
         val cellW = (usableW - gapH * (cols - 1)) / cols
-        val tileW = cellW * (cfg.tileWidthPercent / 100f)
+        val tileW = (if (previewLandscape) cellW.coerceAtMost(74f * s) else cellW) * (cfg.tileWidthPercent / 100f)
         val rowUnitH = if (previewQqs) {
-            cfg.pillHeight * s
+            (if (previewLandscape) cfg.pillHeight.coerceAtMost(58) else cfg.pillHeight) * s
         } else if (cfg.tileSquareLock) {
-            tileW
+            if (previewLandscape) tileW.coerceAtMost(64f * s) else tileW
         } else {
-            cfg.tileHeight * s
+            (if (previewLandscape) cfg.tileHeight.coerceAtMost(64) else cfg.tileHeight) * s
         }
 
         var y = 16f * s
         if (!previewQqs && cfg.showHeader) {
-            y += cfg.headerBtnSize * s + cfg.headerBottomGap * s
+            y += (if (previewLandscape) cfg.headerBtnSize.coerceAtMost(34) else cfg.headerBtnSize) * s + cfg.headerBottomGap * s
         }
 
         val packed = BentoGridPacker.pack(resolveActiveItems(), cols)
@@ -172,27 +184,20 @@ class BentoPreviewView(context: Context) : View(context) {
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        // Reference width = 432dp (cancunf @ 400dpi) scaled smoothly to preview width
-        val s = w / 432f
+        val s = w / refWidthDp()
         val cfg = config
+        val pal = cfg.resolvePalette(context)
 
-        val panelBase = QsConfig.parseColorSafe(cfg.panelTintColor, Color.parseColor("#0E1B20"))
-        val accent = if (cfg.useMonetAccent) {
-            runCatching { context.getColor(android.R.color.system_accent1_200) }
-                .getOrDefault(QsConfig.parseColorSafe(cfg.accentColor, Color.parseColor("#B7DEFA")))
-        } else {
-            QsConfig.parseColorSafe(cfg.accentColor, Color.parseColor("#B7DEFA"))
-        }
-        val activeIcon = QsConfig.parseColorSafe(cfg.activeIconColor, Color.parseColor("#0E1A22"))
-        val surfaceBase = QsConfig.parseColorSafe(cfg.inactiveSurfaceColor, Color.parseColor("#1B2429"))
-        val inactiveSurface = QsConfig.resolveGlassSurface(context, cfg.inactiveSurfaceColor, cfg.tileBgAlpha, cfg.useAxionGlassTint)
-        val mediaSurface = if (cfg.useAxionGlassTint) inactiveSurface else QsConfig.applyAlpha(surfaceBase, cfg.mediaBgAlpha)
-        val trackColor = if (cfg.useAxionGlassTint && cfg.sliderStyle == 1) inactiveSurface else QsConfig.applyAlpha(
-            QsConfig.parseColorSafe(cfg.sliderTrackColor, Color.parseColor("#10171B")),
-            cfg.sliderTrackAlpha
-        )
-        val primaryText = QsConfig.parseColorSafe(cfg.primaryTextColor, Color.parseColor("#F2F7FA"))
-        val secondaryText = QsConfig.parseColorSafe(cfg.secondaryTextColor, Color.parseColor("#A9BBC4"))
+        val panelBase = pal.panelBase
+        val accent = pal.accent
+        val activeIcon = pal.activeIcon
+        val inactiveSurface = pal.inactiveSurface
+        val mediaSurface = pal.mediaSurface
+        val trackColor = pal.sliderTrack
+        val primaryText = pal.primaryText
+        val secondaryText = pal.secondaryText
+        strokePaint.color = pal.glassStroke
+        strokePaint.strokeWidth = (1f * s).coerceAtLeast(1f)
 
         // Rounded phone preview with soft blurred-wallpaper mock backdrop behind translucent panel
         rect.set(0f, 0f, w, h)
@@ -202,21 +207,26 @@ class BentoPreviewView(context: Context) : View(context) {
         canvas.clipPath(clipPath)
         bgPaint.shader = android.graphics.LinearGradient(
             0f, 0f, w, h,
-            intArrayOf(
+            if (pal.isDark) intArrayOf(
                 Color.parseColor("#183247"),
                 Color.parseColor("#35284A"),
                 Color.parseColor("#1B3B48"),
                 Color.parseColor("#0F1E28")
+            ) else intArrayOf(
+                Color.parseColor("#C7DFF5"),
+                Color.parseColor("#E8D6F5"),
+                Color.parseColor("#C6E6EA"),
+                Color.parseColor("#DDE8F3")
             ),
             floatArrayOf(0f, 0.35f, 0.72f, 1f),
             android.graphics.Shader.TileMode.CLAMP
         )
         canvas.drawRect(rect, bgPaint)
         bgPaint.shader = null
-        val effPanelAlpha = cfg.effectivePanelAlpha()
+        val effPanelAlpha = pal.panelAlpha
         if (effPanelAlpha > 0) {
             if (cfg.panelTranslucentMode) {
-                val topA = (effPanelAlpha * 0.45f).roundToInt().coerceIn(0, 255)
+                val topA = (effPanelAlpha * 0.42f).roundToInt().coerceIn(0, 255)
                 bgPaint.shader = android.graphics.LinearGradient(
                     0f, 0f, 0f, h,
                     intArrayOf(QsConfig.applyAlpha(panelBase, topA), QsConfig.applyAlpha(panelBase, effPanelAlpha)),
@@ -232,20 +242,20 @@ class BentoPreviewView(context: Context) : View(context) {
         }
         canvas.restore()
 
-        val padH = cfg.outerPaddingH * s
+        val padH = (if (previewLandscape) cfg.outerPaddingH.coerceAtMost(18) else cfg.outerPaddingH) * s
         var y = 16f * s
-        val gapH = cfg.gapH * s
-        val gapV = cfg.gapV * s
-        val cols = cfg.columns.coerceIn(3, 5)
+        val gapH = (if (previewLandscape) cfg.gapH.coerceAtMost(12) else cfg.gapH) * s
+        val gapV = (if (previewLandscape) cfg.gapV.coerceAtMost(12) else cfg.gapV) * s
+        val cols = cfg.effectiveColumns(previewLandscape)
         val usableW = (w - padH * 2f).coerceAtLeast(60f)
         val cellW = (usableW - gapH * (cols - 1)) / cols
-        val tileW = cellW * (cfg.tileWidthPercent / 100f)
+        val tileW = (if (previewLandscape) cellW.coerceAtMost(74f * s) else cellW) * (cfg.tileWidthPercent / 100f)
         val rowUnitH = if (previewQqs) {
-            cfg.pillHeight * s
+            (if (previewLandscape) cfg.pillHeight.coerceAtMost(58) else cfg.pillHeight) * s
         } else if (cfg.tileSquareLock) {
-            tileW
+            if (previewLandscape) tileW.coerceAtMost(64f * s) else tileW
         } else {
-            cfg.tileHeight * s
+            (if (previewLandscape) cfg.tileHeight.coerceAtMost(64) else cfg.tileHeight) * s
         }
 
         accentPaint.color = accent
@@ -254,11 +264,11 @@ class BentoPreviewView(context: Context) : View(context) {
 
         // Header (Full QS only)
         if (!previewQqs && cfg.showHeader) {
-            if (cfg.showHeaderDate) {
-                textPaint.textSize = cfg.headerDateSize * s
-                canvas.drawText("Tue, Dec 29", padH, y + cfg.headerBtnSize * s * 0.65f, textPaint)
+            val bs = (if (previewLandscape) cfg.headerBtnSize.coerceAtMost(34) else cfg.headerBtnSize) * s
+            if (cfg.showHeaderDate || previewLandscape) {
+                textPaint.textSize = (if (previewLandscape) 14 else cfg.headerDateSize) * s
+                canvas.drawText("Tue, Dec 29", padH, y + bs * 0.65f, textPaint)
             }
-            val bs = cfg.headerBtnSize * s
             val br = (cfg.headerBtnRadius * s).coerceAtMost(bs / 2f)
             val headerIcons = listOf(BentoIcon.MORE, BentoIcon.SETTINGS, BentoIcon.EDIT)
             var bx = w - padH - bs
@@ -266,6 +276,7 @@ class BentoPreviewView(context: Context) : View(context) {
             headerIcons.forEach { bi ->
                 rect.set(bx, y, bx + bs, y + bs)
                 canvas.drawRoundRect(rect, br, br, cardPaint)
+                if (pal.glassStroke != Color.TRANSPARENT) canvas.drawRoundRect(rect, br, br, strokePaint)
                 drawIcon(canvas, bi, bx + bs / 2f, y + bs / 2f, bs * 0.45f, primaryText, inactiveSurface)
                 bx -= (bs + 8f * s)
             }
@@ -765,12 +776,14 @@ class BentoPreviewView(context: Context) : View(context) {
         val bi = iconForSpec(spec)
         val label = BentoItem.friendlyName(spec)
 
+        val pal = cfg.resolvePalette(context)
         if (cs == 1 && rs == 1) {
             val r = (cfg.tileRadius * s).coerceAtMost(minOf(w, h) / 2f)
             rect.set(left, top, left + w, top + h)
             val bg = if (active) accent else inactiveSurface
             cardPaint.color = bg
             canvas.drawRoundRect(rect, r, r, cardPaint)
+            if (!active && pal.glassStroke != Color.TRANSPARENT) canvas.drawRoundRect(rect, r, r, strokePaint)
             val iconSz = (cfg.tileIconSize * s).coerceAtMost(minOf(w, h) * 0.52f)
             val iy = top + h / 2f - if (cfg.tileShowLabel) 5f * s else 0f
             drawIcon(canvas, bi, left + w / 2f, iy, iconSz, if (active) activeIcon else primaryText, bg)
@@ -788,17 +801,18 @@ class BentoPreviewView(context: Context) : View(context) {
             rect.set(left, top, left + w, top + h)
             cardPaint.color = inactiveSurface
             canvas.drawRoundRect(rect, r, r, cardPaint)
+            if (pal.glassStroke != Color.TRANSPARENT) canvas.drawRoundRect(rect, r, r, strokePaint)
 
             val bs = (cfg.pillBadgeSize * s).coerceAtMost(h - 10f * s)
             val bStart = left + ((h - bs) / 2f).coerceAtLeast(8f * s)
-            val badgeBg = if (active) accent else Color.argb(38, 255, 255, 255)
+            val badgeBg = if (active) accent else pal.inactiveBadge
             badgeBgPaint.color = badgeBg
             canvas.drawCircle(bStart + bs / 2f, top + h / 2f, bs / 2f, badgeBgPaint)
             drawIcon(
                 canvas, bi, bStart + bs / 2f, top + h / 2f,
                 (cfg.pillIconSize * s).coerceAtMost(bs * 0.56f),
                 if (active) activeIcon else primaryText,
-                if (active) accent else Color.parseColor("#2A353B")
+                if (active) accent else pal.cutoutInactive
             )
 
             val tx = bStart + bs + 10f * s
@@ -822,17 +836,18 @@ class BentoPreviewView(context: Context) : View(context) {
         rect.set(left, top, left + w, top + h)
         cardPaint.color = inactiveSurface
         canvas.drawRoundRect(rect, r, r, cardPaint)
+        if (pal.glassStroke != Color.TRANSPARENT) canvas.drawRoundRect(rect, r, r, strokePaint)
 
         val bs = (if (isBig) 44f * s else 38f * s).coerceAtMost(minOf(w, h) - 14f * s)
         val pad = if (isBig) 14f * s else 8f * s
         val bx = if (isBig) left + pad else left + (w - bs) / 2f
         val by = top + pad
-        badgeBgPaint.color = if (active) accent else Color.argb(38, 255, 255, 255)
+        badgeBgPaint.color = if (active) accent else pal.inactiveBadge
         canvas.drawCircle(bx + bs / 2f, by + bs / 2f, bs / 2f, badgeBgPaint)
         drawIcon(
             canvas, bi, bx + bs / 2f, by + bs / 2f, bs * 0.48f,
             if (active) activeIcon else primaryText,
-            if (active) accent else Color.parseColor("#2A353B")
+            if (active) accent else pal.cutoutInactive
         )
 
         textPaint.textSize = (if (isBig) 13.5f else 10f) * s
