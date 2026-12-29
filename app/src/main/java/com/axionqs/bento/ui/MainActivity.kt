@@ -363,6 +363,50 @@ class MainActivity : Activity() {
             addSwitch(card, "Show Media Card", "Live album art & transport controls", config.showMediaCard) {
                 applyConfig(config.copy(showMediaCard = it))
             }
+            card.addView(TextView(this).apply {
+                text = "Player Style (tap to preview live)"
+                setTextColor(Color.parseColor("#E6EFF3"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(0, dp(8), 0, dp(6))
+            })
+            val styleScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                setPadding(0, 0, 0, dp(6))
+            }
+            val styleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val styleButtons = mutableListOf<Button>()
+            fun updateStyleButtons(activeIdx: Int) {
+                styleButtons.forEachIndexed { idx, btn ->
+                    val sel = idx == activeIdx
+                    btn.background = GradientDrawable().apply {
+                        setColor(Color.parseColor(if (sel) "#B7DEFA" else "#203038"))
+                        cornerRadius = dpF(999)
+                    }
+                    btn.setTextColor(Color.parseColor(if (sel) "#0E1A22" else "#DCEBF2"))
+                }
+            }
+            QsConfig.mediaStyleNames.forEachIndexed { idx, name ->
+                val btn = makeChipButton(name, if (idx == config.mediaStyle) "#B7DEFA" else "#203038", if (idx == config.mediaStyle) "#0E1A22" else "#DCEBF2") {
+                    applyConfig(config.copy(mediaStyle = idx))
+                    updateStyleButtons(idx)
+                }
+                styleButtons.add(btn)
+                styleRow.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)).apply {
+                    marginEnd = dp(8)
+                })
+            }
+            styleScroll.addView(styleRow)
+            card.addView(styleScroll)
+
+            addSwitch(card, "Auto-Crop Black Bars", "Trim YouTube / Music letterbox bars automatically", config.mediaTrimLetterbox) {
+                applyConfig(config.copy(mediaTrimLetterbox = it))
+            }
+            addSwitch(card, "Show Seek Bar & Timing", "Turn off for a cleaner, taller thumbnail view", config.mediaShowSeekBar) {
+                applyConfig(config.copy(mediaShowSeekBar = it))
+            }
+            addSlider(card, "Artwork Dim / Scrim", config.mediaArtDim, 0, 90, "%") {
+                applyConfig(config.copy(mediaArtDim = it))
+            }
             addSlider(card, "Card Height", config.mediaHeight, 120, 240, "dp") {
                 applyConfig(config.copy(mediaHeight = it))
             }

@@ -41,6 +41,10 @@ data class QsConfig(
 
     // 2x2 Media Card
     val showMediaCard: Boolean = true,
+    val mediaStyle: Int = 0,          // 0=Showcase, 1=Split Banner, 2=Minimal Glass, 3=Vinyl Disc, 4=Ambient Glow
+    val mediaArtDim: Int = 42,        // 0..90% backdrop dim/scrim strength
+    val mediaShowSeekBar: Boolean = true,
+    val mediaTrimLetterbox: Boolean = true, // auto-crop baked-in black bars on YT/YT Music thumbs
     val mediaHeight: Int = 167,       // dp (= pillHeight * 2 + gapV)
     val mediaRadius: Int = 28,        // dp
     val mediaPadding: Int = 16,       // dp
@@ -122,6 +126,10 @@ data class QsConfig(
         put("headerBtnRadius", headerBtnRadius)
 
         put("showMediaCard", showMediaCard)
+        put("mediaStyle", mediaStyle)
+        put("mediaArtDim", mediaArtDim)
+        put("mediaShowSeekBar", mediaShowSeekBar)
+        put("mediaTrimLetterbox", mediaTrimLetterbox)
         put("mediaHeight", mediaHeight)
         put("mediaRadius", mediaRadius)
         put("mediaPadding", mediaPadding)
@@ -219,6 +227,10 @@ data class QsConfig(
                     headerBtnRadius = j.optInt("headerBtnRadius", d.headerBtnRadius).coerceIn(0, 999),
 
                     showMediaCard = j.optBoolean("showMediaCard", d.showMediaCard),
+                    mediaStyle = j.optInt("mediaStyle", d.mediaStyle).coerceIn(0, 4),
+                    mediaArtDim = j.optInt("mediaArtDim", d.mediaArtDim).coerceIn(0, 90),
+                    mediaShowSeekBar = j.optBoolean("mediaShowSeekBar", d.mediaShowSeekBar),
+                    mediaTrimLetterbox = j.optBoolean("mediaTrimLetterbox", d.mediaTrimLetterbox),
                     mediaHeight = j.optInt("mediaHeight", d.mediaHeight).coerceIn(120, 260),
                     mediaRadius = j.optInt("mediaRadius", d.mediaRadius).coerceIn(0, 80),
                     mediaPadding = j.optInt("mediaPadding", d.mediaPadding).coerceIn(8, 30),
@@ -273,6 +285,14 @@ data class QsConfig(
 
         fun applyAlpha(color: Int, alpha: Int): Int =
             Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+
+        val mediaStyleNames: List<String> = listOf(
+            "Showcase",
+            "Split Banner",
+            "Minimal Glass",
+            "Vinyl Disc",
+            "Ambient Glow"
+        )
 
         val presets: List<Pair<String, QsConfig>> = listOf(
             "AxionOS 2.8" to QsConfig(),

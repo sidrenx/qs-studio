@@ -231,6 +231,11 @@ class BentoQsView(
                             surfaceColor = mediaSurface
                             cardPaddingPx = dp(config.mediaPadding)
                             accentColor = accent
+                            activeIconColor = activeIcon
+                            mediaStyle = config.mediaStyle
+                            artDimPercent = config.mediaArtDim
+                            showSeekBar = config.mediaShowSeekBar
+                            trimLetterbox = config.mediaTrimLetterbox
                             this.primaryTextColor = primaryText
                             this.secondaryTextColor = secondaryText
                             onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
@@ -246,6 +251,8 @@ class BentoQsView(
                         val cm = CompactMediaView(context, p.colSpan, p.rowSpan).apply {
                             cornerRadiusPx = dpF(if (p.colSpan == 1 && p.rowSpan == 1) config.tileRadius else config.mediaRadius)
                             surfaceColor = mediaSurface
+                            trimLetterbox = config.mediaTrimLetterbox
+                            artDimPercent = config.mediaArtDim
                             this.primaryTextColor = primaryText
                             onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
                             onPlayPauseClick = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) }

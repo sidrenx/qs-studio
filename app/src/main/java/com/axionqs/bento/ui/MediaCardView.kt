@@ -4,12 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.TypedValue
@@ -21,47 +21,85 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
- * 2x2 AxionOS 2.8-style Media Card with live album art, output switcher,
- * track title/artist, interactive seek bar with elapsed/total timing, and transport controls.
+ * 2x2 / 4x2 Media Card with 5 distinct modern styles & auto-trimmed letterbox artwork:
+ *   0 = Showcase     (Full clean edge-to-edge art + bottom gradient scrim, NO blocking thumbnail badge!)
+ *   1 = Split Banner (Top pure unobstructed thumbnail window + bottom solid control deck)
+ *   2 = Minimal Glass(Soft blurred backdrop + crisp rounded-square thumbnail + centered clean deck)
+ *   3 = Vinyl Disc   (Clean dark card + circular album disc + side title/artist)
+ *   4 = Ambient Glow (Dominant art-tinted card + rounded thumb beside text + accent Play/Pause pill)
  */
 class MediaCardView(context: Context) : FrameLayout(context) {
 
     private val density = context.resources.displayMetrics.density
     private fun dp(v: Float) = v * density
+    private fun dpI(v: Float) = (v * density).roundToInt()
 
     var cornerRadiusPx: Float = dp(28f)
-        set(value) {
-            field = value
-            invalidate()
-        }
+        set(value) { field = value; invalidate() }
 
     var surfaceColor: Int = Color.parseColor("#DC1A2328")
-        set(value) {
-            field = value
-            bgPaint.color = value
-            invalidate()
-        }
+        set(value) { field = value; bgPaint.color = value; invalidate() }
 
-    var cardPaddingPx: Int = dp(14f).toInt()
+    var cardPaddingPx: Int = dpI(14f)
         set(value) {
             field = value
-            content.setPadding(value, value, value, (value * 0.78f).toInt())
+            rebuildStructure()
         }
 
     var accentColor: Int = Color.parseColor("#B7DEFA")
         set(value) {
             field = value
             seekBarView.fillColor = value
+            updatePlayButtonAppearance()
+            invalidate()
+        }
+
+    var activeIconColor: Int = Color.parseColor("#0E1A22")
+        set(value) {
+            field = value
+            updatePlayButtonAppearance()
+        }
+
+    var mediaStyle: Int = 0
+        set(value) {
+            val clamped = value.coerceIn(0, 4)
+            if (field != clamped) {
+                field = clamped
+                rebuildStructure()
+                applyCurrentArt()
+                invalidate()
+            }
+        }
+
+    var artDimPercent: Int = 42
+        set(value) {
+            field = value.coerceIn(0, 90)
+            invalidate()
+        }
+
+    var showSeekBar: Boolean = true
+        set(value) {
+            field = value
+            updateSeekVisibility()
+        }
+
+    var trimLetterbox: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                processedArt = albumArt?.let { MediaArtUtils.process(it, value, surfaceColor) }
+                applyCurrentArt()
+                invalidate()
+            }
         }
 
     var isPlaying: Boolean = false
         set(value) {
             field = value
-            playBtn.setImageDrawable(
-                BentoIconDrawable.forContext(context, if (value) BentoIcon.PAUSE else BentoIcon.PLAY, primaryTextColor)
-            )
+            updatePlayButtonAppearance()
         }
 
     var primaryTextColor: Int = Color.parseColor("#F2F7FA")
@@ -71,9 +109,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, value))
             nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, value))
             outputBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, value))
-            playBtn.setImageDrawable(
-                BentoIconDrawable.forContext(context, if (isPlaying) BentoIcon.PAUSE else BentoIcon.PLAY, value)
-            )
+            updatePlayButtonAppearance()
         }
 
     var secondaryTextColor: Int = Color.parseColor("#A9BBC4")
@@ -92,69 +128,76 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     var onSeekTo: ((Long) -> Unit)? = null
 
     private var currentDurationMs: Long = 0L
+    private var hasTrack: Boolean = false
+    private var albumArt: Bitmap? = null
+    private var processedArt: MediaArtUtils.ProcessedArt? = null
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = surfaceColor }
-    private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        alpha = 115
-        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0.9f) })
-    }
-    private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(135, 10, 18, 22) }
+    private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val softPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { isDither = true }
+    private val overlayPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val clipPath = Path()
+    private val bannerClipPath = Path()
     private val rect = RectF()
-    private val srcRect = Rect()
-    private var albumArt: Bitmap? = null
+    private val bannerRect = RectF()
+    private val dstRect = Rect()
+    private val spindlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var lastGradientH = -1f
+    private var lastGradientDim = -1
+    private var lastGradientStyle = -1
+    private var bottomGradient: LinearGradient? = null
 
-    private val content = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(cardPaddingPx, cardPaddingPx, cardPaddingPx, (cardPaddingPx * 0.78f).toInt())
-    }
+    private val rootFrame = FrameLayout(context)
 
-    private val badgeArt = ImageView(context).apply {
+    private val thumbView = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
-        background = GradientDrawable().apply {
-            setColor(Color.parseColor("#44FFFFFF"))
-            cornerRadius = dp(10f)
-        }
         clipToOutline = true
-        setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, Color.WHITE))
-        val p = dp(9f).toInt()
-        setPadding(p, p, p, p)
     }
+
+    private val discHolder = FrameLayout(context)
 
     private val outputBtn = ImageView(context).apply {
         setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, primaryTextColor))
-        val p = dp(5f).toInt()
+        val p = dpI(5.5f)
         setPadding(p, p, p, p)
+        background = GradientDrawable().apply {
+            setColor(Color.argb(115, 10, 18, 22))
+            cornerRadius = 999f
+        }
         setOnClickListener { onOutputClick?.invoke() }
     }
 
     private val titleView = TextView(context).apply {
         text = "No media playing"
         setTextColor(primaryTextColor)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
+        isSingleLine = true
+        setShadowLayer(4f, 0f, 1f, Color.argb(120, 0, 0, 0))
     }
 
     private val artistView = TextView(context).apply {
         text = ""
         setTextColor(secondaryTextColor)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
+        isSingleLine = true
         visibility = View.GONE
+        setShadowLayer(3f, 0f, 1f, Color.argb(110, 0, 0, 0))
     }
 
     private val elapsedView = TextView(context).apply {
         text = "0:00"
         setTextColor(secondaryTextColor)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
     }
 
     private val durationView = TextView(context).apply {
         text = "0:00"
         setTextColor(secondaryTextColor)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
     }
 
     private val seekBarView = SlimSeekBar(context).apply {
@@ -176,53 +219,266 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     private val prevBtn = makeControlBtn(BentoIcon.PREV) { onPrevClick?.invoke() }
     private val playBtn = makeControlBtn(BentoIcon.PLAY) { onPlayPauseClick?.invoke() }
     private val nextBtn = makeControlBtn(BentoIcon.NEXT) { onNextClick?.invoke() }
+    private val controlsRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
 
     init {
         setWillNotDraw(false)
         setOnClickListener { onCardClick?.invoke() }
 
-        val topRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val badgeSize = dp(38f).toInt()
-        topRow.addView(badgeArt, LinearLayout.LayoutParams(badgeSize, badgeSize))
-        topRow.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-        val outSize = dp(30f).toInt()
-        topRow.addView(outputBtn, LinearLayout.LayoutParams(outSize, outSize))
-
-        content.addView(topRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        content.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
-        content.addView(titleView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        content.addView(artistView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-
-        // Interactive slim seek bar + elapsed/duration timing row
-        seekRow.addView(seekBarView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(14f).toInt()))
-        val timesRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
+        seekRow.addView(seekBarView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dpI(12f)))
+        val timesRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         timesRow.addView(elapsedView, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         timesRow.addView(durationView, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         seekRow.addView(timesRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        content.addView(seekRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(4f).toInt()
-        })
+        addView(rootFrame, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        rebuildStructure()
+        updatePlayButtonAppearance()
+    }
 
-        val controls = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+    private fun detachFromParent(v: View) {
+        (v.parent as? android.view.ViewGroup)?.removeView(v)
+    }
+
+    private fun rebuildStructure() {
+        rootFrame.removeAllViews()
+        discHolder.removeAllViews()
+        controlsRow.removeAllViews()
+        listOf(thumbView, discHolder, outputBtn, titleView, artistView, seekRow, controlsRow, prevBtn, playBtn, nextBtn)
+            .forEach(::detachFromParent)
+
+        val pad = cardPaddingPx.coerceIn(dpI(8f), dpI(18f))
+        val outSz = dpI(26f)
+        val btnH = dpI(28f)
+
+        // Build controls row (Ambient Glow gives Play/Pause a crisp accent pill!)
+        if (mediaStyle == 4) {
+            controlsRow.addView(prevBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+            controlsRow.addView(playBtn, LinearLayout.LayoutParams(dpI(50f), dpI(30f)).apply {
+                marginStart = dpI(6f); marginEnd = dpI(6f)
+            })
+            controlsRow.addView(nextBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+        } else {
+            controlsRow.addView(prevBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+            controlsRow.addView(playBtn, LinearLayout.LayoutParams(0, btnH, 1f))
+            controlsRow.addView(nextBtn, LinearLayout.LayoutParams(0, btnH, 1f))
         }
-        val btnSize = dp(30f).toInt()
-        controls.addView(prevBtn, LinearLayout.LayoutParams(0, btnSize, 1f))
-        controls.addView(playBtn, LinearLayout.LayoutParams(0, btnSize, 1f))
-        controls.addView(nextBtn, LinearLayout.LayoutParams(0, btnSize, 1f))
+        updatePlayButtonAppearance()
 
-        content.addView(controls, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(4f).toInt()
-        })
+        when (mediaStyle) {
+            // 0) SHOWCASE: Full clean art edge-to-edge + bottom gradient deck (NO blocking small thumb!)
+            0 -> {
+                val col = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(pad, dpI(10f), pad, dpI(8f))
+                }
+                val topRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                }
+                topRow.addView(outputBtn, LinearLayout.LayoutParams(outSz, outSz))
+                col.addView(topRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                col.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
 
-        addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                titleView.gravity = Gravity.START
+                artistView.gravity = Gravity.START
+                titleView.setShadowLayer(5f, 0f, 1.5f, Color.argb(170, 0, 0, 0))
+                artistView.setShadowLayer(4f, 0f, 1f, Color.argb(150, 0, 0, 0))
+
+                col.addView(titleView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                col.addView(artistView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                col.addView(seekRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dpI(3f)
+                })
+                col.addView(controlsRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dpI(2f)
+                })
+                rootFrame.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            }
+
+            // 1) SPLIT BANNER: Top ~48% 100% pure unobstructed thumbnail, bottom control deck
+            1 -> {
+                val col = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                }
+                // Transparent top spacer where onDraw paints the pure unobstructed thumbnail banner!
+                val bannerSpacer = FrameLayout(context).apply {
+                    setPadding(dpI(8f), dpI(8f), dpI(8f), dpI(4f))
+                    addView(outputBtn, LayoutParams(outSz, outSz, Gravity.TOP or Gravity.END))
+                }
+                col.addView(bannerSpacer, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 0.92f))
+
+                val deck = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dpI(12f), dpI(5f), dpI(12f), dpI(7f))
+                }
+                titleView.gravity = Gravity.START
+                artistView.gravity = Gravity.START
+                titleView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                artistView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                deck.addView(titleView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                deck.addView(artistView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                deck.addView(seekRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dpI(2f)
+                })
+                deck.addView(controlsRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dpI(1f)
+                })
+                col.addView(deck, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                rootFrame.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            }
+
+            // 2) MINIMAL GLASS: Soft blurred backdrop + crisp rounded-square thumbnail top-left
+            2 -> {
+                val col = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(pad, dpI(12f), pad, dpI(9f))
+                }
+                val topRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.TOP
+                }
+                val thumbSz = dpI(50f)
+                thumbView.background = GradientDrawable().apply {
+                    setColor(Color.argb(55, 255, 255, 255))
+                    cornerRadius = dp(12f)
+                }
+                topRow.addView(thumbView, LinearLayout.LayoutParams(thumbSz, thumbSz))
+                topRow.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+                topRow.addView(outputBtn, LinearLayout.LayoutParams(outSz, outSz))
+                col.addView(topRow)
+                col.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
+
+                titleView.gravity = Gravity.START
+                artistView.gravity = Gravity.START
+                titleView.setShadowLayer(2f, 0f, 1f, Color.argb(80, 0, 0, 0))
+                artistView.setShadowLayer(2f, 0f, 1f, Color.argb(70, 0, 0, 0))
+                col.addView(titleView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                col.addView(artistView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                col.addView(seekRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dpI(3f)
+                })
+                col.addView(controlsRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dpI(2f)
+                })
+                rootFrame.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            }
+
+            // 3) VINYL DISC: Circular glossy disc + title/artist beside it (0% overlap!)
+            3 -> {
+                val col = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dpI(12f), dpI(12f), dpI(12f), dpI(10f))
+                }
+                val topRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val discSz = dpI(56f)
+                thumbView.background = GradientDrawable().apply {
+                    setColor(Color.argb(45, 255, 255, 255))
+                    shape = GradientDrawable.OVAL
+                    setStroke(dpI(1.5f), Color.argb(95, 255, 255, 255))
+                }
+                discHolder.addView(thumbView, LayoutParams(discSz, discSz, Gravity.CENTER))
+                // Center vinyl spindle hole
+                val hole = View(context).apply {
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#E60D161A"))
+                        shape = GradientDrawable.OVAL
+                        setStroke(dpI(1f), Color.argb(120, 255, 255, 255))
+                    }
+                }
+                discHolder.addView(hole, LayoutParams(dpI(11f), dpI(11f), Gravity.CENTER))
+                topRow.addView(discHolder, LinearLayout.LayoutParams(discSz, discSz))
+
+                val info = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dpI(10f), 0, dpI(4f), 0)
+                }
+                titleView.gravity = Gravity.START
+                artistView.gravity = Gravity.START
+                titleView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                artistView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                info.addView(titleView)
+                info.addView(artistView)
+                topRow.addView(info, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                topRow.addView(outputBtn, LinearLayout.LayoutParams(outSz, outSz).apply { gravity = Gravity.TOP })
+                col.addView(topRow)
+
+                col.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
+                col.addView(seekRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                col.addView(controlsRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dpI(4f)
+                })
+                rootFrame.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            }
+
+            // 4) AMBIENT GLOW: Dominant art color + thumb next to title + accent Play/Pause pill
+            else -> {
+                val col = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dpI(12f), dpI(12f), dpI(12f), dpI(10f))
+                }
+                val topRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val thumbSz = dpI(48f)
+                thumbView.background = GradientDrawable().apply {
+                    setColor(Color.argb(60, 255, 255, 255))
+                    cornerRadius = dp(11f)
+                }
+                topRow.addView(thumbView, LinearLayout.LayoutParams(thumbSz, thumbSz))
+
+                val info = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dpI(9f), 0, dpI(4f), 0)
+                }
+                titleView.gravity = Gravity.START
+                artistView.gravity = Gravity.START
+                titleView.setShadowLayer(2f, 0f, 1f, Color.argb(70, 0, 0, 0))
+                artistView.setShadowLayer(1f, 0f, 1f, Color.argb(50, 0, 0, 0))
+                info.addView(titleView)
+                info.addView(artistView)
+                topRow.addView(info, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                topRow.addView(outputBtn, LinearLayout.LayoutParams(outSz, outSz).apply { gravity = Gravity.TOP })
+                col.addView(topRow)
+
+                col.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
+                col.addView(seekRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                col.addView(controlsRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dpI(5f)
+                })
+                rootFrame.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            }
+        }
+        updateSeekVisibility()
+    }
+
+    private fun updatePlayButtonAppearance() {
+        val icon = if (isPlaying) BentoIcon.PAUSE else BentoIcon.PLAY
+        if (mediaStyle == 4) {
+            playBtn.background = GradientDrawable().apply {
+                setColor(accentColor)
+                cornerRadius = 999f
+            }
+            val p = dpI(6f)
+            playBtn.setPadding(p, p, p, p)
+            playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, activeIconColor))
+        } else {
+            playBtn.background = null
+            val p = dpI(4.5f)
+            playBtn.setPadding(p, p, p, p)
+            playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, primaryTextColor))
+        }
+    }
+
+    private fun updateSeekVisibility() {
+        seekRow.visibility = if (showSeekBar && hasTrack && currentDurationMs > 0L) View.VISIBLE else View.GONE
     }
 
     fun updateMedia(
@@ -233,7 +489,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         positionMs: Long = 0L,
         durationMs: Long = 0L
     ) {
-        val hasTrack = !title.isNullOrBlank()
+        hasTrack = !title.isNullOrBlank()
         titleView.text = if (hasTrack) title else "No media playing"
         if (artist.isNullOrBlank()) {
             artistView.visibility = View.GONE
@@ -245,27 +501,33 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         albumArt = art
         currentDurationMs = durationMs
 
+        processedArt = if (art != null && !art.isRecycled) {
+            MediaArtUtils.process(art, trimLetterbox, surfaceColor)
+        } else null
+
         if (hasTrack && durationMs > 0L) {
-            seekRow.visibility = View.VISIBLE
             val frac = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
             if (!seekBarView.isDragging) {
                 seekBarView.progress = frac
                 elapsedView.text = formatTime(positionMs)
             }
             durationView.text = formatTime(durationMs)
-        } else {
-            seekRow.visibility = View.GONE
         }
-
-        if (art != null) {
-            badgeArt.setPadding(0, 0, 0, 0)
-            badgeArt.setImageBitmap(art)
-        } else {
-            val p = dp(9f).toInt()
-            badgeArt.setPadding(p, p, p, p)
-            badgeArt.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, primaryTextColor))
-        }
+        updateSeekVisibility()
+        applyCurrentArt()
         invalidate()
+    }
+
+    private fun applyCurrentArt() {
+        val proc = processedArt
+        if (proc != null && !proc.croppedThumb.isRecycled) {
+            thumbView.setPadding(0, 0, 0, 0)
+            thumbView.setImageBitmap(proc.croppedThumb)
+        } else {
+            val p = dpI(11f)
+            thumbView.setPadding(p, p, p, p)
+            thumbView.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, primaryTextColor))
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -280,24 +542,125 @@ class MediaCardView(context: Context) : FrameLayout(context) {
 
         canvas.save()
         canvas.clipPath(clipPath)
-        canvas.drawRect(rect, bgPaint)
 
-        val art = albumArt
-        if (art != null && !art.isRecycled) {
-            val viewRatio = w / h
-            val bmpRatio = art.width.toFloat() / art.height.toFloat().coerceAtLeast(1f)
-            if (bmpRatio > viewRatio) {
-                val cropW = (art.height * viewRatio).toInt()
-                val left = (art.width - cropW) / 2
-                srcRect.set(left, 0, left + cropW, art.height)
-            } else {
-                val cropH = (art.width / viewRatio).toInt()
-                val top = (art.height - cropH) / 2
-                srcRect.set(0, top, art.width, top + cropH)
+        val proc = processedArt
+        val dimAlpha = ((artDimPercent / 100f) * 230f).roundToInt().coerceIn(0, 235)
+
+        when (mediaStyle) {
+            // 0) SHOWCASE: full crisp trimmed art + smooth bottom-only gradient scrim
+            0 -> {
+                canvas.drawRect(rect, bgPaint)
+                if (proc != null && !proc.croppedThumb.isRecycled) {
+                    val src = MediaArtUtils.computeCenterCropSrc(proc.croppedThumb.width, proc.croppedThumb.height, w, h)
+                    dstRect.set(0, 0, w.roundToInt(), h.roundToInt())
+                    artPaint.alpha = 255
+                    canvas.drawBitmap(proc.croppedThumb, src, dstRect, artPaint)
+
+                    if (bottomGradient == null || lastGradientH != h || lastGradientDim != dimAlpha || lastGradientStyle != 0) {
+                        lastGradientH = h
+                        lastGradientDim = dimAlpha
+                        lastGradientStyle = 0
+                        val topAlpha = (dimAlpha * 0.14f).roundToInt()
+                        val midAlpha = (dimAlpha * 0.68f).roundToInt()
+                        val botAlpha = (dimAlpha * 0.96f + 65).toInt().coerceAtMost(242)
+                        bottomGradient = LinearGradient(
+                            0f, 0f, 0f, h,
+                            intArrayOf(
+                                Color.argb(topAlpha, 8, 14, 18),
+                                Color.argb(midAlpha, 8, 14, 18),
+                                Color.argb(botAlpha, 8, 14, 18)
+                            ),
+                            floatArrayOf(0f, 0.45f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    overlayPaint.shader = bottomGradient
+                    canvas.drawRect(rect, overlayPaint)
+                    overlayPaint.shader = null
+                }
             }
-            canvas.drawBitmap(art, srcRect, rect, artPaint)
-            canvas.drawRect(rect, scrimPaint)
+
+            // 1) SPLIT BANNER: Top ~48% pure crisp art window, bottom solid surface
+            1 -> {
+                canvas.drawRect(rect, bgPaint)
+                val bannerH = (h * 0.48f).coerceAtLeast(dp(56f))
+                bannerRect.set(0f, 0f, w, bannerH)
+                if (proc != null && !proc.croppedThumb.isRecycled) {
+                    val src = MediaArtUtils.computeCenterCropSrc(proc.croppedThumb.width, proc.croppedThumb.height, w, bannerH)
+                    dstRect.set(0, 0, w.roundToInt(), bannerH.roundToInt())
+                    artPaint.alpha = 255
+                    canvas.drawBitmap(proc.croppedThumb, src, dstRect, artPaint)
+                    // Subtle feather into bottom control deck
+                    if (bottomGradient == null || lastGradientH != bannerH || lastGradientStyle != 1) {
+                        lastGradientH = bannerH
+                        lastGradientStyle = 1
+                        bottomGradient = LinearGradient(
+                            0f, bannerH * 0.62f, 0f, bannerH,
+                            Color.TRANSPARENT,
+                            Color.argb(215, Color.red(surfaceColor), Color.green(surfaceColor), Color.blue(surfaceColor)),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    overlayPaint.shader = bottomGradient
+                    canvas.drawRect(bannerRect, overlayPaint)
+                    overlayPaint.shader = null
+                } else {
+                    spindlePaint.color = Color.argb(28, 255, 255, 255)
+                    canvas.drawRect(bannerRect, spindlePaint)
+                }
+            }
+
+            // 2) MINIMAL GLASS: silky blurred backdrop (no black bars!) + soft tint
+            2 -> {
+                canvas.drawRect(rect, bgPaint)
+                if (proc != null && !proc.softBackdrop.isRecycled) {
+                    val src = MediaArtUtils.computeCenterCropSrc(proc.softBackdrop.width, proc.softBackdrop.height, w, h)
+                    dstRect.set(0, 0, w.roundToInt(), h.roundToInt())
+                    softPaint.alpha = 205
+                    canvas.drawBitmap(proc.softBackdrop, src, dstRect, softPaint)
+                    overlayPaint.color = Color.argb((dimAlpha * 0.85f + 45).roundToInt().coerceAtMost(215), 10, 16, 20)
+                    canvas.drawRect(rect, overlayPaint)
+                }
+            }
+
+            // 3) VINYL DISC: sleek solid card with subtle dominant tint wash top-left
+            3 -> {
+                canvas.drawRect(rect, bgPaint)
+                if (proc != null) {
+                    val dom = proc.dominantColor
+                    val grad = LinearGradient(
+                        0f, 0f, w, h,
+                        Color.argb(120, Color.red(dom), Color.green(dom), Color.blue(dom)),
+                        Color.argb(20, 0, 0, 0),
+                        Shader.TileMode.CLAMP
+                    )
+                    overlayPaint.shader = grad
+                    canvas.drawRect(rect, overlayPaint)
+                    overlayPaint.shader = null
+                }
+            }
+
+            // 4) AMBIENT GLOW: rich extracted album color card + soft wash
+            else -> {
+                if (proc != null) {
+                    val dom = proc.dominantColor
+                    bgPaint.color = Color.argb(Color.alpha(surfaceColor).coerceAtLeast(215), Color.red(dom), Color.green(dom), Color.blue(dom))
+                    canvas.drawRect(rect, bgPaint)
+                    bgPaint.color = surfaceColor
+                    if (!proc.softBackdrop.isRecycled) {
+                        val src = MediaArtUtils.computeCenterCropSrc(proc.softBackdrop.width, proc.softBackdrop.height, w, h)
+                        dstRect.set(0, 0, w.roundToInt(), h.roundToInt())
+                        softPaint.alpha = 95
+                        canvas.drawBitmap(proc.softBackdrop, src, dstRect, softPaint)
+                    }
+                    overlayPaint.color = Color.argb((dimAlpha * 0.55f).roundToInt().coerceAtMost(140), 0, 0, 0)
+                    canvas.drawRect(rect, overlayPaint)
+                } else {
+                    canvas.drawRect(rect, bgPaint)
+                }
+            }
         }
+
         canvas.restore()
     }
 
@@ -305,7 +668,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setImageDrawable(BentoIconDrawable.forContext(context, icon, primaryTextColor))
-            val p = dp(5f).toInt()
+            val p = dpI(4.5f)
             setPadding(p, p, p, p)
             setOnClickListener { onClick() }
         }
@@ -336,7 +699,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             private set
         var onSeekRelease: ((Float) -> Unit)? = null
 
-        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(75, 255, 255, 255) }
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(85, 255, 255, 255) }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor }
         private val r = RectF()
 
@@ -344,7 +707,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             val w = width.toFloat()
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
-            val barH = h * 0.24f
+            val barH = h * 0.25f
             val cy = h / 2f
             r.set(0f, cy - barH / 2f, w, cy + barH / 2f)
             canvas.drawRoundRect(r, barH / 2f, barH / 2f, trackPaint)
@@ -354,7 +717,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 r.set(0f, cy - barH / 2f, fx, cy + barH / 2f)
                 canvas.drawRoundRect(r, barH / 2f, barH / 2f, fillPaint)
             }
-            val thumbR = if (isDragging) h * 0.38f else h * 0.28f
+            val thumbR = if (isDragging) h * 0.40f else h * 0.30f
             canvas.drawCircle(fx.coerceIn(thumbR, w - thumbR), cy, thumbR, fillPaint)
         }
 

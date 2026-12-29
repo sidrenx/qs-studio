@@ -50,17 +50,29 @@ class CompactMediaView(
     var onNextClick: (() -> Unit)? = null
     var onCardClick: (() -> Unit)? = null
 
+    var trimLetterbox: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                processedArt = albumArt?.let { MediaArtUtils.process(it, value, surfaceColor) }
+                applyProcessedArt()
+                invalidate()
+            }
+        }
+    var artDimPercent: Int = 42
+        set(value) { field = value.coerceIn(0, 90); invalidate() }
+
     private var playing = false
     private var albumArt: Bitmap? = null
+    private var processedArt: MediaArtUtils.ProcessedArt? = null
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = surfaceColor }
     private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        alpha = 110
-        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0.9f) })
+        isDither = true
     }
-    private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(130, 10, 18, 22) }
+    private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val clipPath = Path()
     private val rect = RectF()
-    private val srcRect = Rect()
+    private val dstRect = Rect()
 
     private val artBadge = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
@@ -156,16 +168,24 @@ class CompactMediaView(
         }
         playing = isPlaying
         albumArt = art
-        if (art != null) {
+        processedArt = if (art != null && !art.isRecycled) {
+            MediaArtUtils.process(art, trimLetterbox, surfaceColor)
+        } else null
+        applyProcessedArt()
+        refreshIcons()
+        invalidate()
+    }
+
+    private fun applyProcessedArt() {
+        val proc = processedArt
+        if (proc != null && !proc.croppedThumb.isRecycled) {
             artBadge.setPadding(0, 0, 0, 0)
-            artBadge.setImageBitmap(art)
+            artBadge.setImageBitmap(proc.croppedThumb)
         } else {
             val pad = dp(8f).toInt()
             artBadge.setPadding(pad, pad, pad, pad)
             artBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, primaryTextColor))
         }
-        refreshIcons()
-        invalidate()
     }
 
     private fun refreshIcons() {
@@ -185,18 +205,14 @@ class CompactMediaView(
         canvas.save()
         canvas.clipPath(clipPath)
         canvas.drawRect(rect, bgPaint)
-        val art = albumArt
-        if (art != null && !art.isRecycled) {
-            val vr = w / h
-            val br = art.width.toFloat() / art.height.toFloat().coerceAtLeast(1f)
-            if (br > vr) {
-                val cw = (art.height * vr).toInt()
-                srcRect.set((art.width - cw) / 2, 0, (art.width + cw) / 2, art.height)
-            } else {
-                val ch = (art.width / vr).toInt()
-                srcRect.set(0, (art.height - ch) / 2, art.width, (art.height + ch) / 2)
-            }
-            canvas.drawBitmap(art, srcRect, rect, artPaint)
+        val proc = processedArt
+        if (proc != null && !proc.softBackdrop.isRecycled) {
+            val src = MediaArtUtils.computeCenterCropSrc(proc.softBackdrop.width, proc.softBackdrop.height, w, h)
+            dstRect.set(0, 0, w.toInt(), h.toInt())
+            artPaint.alpha = 185
+            canvas.drawBitmap(proc.softBackdrop, src, dstRect, artPaint)
+            val dimA = ((artDimPercent / 100f) * 200f).toInt().coerceIn(25, 220)
+            scrimPaint.color = Color.argb(dimA, 10, 18, 22)
             canvas.drawRect(rect, scrimPaint)
         }
         canvas.restore()
