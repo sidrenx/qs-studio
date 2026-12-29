@@ -132,17 +132,6 @@ class TileEditorActivity : Activity() {
                 insets
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.setSystemBarsAppearance(
-                0,
-                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            )
-        }
-        @Suppress("DEPRECATION")
-        run {
-            window.statusBarColor = Color.parseColor("#0C1418")
-            window.navigationBarColor = Color.parseColor("#0C1418")
-        }
 
         // Top Bar
         val topBar = LinearLayout(this).apply {
@@ -266,6 +255,20 @@ class TileEditorActivity : Activity() {
         ))
 
         setContentView(root)
+        root.requestApplyInsets()
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.decorView.windowInsetsController?.setSystemBarsAppearance(
+                    0,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                )
+            }
+            @Suppress("DEPRECATION")
+            run {
+                window.statusBarColor = Color.parseColor("#0C1418")
+                window.navigationBarColor = Color.parseColor("#0C1418")
+            }
+        }
         updateTabs()
         renderAll()
     }
