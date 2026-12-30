@@ -896,7 +896,7 @@ class BentoQsView(
             private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = color
                 style = android.graphics.Paint.Style.STROKE
-                strokeWidth = dpF(2.1f)
+                strokeWidth = 2.1f * resources.displayMetrics.density
                 strokeCap = android.graphics.Paint.Cap.ROUND
                 strokeJoin = android.graphics.Paint.Join.ROUND
             }
@@ -906,7 +906,7 @@ class BentoQsView(
                 super.onDraw(canvas)
                 val cx = width * 0.5f
                 val cy = height * 0.5f
-                val r = dpF(7.2f)
+                val r = 7.2f * resources.displayMetrics.density
                 path.reset()
                 path.moveTo(cx + r, cy)
                 path.lineTo(cx - r, cy)
@@ -934,7 +934,7 @@ class BentoQsView(
             val strokeAlpha = if (pal.isDark) 215 else 195
             setColor(QsConfig.applyAlpha(pal.accent, fillAlpha))
             cornerRadius = dpF(28)
-            setStroke(dpF(1.5f).roundToInt().coerceAtLeast(2), QsConfig.applyAlpha(pal.accent, strokeAlpha))
+            setStroke((1.5f * resources.displayMetrics.density).roundToInt().coerceAtLeast(2), QsConfig.applyAlpha(pal.accent, strokeAlpha))
         }
 
     private fun rebuildEditInspectorOnly() {
