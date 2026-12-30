@@ -1207,7 +1207,7 @@ class BentoQsView(
                 tint
             }
             background = if (isSplitLand) {
-                android.graphics.drawable.InsetDrawable(rawBg, dp(6), dp(2), dp(6), dp(10))
+                android.graphics.drawable.InsetDrawable(rawBg, dp(4), dp(2), dp(10), dp(10))
             } else {
                 rawBg
             }
@@ -1218,7 +1218,7 @@ class BentoQsView(
                 if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
             }
             background = if (isSplitLand) {
-                android.graphics.drawable.InsetDrawable(solid, dp(6), dp(2), dp(6), dp(10))
+                android.graphics.drawable.InsetDrawable(solid, dp(4), dp(2), dp(10), dp(10))
             } else {
                 solid
             }
@@ -1258,8 +1258,8 @@ class BentoQsView(
     private fun computeHorizontalPads(isLand: Boolean, isSplitLand: Boolean): Pair<Int, Int> {
         val (insetL, insetR) = horizontalInsets()
         val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(12) else config.outerPaddingH)
-        val padL = if (isSplitLand) dp(18) else padH + insetL
-        val padR = if (isSplitLand) dp(18) else padH + insetR
+        val padL = if (isSplitLand) dp(10) else padH + insetL
+        val padR = if (isSplitLand) dp(22) else padH + insetR
         return padL to padR
     }
 
@@ -1300,9 +1300,20 @@ class BentoQsView(
         val gapH = dp(if (isLand) config.gapH.coerceAtMost(10) else config.gapH)
         val baseGapV = dp(if (isLand) config.gapV.coerceAtMost(10) else config.gapV)
         val cols = config.effectiveColumns(isLand)
+        val screenW = resources.displayMetrics.widthPixels
         val actualBentoW = if (width > 0) width else totalWidthPx
-        val effectiveTotalW = if (isSplitLand && actualBentoW > resources.displayMetrics.widthPixels * 0.7f) {
-            (actualBentoW * 0.50f).roundToInt()
+        val effectiveTotalW = if (isSplitLand) {
+            val baseHalf = if (actualBentoW > screenW * 0.7f) (actualBentoW * 0.50f).roundToInt() else actualBentoW
+            val (iL, _) = horizontalInsets()
+            val selfLeft = if (isAttachedToWindow) {
+                val loc = IntArray(2)
+                getLocationOnScreen(loc)
+                loc[0].coerceIn(0, (screenW * 0.25f).toInt())
+            } else 0
+            // Real physical screen width is displayMetrics.widthPixels + cutout inset; keep right edge strictly left of 50%
+            val realScreenHalf = (screenW + iL) / 2
+            val maxSafeW = (realScreenHalf - selfLeft - dp(4)).coerceAtLeast(dp(220))
+            minOf(baseHalf, maxSafeW)
         } else actualBentoW
         val editBoxPad = if (isEditing) dp(10) else 0
         val usableW = (effectiveTotalW - padL - padR - editBoxPad * 2).coerceAtLeast(dp(180))
@@ -1992,7 +2003,7 @@ class BentoQsView(
 
             if (showDots) {
                 dotsRow.visibility = View.VISIBLE
-                dotsRow.setPadding(0, dp(6), 0, botReserve)
+                dotsRow.setPadding(padL, dp(6), padR, botReserve)
                 pages.indices.forEach { idx ->
                     val dot = View(context).apply {
                         setOnClickListener { pager.setCurrentPage(idx, smooth = true) }
