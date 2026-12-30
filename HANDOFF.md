@@ -28,8 +28,11 @@ Next task:
   - `custom(com.google.android.gms/.nearby.sharing.SharingTileService)` (Quick Share)
 
 ## 3. Current Release State
-- **Latest release:** `v0.6.5-alpha` (`versionCode = 28`)
+- **Latest release:** `v0.6.6-alpha` (`versionCode = 29`)
 - **Repo:** `https://github.com/sidrenx/axion-qs-bento` (private, branch `main`)
+- **Public Releases Repo (APK-only, no source code):** `https://github.com/sidrenx/axion-qs-bento-releases`
+  - Connected directly to `AppUpdater.kt` for 100% zero-setup in-app updates (no token needed on device).
+  - Automatic mirroring from `.github/workflows/build.yml` runs whenever `RELEASES_REPO_TOKEN` (fine-grained PAT with `Contents: Read and write` scoped only to `axion-qs-bento-releases`) is saved in `sidrenx/axion-qs-bento` GitHub Actions Secrets.
 - **What's already shipped:**
   - `v0.1.0`–`v0.1.1`: Core LSPosed module (`QSFragmentCompose` `onCreateView`/`setQsExpansion`/`setExpanded` hooks), `CrashGuard` circuit breaker, `ConfigProvider` + `XSharedPreferences` dual config bridge.
   - `v0.2.0`–`v0.2.3`: Permanent release keystore in GitHub Secrets, `SystemUiRegistry` capturing live `QSTileImpl` & SystemUI controllers, split pill clicks (badge = toggle, body = popup), `BentoQqsBarView` single-swipe QQS, empty-space collapse hook (`getQsMinExpansionHeight` / `calculateNotificationsTopPadding`), duplicate stock media hiding.
@@ -54,6 +57,7 @@ Next task:
   - `v0.6.3`: **Real 3rd-Party Tile Icons + Live Frosted Blur** — cached `QSTile.State.icon` loader (`SystemUiBridge.readCustomTileIcon`) rendering real icons for `custom(...)` tiles (Dolby Atmos, Quick Share, Network Mode, Song Search, etc.) with smooth animated tinting in both `BentoQsView` and `BentoQqsBarView`, plus Android 12+ `BackgroundBlurDrawable` frosted blur layered under translucent tint in `BentoQsView.applyPanelBackground()` (graceful fallback on unsupported ROMs).
   - `v0.6.4`: **PixelOS Edit Tiles Border, Chrome & M3 Expressive Motion** — rounded translucent outer grid container (`28dp` corner, `1.5dp` pale accent stroke), clean borderless unselected tiles (removed cluttered per-tile strokes, `−` and `2×1` badges), crisp `2dp` pill selection border with border-straddling capsule resize handles and live drag-only span pill, PixelOS `←` / `[Full | Short]` / `Remove` / `Done` header + `"Edit tiles"` headline + rounded-top `"Add tiles"` bottom card, M3 Expressive `emphasizedDecel` interpolator across Edit entry/exit, position+size resize morphing, magnetic ghost drag lift/settle (`settlingGhost` safe cleanup), pager snapping, and quintic smootherstep Short↔Full QS crossfade.
   - `v0.6.5`: **Zero-Server GitHub Releases In-App Updater** — `AppUpdater.kt` + zero-dep `ApkFileProvider.kt` checking GitHub Releases API (including `-alpha` prereleases) with SemVer comparator, 6-hour silent auto-check, Home update banner, Shade & Tools update card, live download `ProgressBar`, redirect-safe downloads (never leaks auth token to CDN/S3), SHA-256 verification against GitHub asset `digest`, native Android Package Installer handoff, and optional local-only PAT support for private repos.
+  - `v0.6.6`: **Public APK-Only Update Channel** — pointed `AppUpdater` to `sidrenx/axion-qs-bento-releases` (public, APK-only, no source code) and added optional GitHub Actions release mirroring via `RELEASES_REPO_TOKEN`.
 - **Planned next phases:**
   - Phase 2 (`v0.6.0-alpha`): Bluetooth Fast Pair `productImage` + L/R/Case battery + `2×2` multi-device pager, multi-session media carousel, `2×2` Stacked Tiles.
   - Phase 3 (`v0.7.0-alpha`): Cross-ROM `QsHostAdapter` (`ComposeQsHostAdapter`, `LegacyQsHostAdapter`, `SceneContainerHostAdapter`, optional overlay fallback).
