@@ -590,8 +590,7 @@ class MainActivity : Activity() {
                 showDiagnosticsDialog()
             }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) })
             row.addView(makeChipButton("Reset Safe Mode", t.bgElevated, t.textPrimary) {
-                sendBroadcast(Intent(QsConfig.ACTION_RESET_SAFE_MODE).setPackage("com.android.systemui"))
-                toast("Sent Safe Mode reset")
+                resetSafeMode()
             }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(6) })
             card.addView(row)
         }
@@ -902,8 +901,7 @@ class MainActivity : Activity() {
                 setPadding(0, dp(8), 0, 0)
             }
             row.addView(makeChipButton("Reset Safe Mode", t.bgElevated, t.textPrimary) {
-                sendBroadcast(Intent(QsConfig.ACTION_RESET_SAFE_MODE).setPackage("com.android.systemui"))
-                toast("Sent Safe Mode reset")
+                resetSafeMode()
             }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) })
             row.addView(makeChipButton("Diagnostics", t.bgElevated, t.textPrimary) {
                 showDiagnosticsDialog()
@@ -1250,11 +1248,36 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun resetSafeMode() {
+        runCatching {
+            sendBroadcast(Intent(QsConfig.ACTION_RESET_SAFE_MODE).setPackage("com.android.systemui"))
+        }
+        toast("Resetting Safe Mode...")
+        Thread {
+            val clearedFile = runCatching {
+                val p = Runtime.getRuntime().exec(
+                    arrayOf("su", "-c", "rm -f /data/user_de/0/com.android.systemui/files/axion_qs_bento_guard.json")
+                )
+                val code = p.waitFor()
+                p.destroy()
+                code == 0
+            }.getOrDefault(false)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    toast(if (clearedFile) "Safe Mode cleared — tap Restart UI if still stock QS" else "Sent Safe Mode reset")
+                }
+            }
+        }.start()
+    }
+
     private fun restartSystemUi() {
         toast("Restarting SystemUI...")
         Thread {
             val result = runCatching {
-                val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "killall com.android.systemui"))
+                // Intentional manual restart should not trip CrashGuard's crash-loop counter
+                val p = Runtime.getRuntime().exec(
+                    arrayOf("su", "-c", "rm -f /data/user_de/0/com.android.systemui/files/axion_qs_bento_guard.json; killall com.android.systemui")
+                )
                 val code = p.waitFor()
                 p.destroy()
                 if (code == 0) "SystemUI restarting..." else "Root command failed (code $code)"

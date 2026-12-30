@@ -59,6 +59,8 @@ object QsBentoHook {
     private var keyguardManager: android.app.KeyguardManager? = null
     private var lastContainerKey = ""
     private var shadeRootRef: WeakReference<View>? = null
+    private var lastFragmentRef: WeakReference<Any>? = null
+    private var lastRootRef: WeakReference<View>? = null
     private val hookedShadeRootClasses = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var qqsTouchCaptured = false
     private val qqsScreenLoc = IntArray(2)
@@ -132,14 +134,21 @@ object QsBentoHook {
                     }
 
                     QsConfig.ACTION_RESET_SAFE_MODE -> {
-                        if (CrashGuard.safeModeActive || sessionBypass) {
+                        if (CrashGuard.safeModeActive || sessionBypass || bentoViewRef?.get() == null) {
                             CrashGuard.reset(context)
                             sessionBypass = false
                             config = ConfigStore.loadInSystemUi(context)
                             bridgeRef?.config = config
                             bridgeRef?.hapticsEnabled = config.sliderHaptics
                             reportStatus(context, "Active (Safe Mode reset)")
-                            mainHandler.post { applyVisibility() }
+                            mainHandler.post {
+                                val frag = lastFragmentRef?.get()
+                                val rt = lastRootRef?.get()
+                                if (bentoViewRef?.get() == null && frag != null && rt != null) {
+                                    runCatching { handleViewCreated(frag, rt) }
+                                }
+                                applyVisibility()
+                            }
                         }
                     }
 
@@ -463,8 +472,13 @@ object QsBentoHook {
         val ctx = root.context ?: return
         appContextRef = WeakReference(ctx.applicationContext)
         SystemUiRegistry.appContext = ctx.applicationContext
+        lastFragmentRef = WeakReference(fragment)
+        lastRootRef = WeakReference(root)
         config = ConfigStore.loadInSystemUi(ctx)
         sessionBypass = config.forceBypass
+        // Always register observers before Safe Mode check so ACTION_RESET_SAFE_MODE
+        // and config updates are never deadlocked when Safe Mode is active.
+        registerObservers(ctx)
 
         val safeToRun = CrashGuard.checkAndRecordStart(ctx, config.crashGuardEnabled)
         if (!safeToRun) {

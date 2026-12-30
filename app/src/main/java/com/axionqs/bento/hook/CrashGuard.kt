@@ -25,6 +25,12 @@ object CrashGuard {
     var lastReason: String = ""
         private set
 
+    @Volatile
+    private var processStartChecked: Boolean = false
+
+    @Volatile
+    private var lastProcessResult: Boolean = true
+
     private fun guardFile(context: Context): File {
         val dp = context.createDeviceProtectedStorageContext()
         return File(dp.filesDir, GUARD_FILE)
@@ -42,8 +48,18 @@ object CrashGuard {
     fun checkAndRecordStart(context: Context, enabled: Boolean): Boolean {
         if (!enabled) {
             safeModeActive = false
+            lastReason = ""
+            processStartChecked = true
+            lastProcessResult = true
+            runCatching { guardFile(context).delete() }
             return true
         }
+        // Only record once per SystemUI process lifetime: rotating/theme changes recreate
+        // QSFragmentCompose without SystemUI crashing or restarting.
+        if (processStartChecked) {
+            return lastProcessResult && !safeModeActive
+        }
+        processStartChecked = true
         return runCatching {
             val file = guardFile(context)
             val now = System.currentTimeMillis()
@@ -54,6 +70,7 @@ object CrashGuard {
             if (prev.optBoolean("tripped", false)) {
                 safeModeActive = true
                 lastReason = prev.optString("reason", "Safe mode previously tripped")
+                lastProcessResult = false
                 XposedBridge.log("[AxionQsBento] CrashGuard SAFE MODE active: $lastReason")
                 return false
             }
@@ -77,6 +94,7 @@ object CrashGuard {
                 writeAtomic(file, out.toString())
                 safeModeActive = true
                 lastReason = reason
+                lastProcessResult = false
                 XposedBridge.log("[AxionQsBento] CrashGuard TRIPPED: $reason")
                 return false
             }
@@ -84,9 +102,11 @@ object CrashGuard {
             out.put("tripped", false)
             writeAtomic(file, out.toString())
             safeModeActive = false
+            lastProcessResult = true
             true
         }.getOrElse {
             XposedBridge.log("[AxionQsBento] CrashGuard error (failing open safely): ${it.message}")
+            lastProcessResult = true
             true
         }
     }
@@ -109,6 +129,7 @@ object CrashGuard {
     fun tripNow(context: Context, reason: String) {
         runCatching {
             safeModeActive = true
+            lastProcessResult = false
             lastReason = reason
             val obj = JSONObject().apply {
                 put("tripped", true)
@@ -123,6 +144,8 @@ object CrashGuard {
     fun reset(context: Context) {
         runCatching {
             safeModeActive = false
+            lastProcessResult = true
+            processStartChecked = true
             lastReason = ""
             guardFile(context).delete()
         }
