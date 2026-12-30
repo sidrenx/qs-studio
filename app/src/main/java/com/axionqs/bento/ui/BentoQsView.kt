@@ -2319,19 +2319,19 @@ class BentoQsView(
             outerColumn.setPadding(0, targetTop, 0, 0)
         }
         val (insetL, insetR) = horizontalInsets()
-        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(16) else config.outerPaddingH)
-        val padL = padH + insetL
-        val padR = if (isSplitLand) dp(10) else padH + insetR
+        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(14) else config.outerPaddingH)
+        val padL = if (isSplitLand) padH + dp(12) else padH + insetL
+        val padR = if (isSplitLand) dp(18) else padH + insetR
         val navInsetBot = runCatching {
             rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
         }.getOrDefault(0)
-        val padBot = dp(if (isLand) config.outerPaddingBottom.coerceAtMost(18) else config.outerPaddingBottom)
-        val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(if (isLand) 18 else 24))
+        val padBot = dp(if (isLand) config.outerPaddingBottom.coerceAtMost(16) else config.outerPaddingBottom)
+        val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(if (isLand) 20 else 24))
         val colBot = if (isEditing) dp(12) else safeBot
         if (rootColumn.paddingLeft != padL || rootColumn.paddingRight != padR || rootColumn.paddingBottom != colBot) {
             rootColumn.setPadding(padL, rootColumn.paddingTop, padR, colBot)
         }
-        if ((config.showHeader || isEditing) && (headerSlot.paddingLeft != padL || headerSlot.paddingRight != padR)) {
+        if (((config.showHeader && !isLand) || isEditing) && (headerSlot.paddingLeft != padL || headerSlot.paddingRight != padR)) {
             headerSlot.setPadding(padL, 0, padR, headerSlot.paddingBottom)
         }
         if (isEditing) {
