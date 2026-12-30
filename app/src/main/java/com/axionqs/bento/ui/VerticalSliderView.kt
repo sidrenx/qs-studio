@@ -295,12 +295,12 @@ class VerticalSliderView(
                 dragging = false
                 axisRejected = false
                 isUserDragging = false
+                parent?.requestDisallowInterceptTouchEvent(true)
                 if (!accidentalTouchGuard) {
                     isUserDragging = true
                     animate().cancel()
                     animate().scaleX(0.97f).scaleY(0.985f).setDuration(70L).start()
                     if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
-                    parent?.requestDisallowInterceptTouchEvent(true)
                 }
                 return true
             }

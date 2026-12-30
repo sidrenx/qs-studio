@@ -146,7 +146,7 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
         if (!isPointInView(v, rawX, rawY)) return false
         if (v is RingerSliderView) return true
         if (v is MediaCardView && v.isSeekBarAt(rawX, rawY)) return true
-        if (v is VerticalSliderView && v.width > v.height * 1.25f) return true
+        if (v is VerticalSliderView) return true
         if (v is ViewGroup) {
             for (i in v.childCount - 1 downTo 0) {
                 if (hasHorizontalControlAt(v.getChildAt(i), rawX, rawY)) return true

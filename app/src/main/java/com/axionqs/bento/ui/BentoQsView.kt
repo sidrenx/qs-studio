@@ -1502,7 +1502,7 @@ class BentoQsView(
             if (filteredLayout.isNotEmpty()) filteredLayout else BentoItem.defaultFullLayout(availableSpecs)
         }
 
-        usingPagedMode = !isLand && config.qsHorizontalPaging && !(isEditing && editTargetQqs)
+        usingPagedMode = config.qsHorizontalPaging && !(isEditing && editTargetQqs)
 
         fun buildGridPage(
             packed: com.axionqs.bento.config.PackedBentoGrid,
@@ -1887,7 +1887,7 @@ class BentoQsView(
         if (usingPagedMode) {
             scrollView.visibility = View.GONE
             pager.visibility = View.VISIBLE
-            val rowsPerPage = config.qsRowsPerPage.coerceIn(3, 7)
+            val rowsPerPage = if (isLand) config.qsRowsPerPage.coerceIn(2, 4) else config.qsRowsPerPage.coerceIn(3, 7)
             val pages = BentoGridPacker.packPaged(rawLayout, cols, rowsPerPage)
             val showDots = pages.size > 1
             val dotsH = if (showDots) dp(24) else dp(6)
