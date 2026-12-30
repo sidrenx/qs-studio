@@ -1302,7 +1302,7 @@ class BentoQsView(
         val padTop = resolveTopPaddingPx(isLand) + if (isSplitLand) dp(2) else 0
         val padBot = dp(if (isLand) config.outerPaddingBottom.coerceAtMost(16) else config.outerPaddingBottom)
         outerColumn.setPadding(0, padTop, 0, 0)
-        val contentTopPad = if ((config.showHeader && !isLand) || isEditing) dp((config.headerBottomGap - 8).coerceAtLeast(0)) else dp(if (isSplitLand) 8 else 0)
+        val contentTopPad = if ((config.showHeader && !isLand) || isEditing) dp((config.headerBottomGap - 8).coerceAtLeast(0)) else 0
         val navInsetBot = runCatching {
             rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
         }.getOrDefault(0)
@@ -1333,17 +1333,17 @@ class BentoQsView(
             val (iL, iR) = horizontalInsets()
             android.util.Log.i("AxionQsBento", "land rebuild: w=$width totalW=$totalWidthPx effW=$effectiveTotalW padL=$padL padR=$padR iL=$iL iR=$iR usableW=$usableW cellW=$cellW cols=$cols split=$isSplitLand")
         }
-        val maxLandCell = dp(if (isSplitLand) 84 else 72)
+        val maxLandCell = dp(if (isSplitLand) 92 else 72)
         val effectiveCellSize = if (isLand) cellW.coerceAtMost(maxLandCell) else cellW
         val rawTileW = (effectiveCellSize * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
         val baseRowUnitH = if (isLand) {
-            minOf(if (config.tileSquareLock) rawTileW else dp(config.tileHeight), dp(if (isSplitLand) 70 else 62))
+            minOf(if (config.tileSquareLock) rawTileW else dp(config.tileHeight), dp(if (isSplitLand) 86 else 62))
         } else {
             if (config.tileSquareLock) rawTileW else dp(config.tileHeight)
         }
-        val basePillH = if (isLand) dp(config.pillHeight.coerceAtMost(if (isSplitLand) 68 else 62)) else dp(config.pillHeight)
-        val baseMediaH = if (isLand) dp(config.mediaHeight.coerceAtMost(if (isSplitLand) 148 else 136)) else dp(config.mediaHeight)
-        val baseSliderH = if (isLand) dp(config.sliderHeight.coerceAtMost(if (isSplitLand) 148 else 136)) else dp(config.sliderHeight)
+        val basePillH = if (isLand) dp(config.pillHeight.coerceAtMost(if (isSplitLand) 84 else 62)) else dp(config.pillHeight)
+        val baseMediaH = if (isLand) dp(config.mediaHeight.coerceAtMost(if (isSplitLand) 182 else 136)) else dp(config.mediaHeight)
+        val baseSliderH = if (isLand) dp(config.sliderHeight.coerceAtMost(if (isSplitLand) 182 else 136)) else dp(config.sliderHeight)
 
         val accent = pal.accent
         val activeIcon = pal.activeIcon
@@ -1949,11 +1949,11 @@ class BentoQsView(
             val rowsPerPage = if (isLand) config.qsRowsPerPage.coerceIn(2, 4) else config.qsRowsPerPage.coerceIn(3, 7)
             val pages = BentoGridPacker.packPaged(rawLayout, cols, rowsPerPage)
             val showDots = pages.size > 1
-            val dotsH = if (showDots) dp(24) else dp(6)
+            val dotsH = if (showDots) dp(if (isSplitLand) 18 else 24) else dp(6)
             val editExtraH = if (isEditing) dp(116) + editBoxPad * 2 else 0
-            val botReserve = if (isEditing) dp(6) else if (isSplitLand) safeBot + dp(10) else safeBot
+            val botReserve = if (isEditing) dp(6) else if (isSplitLand) dp(20) else safeBot
             val screenH = if (height > dp(320)) height else resources.displayMetrics.heightPixels
-            val cardBotExtra = if (isSplitLand) dp(14) else 0
+            val cardBotExtra = if (isSplitLand) dp(2) else 0
             val availH = (screenH - padTop - contentTopPad - headerEstH - dotsH - editExtraH - botReserve - cardBotExtra).coerceAtLeast(dp(180))
 
             // Compute natural height of the tallest page; auto-scale proportionally so all rows fit cleanly
@@ -2005,7 +2005,12 @@ class BentoQsView(
                         clipChildren = true
                         clipToPadding = true
                         setPadding(padL, contentTopPad, padR, 0)
-                        addView(grid, LayoutParams(usableW, gridH))
+                        val gridLp = if (isSplitLand) {
+                            LayoutParams(usableW, gridH, Gravity.CENTER_VERTICAL)
+                        } else {
+                            LayoutParams(usableW, gridH)
+                        }
+                        addView(grid, gridLp)
                     }
                 }
             }
@@ -2359,7 +2364,7 @@ class BentoQsView(
         }.getOrDefault(0)
         val padBot = dp(if (isLand) config.outerPaddingBottom.coerceAtMost(16) else config.outerPaddingBottom)
         val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(if (isLand) 20 else 24))
-        val colBot = if (isEditing) dp(12) else if (isSplitLand) safeBot + dp(10) else safeBot
+        val colBot = if (isEditing) dp(12) else if (isSplitLand) dp(20) else safeBot
         if (rootColumn.paddingLeft != padL || rootColumn.paddingRight != padR || rootColumn.paddingBottom != colBot) {
             rootColumn.setPadding(padL, rootColumn.paddingTop, padR, colBot)
         }
@@ -2384,7 +2389,7 @@ class BentoQsView(
                     }
                 }
             }
-            val botReserve = if (isEditing) dp(8) else if (isSplitLand) safeBot + dp(10) else safeBot
+            val botReserve = if (isEditing) dp(8) else if (isSplitLand) dp(20) else safeBot
             for (i in 0 until pager.childCount) {
                 val page = pager.getChildAt(i)
                 if (page.paddingLeft != padL || page.paddingRight != padR) {
@@ -2516,6 +2521,19 @@ class BentoQsView(
     private val tmpLoc = IntArray(2)
 
     private fun resolveTopPaddingPx(isLand: Boolean = isLandscapeView()): Int {
+        if (isLand && config.landscapeSplitShade) {
+            val insetTop = runCatching {
+                rootWindowInsets?.getInsets(
+                    android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()
+                )?.top ?: 0
+            }.getOrDefault(0)
+            val selfY = if (isAttachedToWindow) {
+                getLocationOnScreen(tmpLoc)
+                tmpLoc[1]
+            } else 0
+            // Split-shade QS card already sits below the status bar on PixelOS 17; only clear actual overlap.
+            return if (insetTop > 0 && selfY < insetTop) (insetTop - selfY) + dp(8) else dp(12)
+        }
         val fallback = if (isLand) dp(config.extraTopOffset.coerceAtLeast(8) + 22) else dp(config.outerPaddingTop)
         if (!config.autoClearHeader) return fallback
         var detectedBottom = 0
