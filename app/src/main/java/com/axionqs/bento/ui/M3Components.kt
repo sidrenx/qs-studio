@@ -16,8 +16,24 @@ import android.view.View
 import kotlin.math.roundToInt
 
 /**
- * Pure Android Framework Material 3 Expressive tokens & Canvas widgets
- * matching PixelOS 17 Settings polish (zero AndroidX / Material deps).
+ * Companion app surface treatment — switchable instantly from Style → App Surface.
+ *  - TONAL:   Borderless PixelOS 17 segmented tonal cards (default, zero outer border)
+ *  - OUTLINE: Crisp 1dp hairline border on cards & controls
+ *  - FLAT:    Minimal flat dividers directly on the canvas
+ */
+enum class SurfaceStyle(val index: Int, val label: String) {
+    TONAL(0, "Tonal"),
+    OUTLINE(1, "Outline"),
+    FLAT(2, "Flat");
+
+    companion object {
+        fun fromIndex(i: Int): SurfaceStyle = values().firstOrNull { it.index == i } ?: TONAL
+    }
+}
+
+/**
+ * Neutral, restrained Material You palette modeled directly on PixelOS 17 Settings
+ * (high readability, calm hierarchy, zero loud neon gradients).
  */
 data class M3Tokens(
     val isDark: Boolean,
@@ -47,52 +63,52 @@ data class M3Tokens(
         fun of(dark: Boolean): M3Tokens = if (dark) {
             M3Tokens(
                 isDark = true,
-                bgRoot = Color.parseColor("#0D1114"),
-                bgCard = Color.parseColor("#151B20"),
-                bgHigh = Color.parseColor("#1E262E"),
-                bgNav = Color.parseColor("#13191E"),
-                stroke = Color.parseColor("#232E37"),
-                divider = Color.parseColor("#1E272F"),
-                accent = Color.parseColor("#A8D8FF"),
-                accentInk = Color.parseColor("#062033"),
-                accentContainer = Color.parseColor("#1C3548"),
-                onAccentContainer = Color.parseColor("#D4ECFF"),
-                textPrimary = Color.parseColor("#EFF4F8"),
-                textSecondary = Color.parseColor("#94A3B0"),
-                textTertiary = Color.parseColor("#6B7B88"),
-                ok = Color.parseColor("#6AD6A8"),
-                okBg = Color.parseColor("#122D23"),
-                warn = Color.parseColor("#FFB4A9"),
-                warnBg = Color.parseColor("#3B1D1A"),
-                switchOffTrack = Color.parseColor("#25303A"),
-                switchOffOutline = Color.parseColor("#627382"),
-                switchOffThumb = Color.parseColor("#96A7B5"),
-                ripple = Color.argb(38, 255, 255, 255)
+                bgRoot = Color.parseColor("#111315"),
+                bgCard = Color.parseColor("#1B1E22"),
+                bgHigh = Color.parseColor("#25292E"),
+                bgNav = Color.parseColor("#171A1D"),
+                stroke = Color.parseColor("#2E343B"),
+                divider = Color.parseColor("#23282E"),
+                accent = Color.parseColor("#A9CEEE"),
+                accentInk = Color.parseColor("#0D2F48"),
+                accentContainer = Color.parseColor("#233A4E"),
+                onAccentContainer = Color.parseColor("#D4E7F8"),
+                textPrimary = Color.parseColor("#E3E6EA"),
+                textSecondary = Color.parseColor("#9DA5AE"),
+                textTertiary = Color.parseColor("#737B84"),
+                ok = Color.parseColor("#7CD2A7"),
+                okBg = Color.parseColor("#172D23"),
+                warn = Color.parseColor("#F2B8B5"),
+                warnBg = Color.parseColor("#3D1E1D"),
+                switchOffTrack = Color.parseColor("#2B3036"),
+                switchOffOutline = Color.parseColor("#6E7781"),
+                switchOffThumb = Color.parseColor("#9EA7B1"),
+                ripple = Color.argb(30, 255, 255, 255)
             )
         } else {
             M3Tokens(
                 isDark = false,
-                bgRoot = Color.parseColor("#F1F5F8"),
+                bgRoot = Color.parseColor("#EFF2F6"),
                 bgCard = Color.parseColor("#FFFFFF"),
-                bgHigh = Color.parseColor("#E6ECF2"),
-                bgNav = Color.parseColor("#FFFFFF"),
-                stroke = Color.parseColor("#DCE4EC"),
-                divider = Color.parseColor("#EBF0F4"),
-                accent = Color.parseColor("#14669E"),
+                bgHigh = Color.parseColor("#E4E9EF"),
+                bgNav = Color.parseColor("#F8FAFC"),
+                stroke = Color.parseColor("#D3DBE3"),
+                divider = Color.parseColor("#E7ECF1"),
+                accent = Color.parseColor("#1C5E8E"),
                 accentInk = Color.WHITE,
-                accentContainer = Color.parseColor("#D4EAFC"),
-                onAccentContainer = Color.parseColor("#093554"),
-                textPrimary = Color.parseColor("#111920"),
-                textSecondary = Color.parseColor("#546574"),
-                textTertiary = Color.parseColor("#7D8E9C"),
-                ok = Color.parseColor("#147A53"),
-                okBg = Color.parseColor("#D7F3E7"),
+                accentContainer = Color.parseColor("#D4E7F7"),
+                onAccentContainer = Color.parseColor("#0C314E"),
+                textPrimary = Color.parseColor("#181C20"),
+                textSecondary = Color.parseColor("#545D66"),
+                textTertiary = Color.parseColor("#7D8791"),
+                ok = Color.parseColor("#14744D"),
+                okBg = Color.parseColor("#D8F1E5"),
                 warn = Color.parseColor("#B3261E"),
-                warnBg = Color.parseColor("#FCE6E4"),
-                switchOffTrack = Color.parseColor("#E4EBF0"),
-                switchOffOutline = Color.parseColor("#6B7D8C"),
-                switchOffThumb = Color.parseColor("#586A79"),
-                ripple = Color.argb(28, 20, 102, 158)
+                warnBg = Color.parseColor("#F9E3E1"),
+                switchOffTrack = Color.parseColor("#E2E7ED"),
+                switchOffOutline = Color.parseColor("#727C87"),
+                switchOffThumb = Color.parseColor("#5B6570"),
+                ripple = Color.argb(22, 24, 28, 32)
             )
         }
     }
@@ -104,6 +120,41 @@ fun m3Rounded(color: Int, radiusPx: Float, strokePx: Int = 0, strokeColor: Int =
         cornerRadius = radiusPx
         if (strokePx > 0) setStroke(strokePx, strokeColor)
     }
+
+/** Android 16/17 M3 Expressive corner radii for grouped list items (22dp outer, 4dp inner). */
+fun m3ItemRadii(index: Int, count: Int, outerPx: Float, innerPx: Float): FloatArray {
+    val isFirst = index == 0
+    val isLast = index == count - 1
+    val top = if (isFirst) outerPx else innerPx
+    val bot = if (isLast) outerPx else innerPx
+    return floatArrayOf(top, top, top, top, bot, bot, bot, bot)
+}
+
+/** Connected horizontal segment corner radii (999dp outer ends, innerPx inner seams). */
+fun m3SegmentRadii(index: Int, count: Int, outerPx: Float, innerPx: Float): FloatArray {
+    val l = if (index == 0) outerPx else innerPx
+    val r = if (index == count - 1) outerPx else innerPx
+    return floatArrayOf(l, l, r, r, r, r, l, l)
+}
+
+fun m3ShapeRipple(
+    baseColor: Int,
+    rippleColor: Int,
+    radii: FloatArray,
+    strokePx: Int = 0,
+    strokeColor: Int = 0
+): RippleDrawable {
+    val content = GradientDrawable().apply {
+        setColor(baseColor)
+        cornerRadii = radii
+        if (strokePx > 0) setStroke(strokePx, strokeColor)
+    }
+    val mask = GradientDrawable().apply {
+        setColor(Color.WHITE)
+        cornerRadii = radii
+    }
+    return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
+}
 
 fun m3Ripple(
     baseColor: Int,
@@ -126,7 +177,7 @@ fun m3LerpColor(a: Int, b: Int, t: Float): Int {
     return Color.argb(aa, rr, gg, bb)
 }
 
-/** Material 3 Expressive 52×32dp animated pill toggle with crisp checkmark thumb. */
+/** Material 3 Expressive 52×32dp animated toggle with exact AOSP proportions. */
 class M3Switch(context: Context, private var tokens: M3Tokens) : View(context) {
     private val density = context.resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -148,9 +199,7 @@ class M3Switch(context: Context, private var tokens: M3Tokens) : View(context) {
     init {
         isClickable = true
         isFocusable = true
-        setOnClickListener {
-            toggle(notify = true)
-        }
+        setOnClickListener { toggle(notify = true) }
     }
 
     fun applyTokens(t: M3Tokens) {
@@ -173,7 +222,7 @@ class M3Switch(context: Context, private var tokens: M3Tokens) : View(context) {
             return
         }
         anim = ValueAnimator.ofFloat(progress, target).apply {
-            duration = 220L
+            duration = 200L
             interpolator = BentoMotion.emphasizedDecel
             addUpdateListener {
                 progress = it.animatedValue as Float
@@ -191,9 +240,7 @@ class M3Switch(context: Context, private var tokens: M3Tokens) : View(context) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val w = (52f * density).roundToInt()
-        val h = (32f * density).roundToInt()
-        setMeasuredDimension(w, h)
+        setMeasuredDimension((52f * density).roundToInt(), (32f * density).roundToInt())
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -201,16 +248,14 @@ class M3Switch(context: Context, private var tokens: M3Tokens) : View(context) {
         val h = height.toFloat()
         val r = h * 0.5f
 
-        val trackCol = m3LerpColor(tokens.switchOffTrack, tokens.accent, progress)
         rect.set(0f, 0f, w, h)
         paint.style = Paint.Style.FILL
-        paint.color = trackCol
+        paint.color = m3LerpColor(tokens.switchOffTrack, tokens.accent, progress)
         canvas.drawRoundRect(rect, r, r, paint)
 
-        // Subtle outline fades away cleanly as switch turns ON
         val outA = ((1f - progress) * 255f).roundToInt().coerceIn(0, 255)
         if (outA > 0) {
-            val sw = 1.6f * density
+            val sw = 1.5f * density
             rect.set(sw * 0.5f, sw * 0.5f, w - sw * 0.5f, h - sw * 0.5f)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = sw
@@ -223,7 +268,6 @@ class M3Switch(context: Context, private var tokens: M3Tokens) : View(context) {
             canvas.drawRoundRect(rect, r, r, paint)
         }
 
-        // Thumb grows smoothly from 16dp (off) to 24dp (on)
         val thumbR = (8f + 4f * progress) * density
         val minCx = 16f * density
         val maxCx = w - 16f * density
@@ -233,22 +277,29 @@ class M3Switch(context: Context, private var tokens: M3Tokens) : View(context) {
         paint.color = m3LerpColor(tokens.switchOffThumb, tokens.accentInk, progress)
         canvas.drawCircle(cx, cy, thumbR, paint)
 
-        // Crisp inner checkmark fades in when checked
-        if (progress > 0.45f) {
-            val ckA = (((progress - 0.45f) / 0.55f) * 255f).roundToInt().coerceIn(0, 255)
-            checkPaint.strokeWidth = 2.0f * density
-            checkPaint.color = Color.argb(ckA, Color.red(tokens.accent), Color.green(tokens.accent), Color.blue(tokens.accent))
-            val s = 4.6f * density
+        if (progress > 0.5f) {
+            val ckA = (((progress - 0.5f) / 0.5f) * 255f).roundToInt().coerceIn(0, 255)
+            checkPaint.strokeWidth = 1.9f * density
+            checkPaint.color = Color.argb(
+                ckA,
+                Color.red(tokens.accent),
+                Color.green(tokens.accent),
+                Color.blue(tokens.accent)
+            )
+            val s = 4.4f * density
             checkPath.reset()
             checkPath.moveTo(cx - s * 0.95f, cy + s * 0.08f)
             checkPath.lineTo(cx - s * 0.22f, cy + s * 0.78f)
-            checkPath.lineTo(cx + s * 1.0f, cy - s * 0.62f)
+            checkPath.lineTo(cx + s * 0.98f, cy - s * 0.62f)
             canvas.drawPath(checkPath, checkPaint)
         }
     }
 }
 
-/** Material 3 Expressive capsule slider (8dp rounded track + 4×24dp vertical pill thumb). */
+/**
+ * Android 16/17 Material 3 Expressive slider:
+ * 12dp capsule track, subtle stop dot at end, crisp 4dp vertical pill handle with breathing gap.
+ */
 class M3Slider(
     context: Context,
     private var tokens: M3Tokens,
@@ -279,7 +330,7 @@ class M3Slider(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val h = (32f * density).roundToInt()
+        val h = (36f * density).roundToInt()
         setMeasuredDimension(w, h)
     }
 
@@ -289,7 +340,7 @@ class M3Slider(
     }
 
     private fun updateFromX(x: Float, commit: Boolean) {
-        val thumbPad = 10f * density
+        val thumbPad = 6f * density
         val trackW = (width - thumbPad * 2f).coerceAtLeast(1f)
         val f = ((x - thumbPad) / trackW).coerceIn(0f, 1f)
         val next = (minValue + f * (maxValue - minValue)).roundToInt().coerceIn(minValue, maxValue)
@@ -301,9 +352,7 @@ class M3Slider(
             }
             invalidate()
         }
-        if (commit) {
-            onValueCommitted?.invoke(value)
-        }
+        if (commit) onValueCommitted?.invoke(value)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -343,43 +392,49 @@ class M3Slider(
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val cy = height * 0.5f
-        val trackH = 10f * density
+        val trackH = 12f * density
         val trackR = trackH * 0.5f
-        val thumbPad = 10f * density
-        val usable = (w - thumbPad * 2f).coerceAtLeast(1f)
+        val edgePad = 6f * density
+        val usable = (w - edgePad * 2f).coerceAtLeast(1f)
         val f = fraction()
-        val tx = thumbPad + usable * f
+        val tx = edgePad + usable * f
         val gap = (if (dragging) 5.5f else 6.5f) * density
+        val innerR = 2.5f * density
 
-        // Inactive right track
-        val rightStart = tx + gap
-        if (w - thumbPad > rightStart) {
-            rect.set(rightStart, cy - trackR, w - thumbPad, cy + trackR)
+        // Inactive right track (rounded inner seam + pill outer end)
+        val rStart = tx + gap
+        if (w - edgePad > rStart + 2f * density) {
+            rect.set(rStart, cy - trackR, w - edgePad, cy + trackR)
             paint.style = Paint.Style.FILL
             paint.color = tokens.bgHigh
             canvas.drawRoundRect(rect, trackR, trackR, paint)
+            // End-stop dot matching Android 16/17 M3 Expressive slider
+            if (f < 0.94f) {
+                paint.color = tokens.accent
+                canvas.drawCircle(w - edgePad - trackR, cy, 1.9f * density, paint)
+            }
         }
 
         // Active left track
-        val leftEnd = tx - gap
-        if (leftEnd > thumbPad) {
-            rect.set(thumbPad, cy - trackR, leftEnd, cy + trackR)
+        val lEnd = tx - gap
+        if (lEnd > edgePad + 2f * density) {
+            rect.set(edgePad, cy - trackR, lEnd, cy + trackR)
             paint.style = Paint.Style.FILL
             paint.color = tokens.accent
             canvas.drawRoundRect(rect, trackR, trackR, paint)
         }
 
-        // M3 Expressive vertical pill handle
-        val hw = (if (dragging) 2.2f else 2.6f) * density
-        val hh = (if (dragging) 13f else 11.5f) * density
+        // Handle (vertical pill, slightly slimmer while dragging like M3 Expressive)
+        val hw = (if (dragging) 1.7f else 2.2f) * density
+        val hh = (if (dragging) 15f else 13.5f) * density
         rect.set(tx - hw, cy - hh, tx + hw, cy + hh)
         paint.style = Paint.Style.FILL
         paint.color = tokens.accent
-        canvas.drawRoundRect(rect, hw, hw, paint)
+        canvas.drawRoundRect(rect, innerR, innerR, paint)
     }
 }
 
-/** Crisp vector-drawn UI icon for companion app navigation, rows, and buttons. */
+/** Crisp thin-stroke Material Symbols Rounded vector icon drawn directly on Canvas. */
 class UiIconView(
     context: Context,
     private var iconName: String,
@@ -410,7 +465,7 @@ class UiIconView(
         val cy = height * 0.5f
         val u = sz / 24f
         stroke.color = iconColor
-        stroke.strokeWidth = (1.9f * u).coerceAtLeast(1.3f * density * 0.65f)
+        stroke.strokeWidth = (1.65f * u).coerceAtLeast(1.25f * density * 0.6f)
         fill.color = iconColor
 
         when (iconName) {
@@ -421,27 +476,27 @@ class UiIconView(
                 path.lineTo(cx + 8 * u, cy - 0.5f * u)
                 canvas.drawPath(path, stroke)
                 path.reset()
-                path.moveTo(cx - 6 * u, cy - 1 * u)
+                path.moveTo(cx - 6 * u, cy - 0.8f * u)
                 path.lineTo(cx - 6 * u, cy + 7.5f * u)
                 path.lineTo(cx + 6 * u, cy + 7.5f * u)
-                path.lineTo(cx + 6 * u, cy - 1 * u)
+                path.lineTo(cx + 6 * u, cy - 0.8f * u)
                 canvas.drawPath(path, stroke)
             }
             "style", "palette" -> {
                 rect.set(cx - 8 * u, cy - 8 * u, cx + 8 * u, cy + 8 * u)
                 canvas.drawRoundRect(rect, 8 * u, 8 * u, stroke)
-                canvas.drawCircle(cx - 3 * u, cy - 2.5f * u, 1.3f * u, fill)
-                canvas.drawCircle(cx + 2.8f * u, cy - 3 * u, 1.3f * u, fill)
-                canvas.drawCircle(cx - 2 * u, cy + 3 * u, 1.3f * u, fill)
-                canvas.drawCircle(cx + 3 * u, cy + 2.5f * u, 1.5f * u, fill)
+                canvas.drawCircle(cx - 3 * u, cy - 2.5f * u, 1.25f * u, fill)
+                canvas.drawCircle(cx + 2.8f * u, cy - 3 * u, 1.25f * u, fill)
+                canvas.drawCircle(cx - 2 * u, cy + 3 * u, 1.25f * u, fill)
+                canvas.drawCircle(cx + 3 * u, cy + 2.5f * u, 1.4f * u, fill)
             }
             "system", "tune" -> {
                 canvas.drawLine(cx - 8 * u, cy - 5 * u, cx + 8 * u, cy - 5 * u, stroke)
                 canvas.drawLine(cx - 8 * u, cy, cx + 8 * u, cy, stroke)
                 canvas.drawLine(cx - 8 * u, cy + 5 * u, cx + 8 * u, cy + 5 * u, stroke)
-                canvas.drawCircle(cx - 3 * u, cy - 5 * u, 2.2f * u, fill)
-                canvas.drawCircle(cx + 3.5f * u, cy, 2.2f * u, fill)
-                canvas.drawCircle(cx - 1.5f * u, cy + 5 * u, 2.2f * u, fill)
+                canvas.drawCircle(cx - 3 * u, cy - 5 * u, 2.0f * u, fill)
+                canvas.drawCircle(cx + 3.5f * u, cy, 2.0f * u, fill)
+                canvas.drawCircle(cx - 1.5f * u, cy + 5 * u, 2.0f * u, fill)
             }
             "grid" -> {
                 val r = 2.0f * u
@@ -455,19 +510,19 @@ class UiIconView(
                 canvas.drawRoundRect(rect, r, r, fill)
             }
             "refresh" -> {
-                rect.set(cx - 6.8f * u, cy - 6.8f * u, cx + 6.8f * u, cy + 6.8f * u)
+                rect.set(cx - 6.6f * u, cy - 6.6f * u, cx + 6.6f * u, cy + 6.6f * u)
                 canvas.drawArc(rect, -55f, 285f, false, stroke)
                 path.reset()
-                path.moveTo(cx + 4.0f * u, cy - 9.0f * u)
-                path.lineTo(cx + 4.8f * u, cy - 4.0f * u)
-                path.lineTo(cx + 0.0f * u, cy - 4.8f * u)
+                path.moveTo(cx + 3.8f * u, cy - 8.8f * u)
+                path.lineTo(cx + 4.6f * u, cy - 4.0f * u)
+                path.lineTo(cx + 0.0f * u, cy - 4.6f * u)
                 canvas.drawPath(path, stroke)
             }
             "chevron" -> {
                 path.reset()
-                path.moveTo(cx - 2.5f * u, cy - 5 * u)
-                path.lineTo(cx + 2.8f * u, cy)
-                path.lineTo(cx - 2.5f * u, cy + 5 * u)
+                path.moveTo(cx - 2.3f * u, cy - 4.8f * u)
+                path.lineTo(cx + 2.6f * u, cy)
+                path.lineTo(cx - 2.3f * u, cy + 4.8f * u)
                 canvas.drawPath(path, stroke)
             }
             "expand" -> {
@@ -478,73 +533,12 @@ class UiIconView(
                 path.moveTo(cx - 7 * u, cy + 7 * u); path.lineTo(cx - 1.5f * u, cy + 1.5f * u)
                 canvas.drawPath(path, stroke)
             }
-            "music" -> {
-                path.reset()
-                path.moveTo(cx - 2 * u, cy + 5 * u); path.lineTo(cx - 2 * u, cy - 6.5f * u); path.lineTo(cx + 6.5f * u, cy - 8 * u); path.lineTo(cx + 6.5f * u, cy + 3 * u)
-                canvas.drawPath(path, stroke)
-                canvas.drawCircle(cx - 4.2f * u, cy + 5.2f * u, 2.4f * u, fill)
-                canvas.drawCircle(cx + 4.3f * u, cy + 3.2f * u, 2.4f * u, fill)
-            }
-            "torch" -> {
-                rect.set(cx - 4.5f * u, cy - 8 * u, cx + 4.5f * u, cy - 3 * u)
-                canvas.drawRoundRect(rect, 1.5f * u, 1.5f * u, stroke)
-                path.reset()
-                path.moveTo(cx - 3.5f * u, cy - 3 * u); path.lineTo(cx - 2.5f * u, cy + 8 * u)
-                path.lineTo(cx + 2.5f * u, cy + 8 * u); path.lineTo(cx + 3.5f * u, cy - 3 * u)
-                canvas.drawPath(path, stroke)
-                canvas.drawCircle(cx, cy + 1.5f * u, 1.1f * u, fill)
-            }
             "update" -> {
                 canvas.drawLine(cx, cy - 7 * u, cx, cy + 3.5f * u, stroke)
                 path.reset()
-                path.moveTo(cx - 4.5f * u, cy - 0.5f * u); path.lineTo(cx, cy + 4 * u); path.lineTo(cx + 4.5f * u, cy - 0.5f * u)
+                path.moveTo(cx - 4.2f * u, cy - 0.5f * u); path.lineTo(cx, cy + 3.8f * u); path.lineTo(cx + 4.2f * u, cy - 0.5f * u)
                 canvas.drawPath(path, stroke)
                 canvas.drawLine(cx - 6.5f * u, cy + 7.5f * u, cx + 6.5f * u, cy + 7.5f * u, stroke)
-            }
-            "shield" -> {
-                path.reset()
-                path.moveTo(cx, cy - 8 * u)
-                path.lineTo(cx + 6.8f * u, cy - 5 * u)
-                path.lineTo(cx + 6.2f * u, cy + 1.5f * u)
-                path.quadTo(cx + 5 * u, cy + 6 * u, cx, cy + 8.5f * u)
-                path.quadTo(cx - 5 * u, cy + 6 * u, cx - 6.2f * u, cy + 1.5f * u)
-                path.lineTo(cx - 6.8f * u, cy - 5 * u)
-                path.close()
-                canvas.drawPath(path, stroke)
-            }
-            "log" -> {
-                rect.set(cx - 6 * u, cy - 8 * u, cx + 6 * u, cy + 8 * u)
-                canvas.drawRoundRect(rect, 2 * u, 2 * u, stroke)
-                canvas.drawLine(cx - 3.2f * u, cy - 3.5f * u, cx + 3.2f * u, cy - 3.5f * u, stroke)
-                canvas.drawLine(cx - 3.2f * u, cy, cx + 3.2f * u, cy, stroke)
-                canvas.drawLine(cx - 3.2f * u, cy + 3.5f * u, cx + 1.5f * u, cy + 3.5f * u, stroke)
-            }
-            "info" -> {
-                canvas.drawCircle(cx, cy, 7.5f * u, stroke)
-                canvas.drawCircle(cx, cy - 3.3f * u, 1.0f * u, fill)
-                canvas.drawLine(cx, cy - 0.5f * u, cx, cy + 4.2f * u, stroke)
-            }
-            "backup" -> {
-                rect.set(cx - 7 * u, cy - 6.5f * u, cx + 7 * u, cy + 6.5f * u)
-                canvas.drawRoundRect(rect, 2 * u, 2 * u, stroke)
-                canvas.drawLine(cx - 7 * u, cy - 2 * u, cx + 7 * u, cy - 2 * u, stroke)
-                canvas.drawLine(cx - 2.5f * u, cy + 2.5f * u, cx + 2.5f * u, cy + 2.5f * u, stroke)
-            }
-            "layers" -> {
-                path.reset()
-                path.moveTo(cx, cy - 6.8f * u); path.lineTo(cx + 7.5f * u, cy - 2.5f * u); path.lineTo(cx, cy + 1.8f * u); path.lineTo(cx - 7.5f * u, cy - 2.5f * u); path.close()
-                canvas.drawPath(path, stroke)
-                path.reset()
-                path.moveTo(cx - 7.5f * u, cy + 2.2f * u); path.lineTo(cx, cy + 6.5f * u); path.lineTo(cx + 7.5f * u, cy + 2.2f * u)
-                canvas.drawPath(path, stroke)
-            }
-            "eye" -> {
-                path.reset()
-                path.moveTo(cx - 8 * u, cy)
-                path.quadTo(cx, cy - 6.5f * u, cx + 8 * u, cy)
-                path.quadTo(cx, cy + 6.5f * u, cx - 8 * u, cy)
-                canvas.drawPath(path, stroke)
-                canvas.drawCircle(cx, cy, 2.3f * u, fill)
             }
             "warn" -> {
                 path.reset()
@@ -553,15 +547,8 @@ class UiIconView(
                 canvas.drawLine(cx, cy - 2.5f * u, cx, cy + 1.8f * u, stroke)
                 canvas.drawCircle(cx, cy + 4.2f * u, 0.9f * u, fill)
             }
-            "check" -> {
-                path.reset()
-                path.moveTo(cx - 5.5f * u, cy + 0.5f * u)
-                path.lineTo(cx - 1.5f * u, cy + 4.5f * u)
-                path.lineTo(cx + 6 * u, cy - 4.5f * u)
-                canvas.drawPath(path, stroke)
-            }
             else -> {
-                canvas.drawCircle(cx, cy, 6 * u, stroke)
+                canvas.drawCircle(cx, cy, 5.5f * u, stroke)
             }
         }
     }
