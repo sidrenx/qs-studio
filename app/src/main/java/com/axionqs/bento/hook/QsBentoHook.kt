@@ -338,10 +338,11 @@ object QsBentoHook {
                         }
                         if (isSplitShadeLandscape()) {
                             val newPull = minOf(qsExp, panelExp)
+                            val qb = (qsExp * 20).toInt(); val pb = (panelExp * 20).toInt()
                             com.axionqs.bento.config.MicroLogger.logIfChanged(
                                 "land_exp",
                                 "LAND",
-                                "setQsExpansion qs=${"%.3f".format(qsExp)} panel=${"%.3f".format(panelExp)} arg2=${param.args.getOrNull(2)} pull=${"%.3f".format(newPull)} anim=${"%.3f".format(landAnimValue)}"
+                                "setQsExpansion qs=${qb * 5}% panel=${pb * 5}% arg2=${param.args.getOrNull(2)} pull=${"%.2f".format(newPull)} anim=${"%.2f".format(landAnimValue)}"
                             )
                             if (newPull - prevLandPull > 0.45f && prevLandPull < 0.08f && newPull > 0.65f) {
                                 com.axionqs.bento.config.MicroLogger.log("LAND", "jump OPEN ${"%.2f".format(prevLandPull)}->${"%.2f".format(newPull)} triggering 280ms anim")
@@ -355,10 +356,11 @@ object QsBentoHook {
                             }
                             prevLandPull = newPull
                         } else {
+                            val qb = (qsExp * 20).toInt(); val pb = (panelExp * 20).toInt()
                             com.axionqs.bento.config.MicroLogger.logIfChanged(
                                 "port_exp",
                                 "EXP",
-                                "setQsExpansion qs=${"%.3f".format(qsExp)} panel=${"%.3f".format(panelExp)} arg2=${param.args.getOrNull(2)}"
+                                "setQsExpansion qs=${qb * 5}% panel=${pb * 5}% arg2=${param.args.getOrNull(2)}"
                             )
                             if (landAnimator != null || landAnimValue >= 0f) {
                                 cancelLandAnimator()
@@ -422,7 +424,7 @@ object QsBentoHook {
             XposedBridge.hookAllMethods(qsClass, "setQsVisible", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val visible = param.args.firstOrNull() as? Boolean ?: return
-                    com.axionqs.bento.config.MicroLogger.logIfChanged("qs_vis", "EXP", "setQsVisible($visible) split=${isSplitShadeLandscape()} qs=${"%.2f".format(lastQsExpansion)} panel=${"%.2f".format(lastPanelExpansion)}")
+                    com.axionqs.bento.config.MicroLogger.logIfChanged("qs_vis", "EXP", "setQsVisible($visible) split=${isSplitShadeLandscape()}")
                     if (!visible) {
                         cancelExpandAnimator()
                         val animateLandClose = isSplitShadeLandscape() && prevLandPull > 0.4f &&
@@ -1083,10 +1085,12 @@ object QsBentoHook {
                 }
             }
             val qqsPar = qqs?.parent as? View
+            val qB = (qsExp * 10).toInt(); val pB = (panelExp * 10).toInt(); val lB = (landPull * 10).toInt()
+            val baB = (bento.alpha * 10).toInt(); val qaB = ((qqs?.alpha ?: 0f) * 10).toInt()
             com.axionqs.bento.config.MicroLogger.logIfChanged(
                 "vis_state",
                 if (isSplitLand) "LAND" else "EXP",
-                "applyVis qs=${"%.2f".format(qsExp)} pan=${"%.2f".format(panelExp)} lPull=${"%.2f".format(landPull)} bento=(v=${bento.visibility},a=${"%.2f".format(bento.alpha)},y=${bento.translationY.toInt()},s=${"%.2f".format(bento.scaleY)},${bento.width}x${bento.height}) qqs=(v=${qqs?.visibility},a=${"%.2f".format(qqs?.alpha ?: 0f)},y=${qqs?.translationY?.toInt()},${qqs?.width}x${qqs?.height},mh=${qqs?.measuredHeight},parH=${qqsPar?.height}) stockV=${stock?.visibility}"
+                "applyVis qs=${qB * 10}% pan=${pB * 10}% lPull=${lB * 10}% bento=(v=${bento.visibility},a=${baB * 10}%,${bento.width}x${bento.height}) qqs=(v=${qqs?.visibility},a=${qaB * 10}%,${qqs?.width}x${qqs?.height},mh=${qqs?.measuredHeight},parH=${qqsPar?.height}) stockV=${stock?.visibility}"
             )
 
             if (stock != null) {

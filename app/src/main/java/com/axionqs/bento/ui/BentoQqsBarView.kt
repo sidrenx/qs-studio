@@ -143,9 +143,13 @@ class BentoQqsBarView(
 
     private fun horizontalInsets(): Pair<Int, Int> = runCatching {
         val wi = rootWindowInsets ?: return@runCatching 0 to 0
-        val ins = wi.getInsets(
+        val typeMask = if (isLandscapeView()) {
             android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()
-        )
+        } else {
+            // Avoid stale landscape camera-cutout horizontal insets mid-rotation to portrait
+            android.view.WindowInsets.Type.navigationBars()
+        }
+        val ins = wi.getInsets(typeMask)
         ins.left to ins.right
     }.getOrDefault(0 to 0)
 
@@ -840,6 +844,16 @@ class BentoQqsBarView(
         val padL = padH + insetL
         val padR = if (isSplitLand) dp(10) else padH + insetR
         val targetTop = resolveQqsTopPaddingPx(isLand)
+        if (paddingLeft != padL || paddingRight != padR) {
+            val w = if (width > 0) width else resources.displayMetrics.widthPixels
+            com.axionqs.bento.config.MicroLogger.log("QQS", "refreshAll padChanged ($paddingLeft,$paddingRight)->($padL,$padR) rebuild w=$w")
+            if (w > 0) {
+                lastWidthPx = w
+                cachedGridHeightPx = -1
+                rebuildSafe(w)
+                return
+            }
+        }
         if (paddingTop != targetTop || paddingLeft != padL || paddingRight != padR) {
             setPadding(padL, targetTop, padR, paddingBottom)
         }

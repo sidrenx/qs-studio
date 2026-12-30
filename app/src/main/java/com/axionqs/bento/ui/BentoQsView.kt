@@ -835,9 +835,13 @@ class BentoQsView(
 
     private fun horizontalInsets(): Pair<Int, Int> = runCatching {
         val wi = rootWindowInsets ?: return@runCatching 0 to 0
-        val ins = wi.getInsets(
+        val typeMask = if (isLandscapeView()) {
             android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()
-        )
+        } else {
+            // Avoid stale landscape camera-cutout horizontal insets mid-rotation to portrait
+            android.view.WindowInsets.Type.navigationBars()
+        }
+        val ins = wi.getInsets(typeMask)
         ins.left to ins.right
     }.getOrDefault(0 to 0)
 
