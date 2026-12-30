@@ -28,7 +28,7 @@ Next task:
   - `custom(com.google.android.gms/.nearby.sharing.SharingTileService)` (Quick Share)
 
 ## 3. Current Release State
-- **Latest release:** `v0.6.0-alpha` (`versionCode = 23`)
+- **Latest release:** `v0.6.1-alpha` (`versionCode = 24`)
 - **Repo:** `https://github.com/sidrenx/axion-qs-bento` (private, branch `main`)
 - **What's already shipped:**
   - `v0.1.0`–`v0.1.1`: Core LSPosed module (`QSFragmentCompose` `onCreateView`/`setQsExpansion`/`setExpanded` hooks), `CrashGuard` circuit breaker, `ConfigProvider` + `XSharedPreferences` dual config bridge.
@@ -49,6 +49,7 @@ Next task:
   - `v0.5.2`: Hotfix — replaced `MATCH_PARENT` `tintOverlay` child inside `WRAP_CONTENT` `FrameLayout` with a `LayerDrawable` backdrop and switched `showTileStyleDialog()` to an explicit-height `Dialog` with a `weight = 1f` `ScrollView` + pinned Reset/Cancel/Apply footer so customization controls are always visible.
   - `v0.5.3`: 15-item bug & glitch sweep — pager touch yielding for `RingerSliderView` & `WavySeekBar`, `ControlHolder` preserving `TileStyle` on `auto_brightness`/`volume_mute`, `bringToFrontIfNeeded()` avoiding 120Hz layout thrashing, animated `setExpanded(true)` + Safe Mode bridge sync, page-aware editor Up/Down move, `updateTopClearance()` syncing pager/dots padding, off-screen `WavySeekBar` pause + `kickWaveAnimation()`, Torch dialog fixes (live `TorchCallback` in preview, `sessionTorchPercent` persistence, single callback, `ACTION_CANCEL` split), targeted `buildInternetCreateArgs()`, widget `bgAlpha`+border parity across QQS/QS/Preview, `BentoQqsBarView.getDesiredBottomPx()` cache key/stale height fix, `SystemUiRegistry` dead ref pruning, `#C95035` preview pill parity, `QsHorizontalPager.setPages()` zero-width guard, and `P5` chip in editor.
   - `v0.6.0`: **In-shade Bento Edit Mode** with **long-press & drag to move/reorder** directly inside the QS panel (`Full QS` & `Short QS` toggle, floating lifted ghost snapshot, auto page-flip / edge auto-scroll, inline resize & remove bar, `−` remove badges, bottom Add tray for unused tiles & widgets, `"Style…"` jump to `TileEditorActivity`, persistent save via `ConfigProvider.call("saveConfig")` + `ConfigStore.saveFromSystemUi()`).
+  - `v0.6.1`: **Real QS feel & 120Hz smoothness** — event-driven `QSTileImpl` hooks (`handleStateChanged` / `fireStateChanged`) with debounced single-tile flush & alias propagation, `tileStateCache`, zero-allocation reusable `GradientDrawable` + smooth `190ms` color/tint/cutout morph animations & `STATE_UNAVAILABLE` dimming on both `BentoQsView` and `BentoQqsBarView`, continuous `scrollX`-driven page dots (`QsHorizontalPager.onScrollProgress`), `lastContainerKey` cache in `applyContainerLayoutForOrientation()`, and smart `mediaTickRunnable` pausing automatically when media is paused.
 - **Planned next phases:**
   - Phase 2 (`v0.6.0-alpha`): Bluetooth Fast Pair `productImage` + L/R/Case battery + `2×2` multi-device pager, multi-session media carousel, `2×2` Stacked Tiles.
   - Phase 3 (`v0.7.0-alpha`): Cross-ROM `QsHostAdapter` (`ComposeQsHostAdapter`, `LegacyQsHostAdapter`, `SceneContainerHostAdapter`, optional overlay fallback).

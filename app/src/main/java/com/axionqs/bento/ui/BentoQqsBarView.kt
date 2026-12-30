@@ -45,7 +45,18 @@ class BentoQqsBarView(
         val drawable: BentoIconDrawable,
         val badgeSizePx: Int,
         val cornerRadiusPx: Float,
-        val style: com.axionqs.bento.config.TileStyle? = null
+        val style: com.axionqs.bento.config.TileStyle? = null,
+        var rootBgDrawable: GradientDrawable? = null,
+        var badgeBgDrawable: GradientDrawable? = null,
+        var animInitialized: Boolean = false,
+        var curRootColor: Int = Color.TRANSPARENT,
+        var curBadgeColor: Int = Color.TRANSPARENT,
+        var curIconColor: Int = Color.TRANSPARENT,
+        var curTitleColor: Int = Color.TRANSPARENT,
+        var curBorderColor: Int = Color.TRANSPARENT,
+        var curBorderW: Int = -1,
+        var curActive: Boolean = false,
+        var stateAnim: android.animation.ValueAnimator? = null
     )
 
     private val holders = mutableListOf<Holder>()
@@ -58,7 +69,14 @@ class BentoQqsBarView(
         val view: View,
         val drawable: BentoIconDrawable,
         val cornerRadiusPx: Float,
-        val style: com.axionqs.bento.config.TileStyle?
+        val style: com.axionqs.bento.config.TileStyle?,
+        var bgDrawable: GradientDrawable? = null,
+        var animInitialized: Boolean = false,
+        var curBgColor: Int = Color.TRANSPARENT,
+        var curIconColor: Int = Color.TRANSPARENT,
+        var curBorderColor: Int = Color.TRANSPARENT,
+        var curBorderW: Int = -1,
+        var stateAnim: android.animation.ValueAnimator? = null
     )
 
     private val autoBrightControls = mutableListOf<ControlHolder>()
@@ -179,13 +197,16 @@ class BentoQqsBarView(
 
     private fun rebuild(totalW: Int) {
         removeAllViews()
+        holders.forEach { it.stateAnim?.cancel(); it.stateAnim = null }
         holders.clear()
         mediaCards.clear()
         compactMedias.clear()
         volumeSliders.clear()
         brightnessSliders.clear()
         ringerSliders.clear()
+        autoBrightControls.forEach { it.stateAnim?.cancel(); it.stateAnim = null }
         autoBrightControls.clear()
+        volMuteControls.forEach { it.stateAnim?.cancel(); it.stateAnim = null }
         volMuteControls.clear()
 
         val pal = currentPalette()
@@ -577,6 +598,150 @@ class BentoQqsBarView(
         }
     }
 
+    private fun lerpColor(from: Int, to: Int, t: Float): Int {
+        val c = t.coerceIn(0f, 1f)
+        val a = (Color.alpha(from) + ((Color.alpha(to) - Color.alpha(from)) * c)).roundToInt()
+        val r = (Color.red(from) + ((Color.red(to) - Color.red(from)) * c)).roundToInt()
+        val g = (Color.green(from) + ((Color.green(to) - Color.green(from)) * c)).roundToInt()
+        val b = (Color.blue(from) + ((Color.blue(to) - Color.blue(from)) * c)).roundToInt()
+        return Color.argb(a, r, g, b)
+    }
+
+    fun refreshTilePublic(spec: String) {
+        val matching = holders.filter { it.spec.equals(spec, ignoreCase = true) }
+        if (matching.isEmpty()) return
+        val pal = currentPalette()
+        val state = bridge.readTileState(matching.first().spec)
+        matching.forEach { applyHolderState(it, state, pal, animate = true) }
+    }
+
+    private fun applyHolderState(h: Holder, state: TileUiState, pal: com.axionqs.bento.config.QsPalette, animate: Boolean) {
+        val st = h.style
+        val effAccent = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, pal.accent) else pal.accent
+        val effActiveIcon = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, pal.activeIcon) else pal.activeIcon
+        val baseInactive = if (st?.inactiveBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveBgHex, pal.inactiveSurface) else pal.inactiveSurface
+        val effInactive = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseInactive, st.bgAlpha) else baseInactive
+        val effActiveBg = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(effAccent, st.bgAlpha) else effAccent
+        val effPrimary = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, pal.primaryText) else pal.primaryText
+        val effLabel = if (st?.customLabel?.isNotEmpty() == true) st.customLabel else state.label
+        val borderW = if (st != null && st.borderWidthDp > 0) dp(st.borderWidthDp).coerceAtLeast(1) else 0
+        val borderCol = if (borderW > 0) {
+            if (st?.borderHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
+            else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
+        } else Color.TRANSPARENT
+        val effShowSub = when (st?.showSubtitle ?: -1) {
+            1 -> true
+            0 -> false
+            else -> config.pillShowSubtitle
+        }
+
+        val rootBgD = h.rootBgDrawable ?: run {
+            val content = GradientDrawable().apply { cornerRadius = h.cornerRadiusPx }
+            val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = h.cornerRadiusPx }
+            h.root.background = RippleDrawable(ColorStateList.valueOf(pal.ripple), content, mask)
+            h.rootBgDrawable = content
+            content
+        }
+        if (h.curBorderW != borderW || h.curBorderColor != borderCol) {
+            h.curBorderW = borderW
+            h.curBorderColor = borderCol
+            if (borderW > 0 && borderCol != Color.TRANSPARENT) rootBgD.setStroke(borderW, borderCol)
+            else rootBgD.setStroke(0, Color.TRANSPARENT)
+        }
+
+        val targetAlpha = if (state.available) 1f else 0.45f
+        if (h.root.alpha != targetAlpha) {
+            if (animate && h.animInitialized) h.root.animate().alpha(targetAlpha).setDuration(180L).start()
+            else h.root.alpha = targetAlpha
+        }
+
+        val targetRootCol: Int
+        val targetBadgeCol: Int
+        val targetIconCol: Int
+        val targetTitleCol: Int
+        val badgeBgD: GradientDrawable?
+
+        if (h.badge != null) {
+            badgeBgD = h.badgeBgDrawable ?: run {
+                val content = GradientDrawable().apply { cornerRadius = h.badgeSizePx / 2f }
+                val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = h.badgeSizePx / 2f }
+                h.badge.background = RippleDrawable(ColorStateList.valueOf(pal.ripple), content, mask)
+                h.badgeBgDrawable = content
+                content
+            }
+            targetRootCol = effInactive
+            targetBadgeCol = if (state.active) effActiveBg else pal.inactiveBadge
+            targetIconCol = if (state.active) effActiveIcon else effPrimary
+            targetTitleCol = effPrimary
+            h.titleView?.text = effLabel
+            h.subtitleView?.setTextColor(pal.secondaryText)
+            if (!h.isVertical && effShowSub && state.subtitle.isNotBlank()) {
+                h.subtitleView?.text = state.subtitle
+                h.subtitleView?.visibility = View.VISIBLE
+            } else {
+                h.subtitleView?.visibility = View.GONE
+            }
+        } else {
+            badgeBgD = null
+            targetRootCol = if (state.active) effActiveBg else effInactive
+            targetBadgeCol = targetRootCol
+            targetIconCol = if (state.active) effActiveIcon else effPrimary
+            targetTitleCol = if (state.active) effActiveIcon else effPrimary
+            h.titleView?.text = effLabel
+        }
+
+        fun applyColors(rC: Int, bC: Int, iC: Int, tC: Int) {
+            h.curRootColor = rC
+            h.curBadgeColor = bC
+            h.curIconColor = iC
+            h.curTitleColor = tC
+            rootBgD.setColor(rC)
+            if (badgeBgD != null) {
+                badgeBgD.setColor(bC)
+                h.drawable.cutoutColor = bC
+            } else {
+                h.drawable.cutoutColor = rC
+            }
+            h.drawable.iconTint = iC
+            h.titleView?.setTextColor(tC)
+            h.iconView.invalidate()
+        }
+
+        val changed = h.animInitialized && (
+            h.curRootColor != targetRootCol ||
+                h.curBadgeColor != targetBadgeCol ||
+                h.curIconColor != targetIconCol ||
+                h.curTitleColor != targetTitleCol
+            )
+        h.stateAnim?.cancel()
+        h.stateAnim = null
+
+        if (animate && changed) {
+            val fR = h.curRootColor
+            val fB = h.curBadgeColor
+            val fI = h.curIconColor
+            val fT = h.curTitleColor
+            h.stateAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 190L
+                interpolator = android.view.animation.DecelerateInterpolator()
+                addUpdateListener { va ->
+                    val f = va.animatedValue as Float
+                    applyColors(
+                        lerpColor(fR, targetRootCol, f),
+                        lerpColor(fB, targetBadgeCol, f),
+                        lerpColor(fI, targetIconCol, f),
+                        lerpColor(fT, targetTitleCol, f)
+                    )
+                }
+                start()
+            }
+        } else {
+            h.animInitialized = true
+            applyColors(targetRootCol, targetBadgeCol, targetIconCol, targetTitleCol)
+        }
+        h.curActive = state.active
+    }
+
     fun refreshAll() {
         val curOrient = resources.configuration.orientation
         val curNight = currentNightMask()
@@ -608,50 +773,7 @@ class BentoQqsBarView(
         val primaryText = pal.primaryText
 
         holders.forEach { h ->
-            val state: TileUiState = bridge.readTileState(h.spec)
-            val st = h.style
-            val effAccent = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
-            val effActiveIcon = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
-            val baseInactive = if (st?.inactiveBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveBgHex, inactiveSurface) else inactiveSurface
-            val effInactive = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseInactive, st.bgAlpha) else baseInactive
-            val effActiveBg = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(effAccent, st.bgAlpha) else effAccent
-            val effPrimary = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, primaryText) else primaryText
-            val effLabel = if (st?.customLabel?.isNotEmpty() == true) st.customLabel else state.label
-            val borderW = if (st != null && st.borderWidthDp > 0) dp(st.borderWidthDp).coerceAtLeast(1) else 0
-            val borderCol = if (borderW > 0) {
-                if (st?.borderHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
-                else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
-            } else Color.TRANSPARENT
-            val effShowSub = when (st?.showSubtitle ?: -1) {
-                1 -> true
-                0 -> false
-                else -> config.pillShowSubtitle
-            }
-
-            if (h.badge != null) {
-                h.root.background = makeRipple(effInactive, h.cornerRadiusPx, borderCol, pal.ripple, borderW)
-                val badgeBg = if (state.active) effActiveBg else pal.inactiveBadge
-                h.badge.background = makeRipple(badgeBg, h.badgeSizePx / 2f, Color.TRANSPARENT, pal.ripple, 0)
-                h.drawable.iconTint = if (state.active) effActiveIcon else effPrimary
-                h.drawable.cutoutColor = if (state.active) effActiveBg else pal.cutoutInactive
-                h.titleView?.text = effLabel
-                h.titleView?.setTextColor(effPrimary)
-                h.subtitleView?.setTextColor(pal.secondaryText)
-                if (!h.isVertical && effShowSub && state.subtitle.isNotBlank()) {
-                    h.subtitleView?.text = state.subtitle
-                    h.subtitleView?.visibility = View.VISIBLE
-                } else {
-                    h.subtitleView?.visibility = View.GONE
-                }
-            } else {
-                val bgColor = if (state.active) effActiveBg else effInactive
-                h.root.background = makeRipple(bgColor, h.cornerRadiusPx, borderCol, pal.ripple, borderW)
-                h.drawable.iconTint = if (state.active) effActiveIcon else effPrimary
-                h.drawable.cutoutColor = bgColor
-                h.titleView?.text = effLabel
-                h.titleView?.setTextColor(if (state.active) effActiveIcon else effPrimary)
-            }
-            h.iconView.invalidate()
+            applyHolderState(h, bridge.readTileState(h.spec), pal, animate = h.animInitialized)
         }
         val rm = bridge.getRingerModeIndex()
         val zen = bridge.isZenMuted()
@@ -669,11 +791,47 @@ class BentoQqsBarView(
                 if (st?.borderHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
                 else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
             } else Color.TRANSPARENT
-            val bg = if (active) effAct else effInact
-            ch.view.background = makeRipple(bg, ch.cornerRadiusPx, borderCol, pal.ripple, borderW)
-            ch.drawable.iconTint = if (active) effActiveIcon else effPrimary
-            ch.drawable.cutoutColor = bg
-            ch.drawable.invalidateSelf()
+            val targetBg = if (active) effAct else effInact
+            val targetIc = if (active) effActiveIcon else effPrimary
+            val bgD = ch.bgDrawable ?: run {
+                val content = GradientDrawable().apply { cornerRadius = ch.cornerRadiusPx }
+                val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = ch.cornerRadiusPx }
+                ch.view.background = RippleDrawable(ColorStateList.valueOf(pal.ripple), content, mask)
+                ch.bgDrawable = content
+                content
+            }
+            if (ch.curBorderW != borderW || ch.curBorderColor != borderCol) {
+                ch.curBorderW = borderW
+                ch.curBorderColor = borderCol
+                if (borderW > 0 && borderCol != Color.TRANSPARENT) bgD.setStroke(borderW, borderCol)
+                else bgD.setStroke(0, Color.TRANSPARENT)
+            }
+            fun applyColors(bgC: Int, icC: Int) {
+                ch.curBgColor = bgC
+                ch.curIconColor = icC
+                bgD.setColor(bgC)
+                ch.drawable.iconTint = icC
+                ch.drawable.cutoutColor = bgC
+                ch.drawable.invalidateSelf()
+            }
+            ch.stateAnim?.cancel()
+            ch.stateAnim = null
+            if (ch.animInitialized && (ch.curBgColor != targetBg || ch.curIconColor != targetIc)) {
+                val fBg = ch.curBgColor
+                val fIc = ch.curIconColor
+                ch.stateAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 190L
+                    interpolator = android.view.animation.DecelerateInterpolator()
+                    addUpdateListener { va ->
+                        val f = va.animatedValue as Float
+                        applyColors(lerpColor(fBg, targetBg, f), lerpColor(fIc, targetIc, f))
+                    }
+                    start()
+                }
+            } else {
+                ch.animInitialized = true
+                applyColors(targetBg, targetIc)
+            }
         }
         val autoOn = bridge.isAutoBrightnessEnabled()
         autoBrightControls.forEach { applyControlState(it, autoOn) }

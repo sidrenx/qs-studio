@@ -61,6 +61,7 @@ object SystemUiRegistry {
     @Volatile var capturedMedia: CapturedMedia? = null
     @Volatile var capturedMediaKey: String? = null
     @Volatile var onMediaChanged: (() -> Unit)? = null
+    @Volatile var onTileUpdated: ((String) -> Unit)? = null
     @Volatile var appContext: Context? = null
 
     val hookStatusLog: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
@@ -93,6 +94,15 @@ object SystemUiRegistry {
         }
         hookMethodAll(cl, "com.android.systemui.qs.tileimpl.QSTileImpl", "refreshState") { param ->
             registerTile(param.thisObject)
+        }
+        // Event-driven live updates right AFTER QSTileImpl finishes updating mState
+        hookMethodAll(cl, "com.android.systemui.qs.tileimpl.QSTileImpl", "handleStateChanged") { param ->
+            val spec = registerTile(param.thisObject) ?: return@hookMethodAll
+            onTileUpdated?.invoke(spec)
+        }
+        hookMethodAll(cl, "com.android.systemui.qs.tileimpl.QSTileImpl", "fireStateChanged") { param ->
+            val spec = registerTile(param.thisObject) ?: return@hookMethodAll
+            onTileUpdated?.invoke(spec)
         }
 
         // 2) Capture native Bluetooth popup dialog ViewModel
@@ -221,8 +231,8 @@ object SystemUiRegistry {
         XposedBridge.log("[AxionQsBento] Registry hooks: ${hookStatusLog.joinToString(", ")}")
     }
 
-    private fun registerTile(tile: Any?) {
-        tile ?: return
+    private fun registerTile(tile: Any?): String? {
+        tile ?: return null
         if (tiles.size > 40) {
             tiles.entries.removeIf { it.value.get() == null }
         }
@@ -232,7 +242,9 @@ object SystemUiRegistry {
         }.getOrNull()
         if (!spec.isNullOrBlank()) {
             tiles[spec] = WeakReference(tile)
+            return spec
         }
+        return null
     }
 
     private fun captureFromMediaData(data: Any, key: String?) {

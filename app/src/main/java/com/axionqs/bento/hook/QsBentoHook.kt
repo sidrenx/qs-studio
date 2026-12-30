@@ -57,6 +57,42 @@ object QsBentoHook {
     private var bentoWasShown = false
     private var qqsWasShown = false
     private var keyguardManager: android.app.KeyguardManager? = null
+    private var lastContainerKey = ""
+    private val pendingTileSpecs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var tileFlushScheduled = false
+    private val tileFlushRunnable = Runnable {
+        tileFlushScheduled = false
+        val batch = pendingTileSpecs.toList()
+        pendingTileSpecs.clear()
+        val bento = bentoViewRef?.get()
+        val qqs = qqsBarRef?.get()
+        val bentoVis = bento != null && bento.visibility == View.VISIBLE
+        val qqsVis = qqs != null && qqs.visibility == View.VISIBLE
+        if (!bentoVis && !qqsVis) return@Runnable
+        for (spec in batch) {
+            if (bentoVis) bento?.refreshTilePublic(spec)
+            if (qqsVis) qqs?.refreshTilePublic(spec)
+            // Alias propagation: "internet" updates "wifi", etc.
+            when (spec.lowercase()) {
+                "internet" -> {
+                    if (bentoVis) bento?.refreshTilePublic("wifi")
+                    if (qqsVis) qqs?.refreshTilePublic("wifi")
+                }
+                "bluetooth" -> {
+                    if (bentoVis) bento?.refreshTilePublic("bt")
+                    if (qqsVis) qqs?.refreshTilePublic("bt")
+                }
+                "modes" -> {
+                    if (bentoVis) bento?.refreshTilePublic("dnd")
+                    if (qqsVis) qqs?.refreshTilePublic("dnd")
+                }
+                "datasaver" -> {
+                    if (bentoVis) bento?.refreshTilePublic("saver")
+                    if (qqsVis) qqs?.refreshTilePublic("saver")
+                }
+            }
+        }
+    }
     private val savedMediaViewStates = java.util.WeakHashMap<View, Pair<Int, Float>>()
 
     private fun isSplitShadeActiveFor(res: android.content.res.Resources?): Boolean {
@@ -82,7 +118,8 @@ object QsBentoHook {
                         bridgeRef?.config = config
                         bridgeRef?.hapticsEnabled = config.sliderHaptics
                         mainHandler.post {
-                            applyContainerLayoutForOrientation()
+                            lastContainerKey = ""
+                            applyContainerLayoutForOrientation(force = true)
                             bentoViewRef?.get()?.updateConfig(config, forceRebuild = true)
                             qqsBarRef?.get()?.updateConfig(config, forceRebuild = true)
                             applyVisibility()
@@ -164,7 +201,22 @@ object QsBentoHook {
                 if (snap != null) {
                     bentoViewRef?.get()?.applyMediaState(snap)
                     qqsBarRef?.get()?.applyMediaState(snap)
+                    if (snap.playing && (bentoViewRef?.get()?.visibility == View.VISIBLE || qqsBarRef?.get()?.visibility == View.VISIBLE)) {
+                        startMediaTicker()
+                    } else if (!snap.playing) {
+                        stopMediaTicker()
+                    }
                 }
+            }
+        }
+
+        // Wire event-driven QSTile state updates directly to ONLY the changed tile (zero polling delay!)
+        SystemUiRegistry.onTileUpdated = { spec ->
+            bridgeRef?.invalidateTileCache(spec)
+            pendingTileSpecs.add(spec)
+            if (!tileFlushScheduled) {
+                tileFlushScheduled = true
+                mainHandler.postDelayed(tileFlushRunnable, 16L)
             }
         }
 
@@ -330,6 +382,10 @@ object QsBentoHook {
                         runCatching {
                             cancelExpandAnimator()
                             stopMediaTicker()
+                            mainHandler.removeCallbacks(tileFlushRunnable)
+                            tileFlushScheduled = false
+                            pendingTileSpecs.clear()
+                            lastContainerKey = ""
                             com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
                             setStockMediaHidden(null, false)
                             bentoViewRef?.get()?.let { (it.parent as? ViewGroup)?.removeView(it) }
@@ -420,9 +476,10 @@ object QsBentoHook {
             config = this@QsBentoHook.config
             hapticsEnabled = this@QsBentoHook.config.sliderHaptics
             onTileStateChanged = { spec ->
+                invalidateTileCache(spec)
                 mainHandler.post {
                     bentoViewRef?.get()?.refreshTilePublic(spec)
-                    qqsBarRef?.get()?.refreshAll()
+                    qqsBarRef?.get()?.refreshTilePublic(spec)
                 }
             }
         }
@@ -516,17 +573,22 @@ object QsBentoHook {
         }
     }
 
-    private fun applyContainerLayoutForOrientation() {
+    private fun applyContainerLayoutForOrientation(force: Boolean = false) {
         val ctx = appContextRef?.get() ?: return
         val isLand = ctx.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val split = isLand && config.landscapeSplitShade
         val dmW = ctx.resources.displayMetrics.widthPixels
-        val frameW = rootFrameRef?.get()?.width?.takeIf {
+        val rootW = rootFrameRef?.get()?.width ?: 0
+        val key = "$isLand|$split|$dmW|$rootW"
+        if (!force && key == lastContainerKey) return
+        lastContainerKey = key
+
+        val frameW = rootW.takeIf {
             it > 0 && if (isLand) it >= (dmW * 0.85f).toInt() else it <= (dmW * 1.15f).toInt()
         } ?: dmW
         val targetW = if (split) {
             // Check if SystemUI native split-shade ALREADY narrowed the QS container to ~50% width!
-            val alreadySplitBySystem = rootFrameRef?.get()?.width?.let { it in 1 until (dmW * 0.72f).toInt() } == true
+            val alreadySplitBySystem = rootW in 1 until (dmW * 0.72f).toInt()
             if (alreadySplitBySystem) FrameLayout.LayoutParams.MATCH_PARENT else (frameW * 0.50f).toInt()
         } else {
             FrameLayout.LayoutParams.MATCH_PARENT
@@ -780,6 +842,7 @@ object QsBentoHook {
     private val mediaTickRunnable = object : Runnable {
         override fun run() {
             if (!tickerRunning) return
+            var keepTicking = false
             runCatching {
                 val bento = bentoViewRef?.get()
                 val qqs = qqsBarRef?.get()
@@ -790,10 +853,15 @@ object QsBentoHook {
                     if (snap != null) {
                         if (bentoVis) bento?.applyMediaState(snap)
                         if (qqsVis) qqs?.applyMediaState(snap)
+                        keepTicking = snap.playing
                     }
                 }
             }
-            mainHandler.postDelayed(this, 1000L)
+            if (keepTicking) {
+                mainHandler.postDelayed(this, 1000L)
+            } else {
+                tickerRunning = false
+            }
         }
     }
 

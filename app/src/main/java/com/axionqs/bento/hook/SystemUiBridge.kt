@@ -110,6 +110,7 @@ class SystemUiBridge(
         cachedMediaController = null
         cachedMediaToken = null
         discoveredTiles.clear()
+        tileStateCache.clear()
         discoveredViewModel = null
         onTileStateChanged = null
     }
@@ -436,7 +437,26 @@ class SystemUiBridge(
         return source.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
-    fun readTileState(spec: String): TileUiState {
+    private val tileStateCache = java.util.concurrent.ConcurrentHashMap<String, TileUiState>()
+
+    fun invalidateTileCache(spec: String) {
+        tileStateCache.remove(spec)
+        when (spec.lowercase()) {
+            "internet" -> tileStateCache.remove("wifi")
+            "wifi" -> tileStateCache.remove("internet")
+            "bluetooth" -> tileStateCache.remove("bt")
+            "bt" -> tileStateCache.remove("bluetooth")
+            "modes" -> tileStateCache.remove("dnd")
+            "dnd" -> tileStateCache.remove("modes")
+            "datasaver" -> tileStateCache.remove("saver")
+            "saver" -> tileStateCache.remove("datasaver")
+        }
+    }
+
+    fun readTileState(spec: String, allowCache: Boolean = false): TileUiState {
+        if (allowCache) {
+            tileStateCache[spec]?.let { return it }
+        }
         // 1) Prefer live native QSTile state (gives exact subtitles like "90% battery", SSID, Dolby state!)
         getTile(spec)?.let { tile ->
             val fromNative = runCatching {
@@ -469,7 +489,10 @@ class SystemUiBridge(
                     TileUiState(spec, label, sec, active = active, available = (st != 0))
                 } else null
             }.getOrNull()
-            if (fromNative != null) return fromNative
+            if (fromNative != null) {
+                tileStateCache[spec] = fromNative
+                return fromNative
+            }
         }
 
         // 2) Direct system readers fallback (labels match BentoItem.friendlyName)

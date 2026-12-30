@@ -49,6 +49,7 @@ class BentoQsView(
         clipChildren = true
         clipToPadding = true
         onPageChanged = { page -> updatePageDots(page) }
+        onScrollProgress = { pos -> updatePageDotsContinuous(pos) }
     }
     private val dotsRow = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -419,24 +420,40 @@ class BentoQsView(
         return (now - lastPanelOpenMs) < 160L || (usingPagedMode && pager.isRecentSwipe(160L))
     }
 
-    private fun updatePageDots(activeIdx: Int) {
+    private fun lerpColor(from: Int, to: Int, t: Float): Int {
+        val c = t.coerceIn(0f, 1f)
+        val a = (Color.alpha(from) + ((Color.alpha(to) - Color.alpha(from)) * c)).roundToInt()
+        val r = (Color.red(from) + ((Color.red(to) - Color.red(from)) * c)).roundToInt()
+        val g = (Color.green(from) + ((Color.green(to) - Color.green(from)) * c)).roundToInt()
+        val b = (Color.blue(from) + ((Color.blue(to) - Color.blue(from)) * c)).roundToInt()
+        return Color.argb(a, r, g, b)
+    }
+
+    private fun updatePageDotsContinuous(position: Float) {
         if (pageDotViews.isEmpty()) return
         val pal = currentPalette()
         val inactiveColor = if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
+        val minW = dp(6)
+        val maxW = dp(18)
         pageDotViews.forEachIndexed { idx, v ->
-            val sel = idx == activeIdx
-            val w = if (sel) dp(18) else dp(6)
-            val lp = (v.layoutParams as? LinearLayout.LayoutParams) ?: LinearLayout.LayoutParams(w, dp(6))
+            val proximity = (1f - kotlin.math.abs(position - idx)).coerceIn(0f, 1f)
+            val w = (minW + (maxW - minW) * proximity).roundToInt()
+            val lp = (v.layoutParams as? LinearLayout.LayoutParams) ?: LinearLayout.LayoutParams(w, minW)
             if (lp.width != w) {
                 lp.width = w
-                lp.height = dp(6)
+                lp.height = minW
                 v.layoutParams = lp
             }
-            v.background = GradientDrawable().apply {
-                setColor(if (sel) pal.accent else inactiveColor)
+            val bg = (v.background as? GradientDrawable) ?: GradientDrawable().apply {
                 cornerRadius = 999f
+                v.background = this
             }
+            bg.setColor(lerpColor(inactiveColor, pal.accent, proximity))
         }
+    }
+
+    private fun updatePageDots(activeIdx: Int) {
+        updatePageDotsContinuous(activeIdx.toFloat())
         mediaCards.forEach { it.kickWaveAnimation() }
     }
 
@@ -500,7 +517,14 @@ class BentoQsView(
         val view: View,
         val drawable: BentoIconDrawable,
         val cornerRadiusPx: Float,
-        val style: com.axionqs.bento.config.TileStyle?
+        val style: com.axionqs.bento.config.TileStyle?,
+        var bgDrawable: GradientDrawable? = null,
+        var animInitialized: Boolean = false,
+        var curBgColor: Int = Color.TRANSPARENT,
+        var curIconColor: Int = Color.TRANSPARENT,
+        var curBorderColor: Int = Color.TRANSPARENT,
+        var curBorderW: Int = -1,
+        var stateAnim: android.animation.ValueAnimator? = null
     )
 
     private val mediaCards = mutableListOf<MediaCardView>()
@@ -525,7 +549,18 @@ class BentoQsView(
         val drawable: BentoIconDrawable,
         val badgeSizePx: Int,
         val cornerRadiusPx: Float,
-        val style: com.axionqs.bento.config.TileStyle? = null
+        val style: com.axionqs.bento.config.TileStyle? = null,
+        var rootBgDrawable: GradientDrawable? = null,
+        var badgeBgDrawable: GradientDrawable? = null,
+        var animInitialized: Boolean = false,
+        var curRootColor: Int = Color.TRANSPARENT,
+        var curBadgeColor: Int = Color.TRANSPARENT,
+        var curIconColor: Int = Color.TRANSPARENT,
+        var curTitleColor: Int = Color.TRANSPARENT,
+        var curBorderColor: Int = Color.TRANSPARENT,
+        var curBorderW: Int = -1,
+        var curActive: Boolean = false,
+        var stateAnim: android.animation.ValueAnimator? = null
     )
 
     private var lastBuiltWidthPx = -1
@@ -938,13 +973,16 @@ class BentoQsView(
         dotsRow.removeAllViews()
         pageDotViews.clear()
         editTargets.clear()
+        tileHolders.forEach { it.stateAnim?.cancel(); it.stateAnim = null }
         tileHolders.clear()
         mediaCards.clear()
         compactMedias.clear()
         volumeSliders.clear()
         brightnessSliders.clear()
         ringerSliders.clear()
+        autoBrightControls.forEach { it.stateAnim?.cancel(); it.stateAnim = null }
         autoBrightControls.clear()
+        volMuteControls.forEach { it.stateAnim?.cancel(); it.stateAnim = null }
         volMuteControls.clear()
         dateTextView = null
 
@@ -1875,7 +1913,7 @@ class BentoQsView(
         val zen = bridge.isZenMuted()
         ringerSliders.forEach { it.ringerModeIndex = rm; it.zenMuted = zen }
 
-        fun applyControlState(ch: ControlHolder, active: Boolean) {
+        fun applyControlState(ch: ControlHolder, active: Boolean, animate: Boolean) {
             val st = ch.style
             val effAccent = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
             val effActiveIcon = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
@@ -1888,18 +1926,59 @@ class BentoQsView(
                 if (st?.borderHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
                 else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
             } else pal.glassStroke.takeIf { !active } ?: Color.TRANSPARENT
-            val bg = if (active) effAct else effInact
-            ch.view.background = makeRipple(bg, ch.cornerRadiusPx, borderCol, pal.ripple, borderW)
-            ch.drawable.iconTint = if (active) effActiveIcon else effPrimary
-            ch.drawable.cutoutColor = bg
-            ch.drawable.invalidateSelf()
+
+            val targetBg = if (active) effAct else effInact
+            val targetIcon = if (active) effActiveIcon else effPrimary
+
+            val bgD = ch.bgDrawable ?: run {
+                val content = GradientDrawable().apply { cornerRadius = ch.cornerRadiusPx }
+                val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = ch.cornerRadiusPx }
+                ch.view.background = RippleDrawable(ColorStateList.valueOf(pal.ripple), content, mask)
+                ch.bgDrawable = content
+                content
+            }
+
+            if (ch.curBorderW != borderW || ch.curBorderColor != borderCol) {
+                ch.curBorderW = borderW
+                ch.curBorderColor = borderCol
+                if (borderW > 0 && borderCol != Color.TRANSPARENT) bgD.setStroke(borderW, borderCol)
+                else bgD.setStroke(0, Color.TRANSPARENT)
+            }
+
+            fun applyColors(bgC: Int, icC: Int) {
+                ch.curBgColor = bgC
+                ch.curIconColor = icC
+                bgD.setColor(bgC)
+                ch.drawable.iconTint = icC
+                ch.drawable.cutoutColor = bgC
+                ch.drawable.invalidateSelf()
+            }
+
+            ch.stateAnim?.cancel()
+            ch.stateAnim = null
+            if (animate && ch.animInitialized && (ch.curBgColor != targetBg || ch.curIconColor != targetIcon)) {
+                val fromBg = ch.curBgColor
+                val fromIc = ch.curIconColor
+                ch.stateAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 190L
+                    interpolator = android.view.animation.DecelerateInterpolator()
+                    addUpdateListener { va ->
+                        val f = va.animatedValue as Float
+                        applyColors(lerpColor(fromBg, targetBg, f), lerpColor(fromIc, targetIcon, f))
+                    }
+                    start()
+                }
+            } else {
+                ch.animInitialized = true
+                applyColors(targetBg, targetIcon)
+            }
         }
 
         val autoOn = bridge.isAutoBrightnessEnabled()
-        autoBrightControls.forEach { applyControlState(it, autoOn) }
+        autoBrightControls.forEach { applyControlState(it, autoOn, animate = it.animInitialized) }
 
         val muted = bridge.isVolumeMuted()
-        volMuteControls.forEach { applyControlState(it, muted) }
+        volMuteControls.forEach { applyControlState(it, muted, animate = it.animInitialized) }
     }
 
     private fun makeBorderForeground(
@@ -1982,11 +2061,13 @@ class BentoQsView(
     fun refreshTilePublic(spec: String) = refreshTile(spec)
 
     private fun refreshTile(spec: String) {
-        val state = bridge.readTileState(spec)
-        tileHolders.filter { it.spec == spec }.forEach { applyTileState(it, state) }
+        val matching = tileHolders.filter { it.spec.equals(spec, ignoreCase = true) }
+        if (matching.isEmpty()) return
+        val state = bridge.readTileState(matching.first().spec)
+        matching.forEach { applyTileState(it, state, animate = true) }
     }
 
-    private fun applyTileState(holder: TileHolder, state: TileUiState) {
+    private fun applyTileState(holder: TileHolder, state: TileUiState, animate: Boolean = false) {
         val pal = currentPalette()
         val st = holder.style
         val accent = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, pal.accent) else pal.accent
@@ -2007,14 +2088,49 @@ class BentoQsView(
             else -> config.pillShowSubtitle
         }
 
+        // Reuse a single RippleDrawable/GradientDrawable per tile (zero allocations on state change!)
+        val rootBgD = holder.rootBgDrawable ?: run {
+            val content = GradientDrawable().apply { cornerRadius = holder.cornerRadiusPx }
+            val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = holder.cornerRadiusPx }
+            holder.root.background = RippleDrawable(ColorStateList.valueOf(pal.ripple), content, mask)
+            holder.rootBgDrawable = content
+            content
+        }
+        if (holder.curBorderW != borderW || holder.curBorderColor != borderCol) {
+            holder.curBorderW = borderW
+            holder.curBorderColor = borderCol
+            if (borderW > 0 && borderCol != Color.TRANSPARENT) rootBgD.setStroke(borderW, borderCol)
+            else rootBgD.setStroke(0, Color.TRANSPARENT)
+        }
+
+        val targetAlpha = if (state.available) 1f else 0.45f
+        if (holder.root.alpha != targetAlpha) {
+            if (animate && holder.animInitialized) {
+                holder.root.animate().alpha(targetAlpha).setDuration(180L).start()
+            } else {
+                holder.root.alpha = targetAlpha
+            }
+        }
+
+        val targetRootCol: Int
+        val targetBadgeCol: Int
+        val targetIconCol: Int
+        val targetTitleCol: Int
+        val badgeBgD: GradientDrawable?
+
         if (holder.badge != null) {
-            holder.root.background = makeRipple(inactiveSurface, holder.cornerRadiusPx, borderCol, pal.ripple, borderW)
-            val badgeBg = if (state.active) effActiveBg else pal.inactiveBadge
-            holder.badge.background = makeRipple(badgeBg, holder.badgeSizePx / 2f, Color.TRANSPARENT, pal.ripple, 0)
-            holder.drawable.iconTint = if (state.active) activeIcon else primaryText
-            holder.drawable.cutoutColor = if (state.active) effActiveBg else pal.cutoutInactive
+            badgeBgD = holder.badgeBgDrawable ?: run {
+                val content = GradientDrawable().apply { cornerRadius = holder.badgeSizePx / 2f }
+                val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = holder.badgeSizePx / 2f }
+                holder.badge.background = RippleDrawable(ColorStateList.valueOf(pal.ripple), content, mask)
+                holder.badgeBgDrawable = content
+                content
+            }
+            targetRootCol = inactiveSurface
+            targetBadgeCol = if (state.active) effActiveBg else pal.inactiveBadge
+            targetIconCol = if (state.active) activeIcon else primaryText
+            targetTitleCol = primaryText
             holder.titleView?.text = effLabel
-            holder.titleView?.setTextColor(primaryText)
             holder.subtitleView?.setTextColor(pal.secondaryText)
             if (effShowSub && state.subtitle.isNotBlank() && (holder.rowSpan == 1 || holder.colSpan >= 2)) {
                 holder.subtitleView?.text = state.subtitle
@@ -2023,14 +2139,64 @@ class BentoQsView(
                 holder.subtitleView?.visibility = View.GONE
             }
         } else {
-            val bgColor = if (state.active) effActiveBg else inactiveSurface
-            holder.root.background = makeRipple(bgColor, holder.cornerRadiusPx, borderCol, pal.ripple, borderW)
-            holder.drawable.iconTint = if (state.active) activeIcon else primaryText
-            holder.drawable.cutoutColor = bgColor
+            badgeBgD = null
+            targetRootCol = if (state.active) effActiveBg else inactiveSurface
+            targetBadgeCol = targetRootCol
+            targetIconCol = if (state.active) activeIcon else primaryText
+            targetTitleCol = if (state.active) activeIcon else primaryText
             holder.titleView?.text = effLabel
-            holder.titleView?.setTextColor(if (state.active) activeIcon else primaryText)
         }
-        holder.iconView.invalidate()
+
+        fun applyColors(rC: Int, bC: Int, iC: Int, tC: Int) {
+            holder.curRootColor = rC
+            holder.curBadgeColor = bC
+            holder.curIconColor = iC
+            holder.curTitleColor = tC
+            rootBgD.setColor(rC)
+            if (badgeBgD != null) {
+                badgeBgD.setColor(bC)
+                holder.drawable.cutoutColor = bC
+            } else {
+                holder.drawable.cutoutColor = rC
+            }
+            holder.drawable.iconTint = iC
+            holder.titleView?.setTextColor(tC)
+            holder.iconView.invalidate()
+        }
+
+        val stateChanged = holder.animInitialized && (
+            holder.curRootColor != targetRootCol ||
+                holder.curBadgeColor != targetBadgeCol ||
+                holder.curIconColor != targetIconCol ||
+                holder.curTitleColor != targetTitleCol
+            )
+        holder.stateAnim?.cancel()
+        holder.stateAnim = null
+
+        if (animate && stateChanged) {
+            val fR = holder.curRootColor
+            val fB = holder.curBadgeColor
+            val fI = holder.curIconColor
+            val fT = holder.curTitleColor
+            holder.stateAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 190L
+                interpolator = android.view.animation.DecelerateInterpolator()
+                addUpdateListener { va ->
+                    val f = va.animatedValue as Float
+                    applyColors(
+                        lerpColor(fR, targetRootCol, f),
+                        lerpColor(fB, targetBadgeCol, f),
+                        lerpColor(fI, targetIconCol, f),
+                        lerpColor(fT, targetTitleCol, f)
+                    )
+                }
+                start()
+            }
+        } else {
+            holder.animInitialized = true
+            applyColors(targetRootCol, targetBadgeCol, targetIconCol, targetTitleCol)
+        }
+        holder.curActive = state.active
     }
 
     fun refreshSliders() {

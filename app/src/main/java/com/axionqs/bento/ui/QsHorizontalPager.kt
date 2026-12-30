@@ -38,6 +38,7 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
     var lastDragEndMs: Long = 0L
         private set
     var onPageChanged: ((Int) -> Unit)? = null
+    var onScrollProgress: ((Float) -> Unit)? = null
 
     fun isRecentSwipe(windowMs: Long = 160L): Boolean =
         isDragging || (SystemClock.uptimeMillis() - lastDragEndMs) < windowMs
@@ -112,6 +113,14 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
         if (w > 0 && !isDragging && scroller.isFinished) {
             val clamped = currentPage.coerceIn(0, (childCount - 1).coerceAtLeast(0))
             if (scrollX != clamped * w) scrollTo(clamped * w, 0)
+        }
+    }
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        if (width > 0 && childCount > 1) {
+            val pos = (l.toFloat() / width.toFloat()).coerceIn(0f, (childCount - 1).toFloat())
+            onScrollProgress?.invoke(pos)
         }
     }
 
