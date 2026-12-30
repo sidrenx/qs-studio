@@ -223,7 +223,8 @@ class BentoQqsBarView(
         val gapH = dp(if (isLand) config.gapH.coerceAtMost(12) else config.gapH)
         val gapV = dp(if (isLand) config.gapV.coerceAtMost(10) else config.gapV)
         val cols = config.effectiveColumns(isLand).coerceIn(4, 5)
-        val effectiveTotalW = if (isSplitLand && totalW > resources.displayMetrics.widthPixels * 0.7f) {
+        val isTrueConfigLand = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val effectiveTotalW = if (isSplitLand && isTrueConfigLand && totalW > resources.displayMetrics.widthPixels * 0.7f) {
             (totalW * 0.50f).roundToInt()
         } else totalW
         val usableW = (effectiveTotalW - padL - padR).coerceAtLeast(dp(220))

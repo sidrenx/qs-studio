@@ -28,7 +28,7 @@ Next task:
   - `custom(com.google.android.gms/.nearby.sharing.SharingTileService)` (Quick Share)
 
 ## 3. Current Release State
-- **Latest release:** `v0.6.9-alpha` (`versionCode = 32`)
+- **Latest release:** `v0.6.10-alpha` (`versionCode = 33`)
 - **Repo:** `https://github.com/sidrenx/axion-qs-bento` (private, branch `main`)
 - **Public Releases Repo (APK-only, no source code):** `https://github.com/sidrenx/axion-qs-bento-releases`
   - Connected directly to `AppUpdater.kt` for 100% zero-setup in-app updates (no token needed on device).

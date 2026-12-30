@@ -1179,24 +1179,50 @@ class BentoQsView(
         val pal = currentPalette()
         val base = pal.panelBase
         val alpha = pal.panelAlpha
+        val isSplitLand = isLandscapeView() && config.landscapeSplitShade
+        val cardRadiusPx = if (isSplitLand) dpF(28) else 0f
         if (alpha <= 0) {
             background = null
+            clipToOutline = false
         } else if (config.panelTranslucentMode) {
             val topA = (alpha * 0.42f).roundToInt().coerceIn(0, 255)
             val tint = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(QsConfig.applyAlpha(base, topA), QsConfig.applyAlpha(base, alpha))
-            )
+            ).apply {
+                if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
+            }
             // Scale subtle frosted blur radius cleanly from transparency intensity (10..100% -> 14..78px)
             val blurPx = (14 + ((config.transparencyIntensity.coerceIn(0, 100) / 100f) * 64f)).roundToInt()
-            val blur = if (config.transparencyIntensity > 0) tryCreateBackgroundBlur(blurPx) else null
-            background = if (blur != null) {
+            val blur = if (config.transparencyIntensity > 0) tryCreateBackgroundBlur(blurPx)?.also { bd ->
+                if (cardRadiusPx > 0f) {
+                    runCatching {
+                        bd.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(bd, cardRadiusPx)
+                    }
+                }
+            } else null
+            val rawBg: android.graphics.drawable.Drawable = if (blur != null) {
                 android.graphics.drawable.LayerDrawable(arrayOf(blur, tint))
             } else {
                 tint
             }
+            background = if (isSplitLand) {
+                android.graphics.drawable.InsetDrawable(rawBg, dp(8), dp(2), dp(6), dp(10))
+            } else {
+                rawBg
+            }
+            clipToOutline = false
         } else {
-            setBackgroundColor(QsConfig.applyAlpha(base, alpha))
+            val solid = GradientDrawable().apply {
+                setColor(QsConfig.applyAlpha(base, alpha))
+                if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
+            }
+            background = if (isSplitLand) {
+                android.graphics.drawable.InsetDrawable(solid, dp(8), dp(2), dp(6), dp(10))
+            } else {
+                solid
+            }
+            clipToOutline = false
         }
     }
 
@@ -1433,7 +1459,7 @@ class BentoQsView(
             headerEstH = dp(if (isLand) 78 else 96) + headerBotPad + contentTopPad
             rebuildEditInspectorOnly()
             rebuildEditAddTray(availableSpecs, padL, padR, safeBot)
-        } else if (config.showHeader) {
+        } else if (config.showHeader && !isLand) {
             editInspectorBar.visibility = View.GONE
             editAddTray.visibility = View.GONE
             headerSlot.visibility = View.VISIBLE
