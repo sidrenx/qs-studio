@@ -994,8 +994,8 @@ class TileEditorActivity : Activity() {
             previewActive = false; syncStateBtns(); refreshLivePreview()
         }
         if (!item.isMedia && !item.isSlider) {
-            previewHeader.addView(btnOn, LinearLayout.LayoutParams(LinearLayout.WRAP_CONTENT, dp(26)).apply { marginEnd = dp(4) })
-            previewHeader.addView(btnOff, LinearLayout.LayoutParams(LinearLayout.WRAP_CONTENT, dp(26)))
+            previewHeader.addView(btnOn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(26)).apply { marginEnd = dp(4) })
+            previewHeader.addView(btnOff, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(26)))
         }
         previewStage.addView(previewHeader)
 
