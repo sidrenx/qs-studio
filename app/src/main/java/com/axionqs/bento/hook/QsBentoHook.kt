@@ -45,6 +45,10 @@ object QsBentoHook {
     private var sessionBypass = false
     private var lastQsExpansion = 0f
     private var lastPanelExpansion = 0f
+    private var landLoggedCount = 0
+    private var prevLandPull = 0f
+    private var landAnimValue = -1f
+    private var landAnimator: android.animation.ValueAnimator? = null
     private var receiversRegistered = false
     private var healthyPosted = false
     private var loggedFirstExpansion = false
@@ -173,6 +177,47 @@ object QsBentoHook {
         expandAnimator = null
     }
 
+    private fun isSplitShadeLandscape(): Boolean {
+        val ctx = appContextRef?.get() ?: return false
+        return config.landscapeSplitShade &&
+            ctx.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    }
+
+    private fun cancelLandAnimator() {
+        landAnimator?.cancel()
+        landAnimator = null
+        landAnimValue = -1f
+    }
+
+    private fun animateLandProgress(
+        from: Float,
+        to: Float,
+        durationMs: Long,
+        interp: android.animation.TimeInterpolator
+    ) {
+        landAnimator?.cancel()
+        landAnimValue = from.coerceIn(0f, 1f)
+        val anim = android.animation.ValueAnimator.ofFloat(landAnimValue, to.coerceIn(0f, 1f)).apply {
+            duration = durationMs
+            interpolator = interp
+            addUpdateListener {
+                landAnimValue = (it.animatedValue as Float).coerceIn(0f, 1f)
+                applyVisibility()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (animation === landAnimator) {
+                        landAnimator = null
+                        landAnimValue = -1f
+                        applyVisibility()
+                    }
+                }
+            })
+        }
+        landAnimator = anim
+        anim.start()
+    }
+
     private fun animateQsExpansionTo(target: Float) {
         cancelExpandAnimator()
         val start = lastQsExpansion.coerceIn(0f, 1f)
@@ -280,7 +325,7 @@ object QsBentoHook {
                     runCatching {
                         val qsExp = (param.args.getOrNull(0) as? Float ?: 0f).coerceIn(0f, 1f)
                         val panelExp = (param.args.getOrNull(1) as? Float ?: qsExp).coerceIn(0f, 1f)
-                        if (kotlin.math.abs(qsExp - lastQsExpansion) > 0.01f) {
+                        if (kotlin.math.abs(qsExp - lastQsExpansion) > 0.01f || kotlin.math.abs(panelExp - lastPanelExpansion) > 0.01f) {
                             cancelExpandAnimator()
                         }
                         if (!loggedFirstExpansion && (qsExp > 0.05f || panelExp > 0.15f)) {
@@ -288,6 +333,24 @@ object QsBentoHook {
                             XposedBridge.log("[AxionQsBento] setQsExpansion active (qs=$qsExp, panel=$panelExp, args=${param.args.size})")
                             bridgeRef?.discoverSystemUiGraph()
                             appContextRef?.get()?.let { reportStatus(it, "Active on QSFragmentCompose") }
+                        }
+                        if (isSplitShadeLandscape()) {
+                            val newPull = minOf(qsExp, panelExp)
+                            if (landLoggedCount < 8 && (kotlin.math.abs(qsExp - lastQsExpansion) > 0.02f || kotlin.math.abs(panelExp - lastPanelExpansion) > 0.02f)) {
+                                landLoggedCount++
+                                XposedBridge.log("[AxionQsBento] land exp #$landLoggedCount: qs=$qsExp panel=$panelExp arg2=${param.args.getOrNull(2)}")
+                            }
+                            if (newPull - prevLandPull > 0.45f && prevLandPull < 0.08f && newPull > 0.65f) {
+                                animateLandProgress(0f, newPull, 280L, com.axionqs.bento.ui.BentoMotion.emphasizedDecel)
+                            } else if (prevLandPull - newPull > 0.45f && newPull < 0.08f && prevLandPull > 0.65f) {
+                                animateLandProgress(prevLandPull, 0f, 210L, com.axionqs.bento.ui.BentoMotion.emphasizedAccel)
+                            } else if (landAnimator != null && kotlin.math.abs(newPull - prevLandPull) > 0.01f && newPull in 0.05f..0.95f) {
+                                cancelLandAnimator()
+                            }
+                            prevLandPull = newPull
+                        } else if (landAnimator != null || landAnimValue >= 0f) {
+                            cancelLandAnimator()
+                            prevLandPull = 0f
                         }
                         lastQsExpansion = qsExp
                         lastPanelExpansion = panelExp
@@ -309,17 +372,26 @@ object QsBentoHook {
                         if (!expanded) {
                             cancelExpandAnimator()
                             editModeBypass = false
+                            val animateLandClose = isSplitShadeLandscape() && prevLandPull > 0.4f &&
+                                bentoViewRef?.get()?.visibility == View.VISIBLE
+                            val closeFrom = prevLandPull
+                            prevLandPull = 0f
                             lastQsExpansion = 0f
                             lastPanelExpansion = 0f
                             bentoViewRef?.get()?.exitEditMode(save = false)
                             com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
-                            applyVisibility()
+                            if (animateLandClose) {
+                                animateLandProgress(closeFrom, 0f, 210L, com.axionqs.bento.ui.BentoMotion.emphasizedAccel)
+                            } else {
+                                if (!isSplitShadeLandscape()) cancelLandAnimator()
+                                applyVisibility()
+                            }
                         } else {
                             mainHandler.post {
                                 bentoViewRef?.get()?.refreshAllStates()
                                 qqsBarRef?.get()?.refreshAll()
                             }
-                            if (lastQsExpansion < 0.9f) {
+                            if (!isSplitShadeLandscape() && lastQsExpansion < 0.9f) {
                                 animateQsExpansionTo(1f)
                             } else {
                                 applyVisibility()
@@ -338,11 +410,20 @@ object QsBentoHook {
                     val visible = param.args.firstOrNull() as? Boolean ?: return
                     if (!visible) {
                         cancelExpandAnimator()
+                        val animateLandClose = isSplitShadeLandscape() && prevLandPull > 0.4f &&
+                            bentoViewRef?.get()?.visibility == View.VISIBLE
+                        val closeFrom = prevLandPull
+                        prevLandPull = 0f
                         lastQsExpansion = 0f
                         lastPanelExpansion = 0f
                         bentoViewRef?.get()?.exitEditMode(save = false)
                         com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
-                        applyVisibility()
+                        if (animateLandClose) {
+                            animateLandProgress(closeFrom, 0f, 200L, com.axionqs.bento.ui.BentoMotion.emphasizedAccel)
+                        } else {
+                            if (!isSplitShadeLandscape()) cancelLandAnimator()
+                            applyVisibility()
+                        }
                     }
                 }
             })
@@ -828,29 +909,45 @@ object QsBentoHook {
         val d = bento.resources.displayMetrics.density
         val qsExp = lastQsExpansion.coerceIn(0f, 1f)
         val panelExp = lastPanelExpansion.coerceIn(0f, 1f)
+        val isSplitLand = isSplitShadeLandscape()
+        val landPull = if (isSplitLand) {
+            (if (landAnimValue >= 0f) landAnimValue else minOf(qsExp, panelExp)).coerceIn(0f, 1f)
+        } else 0f
 
         // Pre-warm Bento Full QS silently once shade begins pulling so transition has ZERO frame drop
-        if (active && panelExp > 0.04f && bento.isLayoutEmpty()) {
+        if (active && (panelExp > 0.04f || landPull > 0.02f) && bento.isLayoutEmpty()) {
             applyContainerLayoutForOrientation()
             bento.ensureLayoutBuilt()
         }
 
-        val transitioning = active && ((qsExp > 0.01f && qsExp < 0.99f) || (panelExp > 0.01f && panelExp < 0.99f && qsExp <= 0.01f))
+        val transitioning = active && if (isSplitLand) {
+            landPull > 0.01f && landPull < 0.99f
+        } else {
+            (qsExp > 0.01f && qsExp < 0.99f) || (panelExp > 0.01f && panelExp < 0.99f && qsExp <= 0.01f)
+        }
         val targetLayer = if (transitioning) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
 
         // Overlapping smooth cross-fade curves (PixelOS / M3 Expressive motion):
-        //   QQS glides up & softly tucks away over qsExp 0.00 -> 0.28
-        //   Full QS glides down into place & fades in smoothly over qsExp 0.04 -> 0.48
+        //   Portrait: QQS glides up & softly tucks away over qsExp 0.00 -> 0.28; Full QS fades in over qsExp 0.04 -> 0.48
+        //   Landscape split-shade: Full QS card glides & extends down naturally across the entire 0 -> 1 shade pull
         val qqsEnter = smoothStep((panelExp - 0.08f) / 0.30f)
         val qqsExit = smoothStep(qsExp / 0.28f)
-        val qqsAlpha = if (active && config.showBentoQqs && qqs != null) {
+        val qqsAlpha = if (active && !isSplitLand && config.showBentoQqs && qqs != null) {
             (qqsEnter * (1f - qqsExit)).coerceIn(0f, 1f)
         } else 0f
 
-        val bentoRaw = if (active && qsExp > 0.04f) {
+        val bentoRaw = if (!active) {
+            0f
+        } else if (isSplitLand) {
+            ((landPull - 0.01f) / 0.92f).coerceIn(0f, 1f)
+        } else if (qsExp > 0.04f) {
             ((qsExp - 0.04f) / 0.44f).coerceIn(0f, 1f)
         } else 0f
-        val bentoAlpha = smoothStep(bentoRaw)
+        val bentoAlpha = if (isSplitLand) {
+            smoothStep(((landPull - 0.01f) / 0.55f).coerceIn(0f, 1f))
+        } else {
+            smoothStep(bentoRaw)
+        }
         val bentoMotion = com.axionqs.bento.ui.BentoMotion.emphasizedDecel.getInterpolation(bentoRaw)
 
         val anyCustomVisible = active && (bentoAlpha > 0.01f || qqsAlpha > 0.01f)
@@ -869,13 +966,24 @@ object QsBentoHook {
                         bento.refreshAllStates()
                     }
                 }
-                if (qsExp > 0.06f) bringToFrontIfNeeded(bento)
-                if (bento.height > 0) bento.pivotY = bento.height * 0.16f
-                bento.alpha = bentoAlpha
-                bento.translationY = (1f - bentoMotion) * (-22f * d)
-                val bScale = 0.964f + 0.036f * bentoMotion
-                bento.scaleX = bScale
-                bento.scaleY = bScale
+                if (if (isSplitLand) landPull > 0.02f else qsExp > 0.06f) bringToFrontIfNeeded(bento)
+                if (isSplitLand) {
+                    if (bento.width > 0) bento.pivotX = bento.width * 0.5f
+                    bento.pivotY = 0f
+                    val slideDist = (bento.height.takeIf { it > 0 } ?: bento.resources.displayMetrics.heightPixels).toFloat() * 0.28f
+                    bento.alpha = bentoAlpha
+                    bento.translationY = (1f - bentoMotion) * (-slideDist)
+                    val bScale = 0.93f + 0.07f * bentoMotion
+                    bento.scaleX = bScale
+                    bento.scaleY = bScale
+                } else {
+                    if (bento.height > 0) bento.pivotY = bento.height * 0.16f
+                    bento.alpha = bentoAlpha
+                    bento.translationY = (1f - bentoMotion) * (-22f * d)
+                    val bScale = 0.964f + 0.036f * bentoMotion
+                    bento.scaleX = bScale
+                    bento.scaleY = bScale
+                }
             } else {
                 bentoWasShown = false
                 if (bento.layerType != View.LAYER_TYPE_NONE) bento.setLayerType(View.LAYER_TYPE_NONE, null)
