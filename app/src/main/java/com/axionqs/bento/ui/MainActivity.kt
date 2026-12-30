@@ -67,6 +67,7 @@ class MainActivity : Activity() {
     private val navItems = mutableListOf<NavItem>()
 
     private var activeTab = 0 // 0=Home, 1=Style, 2=System
+    private var savedScrollY = 0
     private var surfaceStyle = SurfaceStyle.TONAL
     private var previewExpanded = true
     private var previewQqs = false
@@ -178,6 +179,9 @@ class MainActivity : Activity() {
     }
 
     private fun buildShell() {
+        if (::contentScroll.isInitialized) {
+            savedScrollY = contentScroll.scrollY
+        }
         val t = tokens()
         lastIsDark = t.isDark
         lastIsLandscape = isLandscape()
@@ -247,21 +251,31 @@ class MainActivity : Activity() {
         topBar.addView(restartBtn)
         rootContainer.addView(topBar)
 
+        // Subtle scroll-aware hairline under the header (fades in once scrolled)
+        val topDivider = View(this).apply {
+            setBackgroundColor(t.divider)
+            alpha = 0f
+        }
+        rootContainer.addView(topDivider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)))
+
         // ---- BODY ----
         contentScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setOnScrollChangeListener { _, _, sy, _, _ ->
+                topDivider.alpha = ((sy - dp(2)) / (14f * density)).coerceIn(0f, 1f)
+            }
         }
         contentColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), 0, dp(16), dp(24))
+            setPadding(dp(16), dp(4), dp(16), dp(24))
         }
         contentScroll.addView(contentColumn)
 
         if (lastIsLandscape) {
             val split = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(16), 0, dp(4), 0)
+                setPadding(dp(16), dp(4), dp(4), 0)
             }
             val landPreview = buildPreviewSection(t, forLandscape = true)
             split.addView(landPreview, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.43f).apply {
@@ -296,12 +310,16 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
+                background = m3Ripple(Color.TRANSPARENT, t.ripple, dpF(16))
+                setPadding(0, dp(2), 0, dp(2))
                 setOnClickListener {
                     if (activeTab != idx) {
                         activeTab = idx
-                        updateNavStyles()
-                        renderActiveTab()
+                        savedScrollY = 0
+                        updateNavStyles(animatePill = true)
+                        renderActiveTab(animate = true)
                         contentScroll.scrollTo(0, 0)
+                        topDivider.alpha = 0f
                     }
                 }
             }
@@ -323,9 +341,18 @@ class MainActivity : Activity() {
         setContentView(rootContainer)
         rootContainer.requestApplyInsets()
         applySystemBars(t)
-        updateNavStyles()
+        updateNavStyles(animatePill = false)
         refreshStatusLine()
-        renderActiveTab()
+        renderActiveTab(animate = false)
+        val restoreY = savedScrollY
+        if (restoreY > 0) {
+            contentScroll.post {
+                if (!isFinishing && !isDestroyed) {
+                    contentScroll.scrollTo(0, restoreY)
+                    topDivider.alpha = ((restoreY - dp(2)) / (14f * density)).coerceIn(0f, 1f)
+                }
+            }
+        }
     }
 
     private fun applySystemBars(t: M3Tokens) {
@@ -347,11 +374,25 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun updateNavStyles() {
+    private fun updateNavStyles(animatePill: Boolean = false) {
         val t = tokens()
         navItems.forEachIndexed { idx, item ->
             val sel = idx == activeTab
+            item.pill.animate().cancel()
             item.pill.background = if (sel) m3Rounded(t.accentContainer, 999f) else null
+            if (sel && animatePill) {
+                item.pill.scaleX = 0.72f
+                item.pill.alpha = 0.6f
+                item.pill.animate()
+                    .scaleX(1f)
+                    .alpha(1f)
+                    .setDuration(180L)
+                    .setInterpolator(BentoMotion.emphasizedDecel)
+                    .start()
+            } else {
+                item.pill.scaleX = 1f
+                item.pill.alpha = 1f
+            }
             item.icon.setIcon(item.iconName, if (sel) t.onAccentContainer else t.textSecondary)
             item.label.setTextColor(if (sel) t.textPrimary else t.textSecondary)
             item.label.typeface = Typeface.create(if (sel) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
@@ -379,12 +420,26 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun renderActiveTab() {
+    private fun renderActiveTab(animate: Boolean = false) {
+        contentColumn.animate().cancel()
         contentColumn.removeAllViews()
         when (activeTab) {
             0 -> buildHomeTab()
             1 -> buildStyleTab()
             else -> buildSystemTab()
+        }
+        if (animate) {
+            contentColumn.alpha = 0f
+            contentColumn.translationY = 8f * density
+            contentColumn.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(160L)
+                .setInterpolator(BentoMotion.emphasizedDecel)
+                .start()
+        } else {
+            contentColumn.alpha = 1f
+            contentColumn.translationY = 0f
         }
     }
 
@@ -512,19 +567,28 @@ class MainActivity : Activity() {
                 config.transparencyIntensity == presetCfg.transparencyIntensity &&
                 config.themeMode == presetCfg.themeMode &&
                 config.gapH == presetCfg.gapH
-            val bg = if (sel) t.accent else t.bgCard
-            val fg = if (sel) t.accentInk else t.textPrimary
+            val bg = if (sel) t.accentContainer else t.bgCard
+            val fg = if (sel) t.onAccentContainer else t.textPrimary
             val outline = if (!sel && surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0
-            val btn = Button(this).apply {
-                text = name
-                isAllCaps = false
-                setTextColor(fg)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                typeface = Typeface.create(if (sel) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
                 background = m3Ripple(bg, t.ripple, 999f, outline, t.stroke)
-                setPadding(dp(16), 0, dp(16), 0)
-                minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
-                stateListAnimator = null
+                setPadding(dp(if (sel) 12 else 16), 0, dp(16), 0)
+                if (sel) {
+                    addView(UiIconView(this@MainActivity, "check", fg), LinearLayout.LayoutParams(dp(15), dp(15)).apply {
+                        marginEnd = dp(6)
+                    })
+                }
+                addView(TextView(this@MainActivity).apply {
+                    text = name
+                    setTextColor(fg)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    typeface = Typeface.create(if (sel) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+                    maxLines = 1
+                })
                 setOnClickListener {
                     applyConfig(
                         presetCfg.copy(
@@ -574,7 +638,7 @@ class MainActivity : Activity() {
                     toast("Applied $name")
                 }
             }
-            pRow.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)).apply {
+            pRow.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)).apply {
                 if (idx < QsConfig.presets.size - 1) marginEnd = dp(8)
             })
         }
@@ -709,12 +773,16 @@ class MainActivity : Activity() {
                 applyConfig(config.copy(panelTintAlpha = v))
             }
             switchItem("Dynamic Monet accent", "Follow wallpaper colors in light and dark mode", config.useMonetAccent) {
-                applyConfig(config.copy(useMonetAccent = it))
+                applyConfig(config.copy(useMonetAccent = it), rerenderTab = true)
             }
             switchItem("Adaptive Axion frost", "Neutral glass tint when blur is active", config.useAxionGlassTint) {
                 applyConfig(config.copy(useAxionGlassTint = it))
             }
-            actionItem("Custom colors", "Override accent, icons, surfaces and tracks", null) {
+            actionItem(
+                "Custom colors",
+                if (config.useMonetAccent) "Using wallpaper palette (Monet on)" else "Override accent, icons, surfaces and tracks",
+                null
+            ) {
                 showCustomColorsDialog()
             }
         }
@@ -884,8 +952,13 @@ class MainActivity : Activity() {
             switchItem("Crash-loop watchdog", "Auto-pause after 3 crashes in 30s", config.crashGuardEnabled) {
                 applyConfig(config.copy(crashGuardEnabled = it))
             }
-            switchItem("Force stock QS", "Temporarily bypass Bento QS", config.forceBypass) {
-                applyConfig(config.copy(forceBypass = it), immediateSave = true)
+            switchItem(
+                "Force stock QS",
+                if (config.forceBypass) "Bypass active — Bento QS paused" else "Temporarily bypass Bento QS",
+                config.forceBypass,
+                titleColor = if (config.forceBypass) t.warn else null
+            ) {
+                applyConfig(config.copy(forceBypass = it), immediateSave = true, rerenderTab = true)
             }
             switchItem("Micro-trace logging", "Record UI, layout and touch events", config.microLogEnabled) {
                 MicroLogger.setEnabled(it)
@@ -914,7 +987,13 @@ class MainActivity : Activity() {
             items.add(factory())
         }
 
-        fun actionItem(title: String, subtitle: String, trailingValue: String?, onClick: () -> Unit) {
+        fun actionItem(
+            title: String,
+            subtitle: String,
+            trailingValue: String?,
+            titleColor: Int? = null,
+            onClick: () -> Unit
+        ) {
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -926,7 +1005,7 @@ class MainActivity : Activity() {
             val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
             col.addView(TextView(ctx).apply {
                 text = title
-                setTextColor(t.textPrimary)
+                setTextColor(titleColor ?: t.textPrimary)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
             })
             if (subtitle.isNotEmpty()) {
@@ -953,7 +1032,13 @@ class MainActivity : Activity() {
             items.add(row)
         }
 
-        fun switchItem(title: String, subtitle: String, checked: Boolean, onToggle: (Boolean) -> Unit) {
+        fun switchItem(
+            title: String,
+            subtitle: String,
+            checked: Boolean,
+            titleColor: Int? = null,
+            onToggle: (Boolean) -> Unit
+        ) {
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -964,7 +1049,7 @@ class MainActivity : Activity() {
             val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
             col.addView(TextView(ctx).apply {
                 text = title
-                setTextColor(t.textPrimary)
+                setTextColor(titleColor ?: t.textPrimary)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
             })
             if (subtitle.isNotEmpty()) {
@@ -1021,10 +1106,21 @@ class MainActivity : Activity() {
             top.addView(readout)
             wrap.addView(top)
 
+            val chipBtns = mutableListOf<Pair<Int, Button>>()
+            fun syncChips(curVal: Int) {
+                chipBtns.forEach { (tv, b) ->
+                    val s = tv == curVal
+                    b.background = m3Ripple(if (s) t.accentContainer else t.bgHigh, t.ripple, 999f)
+                    b.setTextColor(if (s) t.onAccentContainer else t.textSecondary)
+                    b.typeface = Typeface.create(if (s) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+                }
+            }
+
             val slider = M3Slider(ctx, t, min, max).apply {
                 setSliderValue(value)
                 onValueChanged = { v, fromUser ->
                     readout.text = fmt(v)
+                    if (chipBtns.isNotEmpty()) syncChips(v)
                     if (fromUser) onChange(v)
                 }
             }
@@ -1035,26 +1131,18 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL
                     setPadding(0, dp(4), 0, dp(2))
                 }
-                val chipBtns = mutableListOf<Pair<Int, Button>>()
                 quickChips.forEachIndexed { idx, (lbl, target) ->
-                    val sel = value == target
                     val btn = Button(ctx).apply {
                         text = lbl
                         isAllCaps = false
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        setTextColor(if (sel) t.onAccentContainer else t.textSecondary)
-                        background = m3Ripple(if (sel) t.accentContainer else t.bgHigh, t.ripple, 999f)
                         setPadding(dp(8), 0, dp(8), 0)
                         minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
                         stateListAnimator = null
                         setOnClickListener {
                             slider.setSliderValue(target)
                             readout.text = fmt(target)
-                            chipBtns.forEach { (tv, b) ->
-                                val s = tv == target
-                                b.background = m3Ripple(if (s) t.accentContainer else t.bgHigh, t.ripple, 999f)
-                                b.setTextColor(if (s) t.onAccentContainer else t.textSecondary)
-                            }
+                            syncChips(target)
                             onChange(target)
                         }
                     }
@@ -1063,6 +1151,7 @@ class MainActivity : Activity() {
                         if (idx < quickChips.lastIndex) marginEnd = dp(6)
                     })
                 }
+                syncChips(value)
                 wrap.addView(chipRow)
             }
             items.add(wrap)
@@ -1279,31 +1368,100 @@ class MainActivity : Activity() {
     // =========================================================================
     // CLEAN DRILL-DOWN DIALOGS
     // =========================================================================
+    private fun applyDialogChrome(dialog: AlertDialog, t: M3Tokens) {
+        val outlineW = if (surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0
+        dialog.window?.setBackgroundDrawable(m3Rounded(t.bgCard, dpF(28), outlineW, t.stroke))
+        val titleId = resources.getIdentifier("alertTitle", "id", "android")
+        if (titleId != 0) {
+            dialog.findViewById<TextView>(titleId)?.apply {
+                setTextColor(t.textPrimary)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }
+        }
+        val msgView = dialog.findViewById<TextView>(android.R.id.message)
+        msgView?.setTextColor(t.textSecondary)
+        listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL).forEach { which ->
+            dialog.getButton(which)?.apply {
+                setTextColor(t.accent)
+                isAllCaps = false
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }
+        }
+    }
+
+    private fun styleAndShow(builder: AlertDialog.Builder, t: M3Tokens = tokens()): AlertDialog {
+        val d = builder.create()
+        d.setOnShowListener { applyDialogChrome(d, t) }
+        d.show()
+        return d
+    }
+
     private fun showSheetDialog(title: String, block: GroupScope.() -> Unit) {
         val t = tokens()
-        val scroll = ScrollView(this).apply { setBackgroundColor(t.bgRoot) }
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            setBackgroundColor(Color.TRANSPARENT)
+        }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPadding(dp(16), dp(8), dp(16), dp(8))
         }
         val scope = GroupScope(this, t)
         scope.block()
         val count = scope.items.size
         val outerR = dpF(18)
         val innerR = dpF(4)
-        scope.items.forEachIndexed { idx, view ->
-            val radii = m3ItemRadii(idx, count, outerR, innerR)
-            view.background = m3ShapeRipple(t.bgCard, t.ripple, radii)
-            col.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                if (idx < count - 1) bottomMargin = dp(2)
-            })
+        when (surfaceStyle) {
+            SurfaceStyle.TONAL -> {
+                scope.items.forEachIndexed { idx, view ->
+                    val radii = m3ItemRadii(idx, count, outerR, innerR)
+                    view.background = m3ShapeRipple(t.bgRoot, t.ripple, radii)
+                    col.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        if (idx < count - 1) bottomMargin = dp(2)
+                    })
+                }
+            }
+            SurfaceStyle.OUTLINE -> {
+                val box = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = m3Rounded(Color.TRANSPARENT, outerR, dp(1), t.stroke)
+                    clipToOutline = true
+                }
+                scope.items.forEachIndexed { idx, view ->
+                    view.background = m3Ripple(Color.TRANSPARENT, t.ripple, 0f)
+                    box.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                    if (idx < count - 1) {
+                        val line = View(this).apply { setBackgroundColor(t.divider) }
+                        box.addView(line, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply {
+                            marginStart = dp(18)
+                            marginEnd = dp(18)
+                        })
+                    }
+                }
+                col.addView(box, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            }
+            SurfaceStyle.FLAT -> {
+                scope.items.forEachIndexed { idx, view ->
+                    view.background = m3Ripple(Color.TRANSPARENT, t.ripple, dpF(14))
+                    col.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                    if (idx < count - 1) {
+                        val line = View(this).apply { setBackgroundColor(t.divider) }
+                        col.addView(line, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply {
+                            marginStart = dp(18)
+                            marginEnd = dp(18)
+                        })
+                    }
+                }
+            }
         }
         scroll.addView(col)
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(scroll)
-            .setNegativeButton("Done", null)
-            .show()
+        styleAndShow(
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(scroll)
+                .setNegativeButton("Done", null),
+            t
+        )
     }
 
     private fun GroupScope.hexItem(label: String, hex: String, t: M3Tokens, onSave: (String) -> Unit) {
@@ -1330,22 +1488,31 @@ class MainActivity : Activity() {
             row.setOnClickListener {
                 val input = EditText(this@MainActivity).apply {
                     setText(hex)
+                    setTextColor(t.textPrimary)
+                    setHintTextColor(t.textTertiary)
                     inputType = InputType.TYPE_CLASS_TEXT
                 }
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle(label)
-                    .setMessage("Enter hex color (e.g. #A9CEEE)")
-                    .setView(input)
-                    .setPositiveButton("Apply") { _, _ ->
-                        val next = input.text.toString().trim()
-                        if (runCatching { Color.parseColor(next) }.isSuccess) {
-                            onSave(next)
-                        } else {
-                            toast("Invalid hex color")
+                val wrap = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(22), dp(4), dp(22), 0)
+                    addView(input)
+                }
+                styleAndShow(
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle(label)
+                        .setMessage("Enter hex color (e.g. #A9CEEE)")
+                        .setView(wrap)
+                        .setPositiveButton("Apply") { _, _ ->
+                            val next = input.text.toString().trim()
+                            if (runCatching { Color.parseColor(next) }.isSuccess) {
+                                onSave(next)
+                            } else {
+                                toast("Invalid hex color")
+                            }
                         }
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
+                        .setNegativeButton("Cancel", null),
+                    t
+                )
             }
             row
         }
@@ -1383,6 +1550,7 @@ class MainActivity : Activity() {
     }
 
     private fun showHeaderAndSpacingDialog() {
+        val t = tokens()
         showSheetDialog("Header & spacing") {
             switchItem("Show header buttons", "Edit, Settings and More row in portrait", config.showHeader) { applyConfig(config.copy(showHeader = it)) }
             switchItem("Show date label", "Compact date beside header buttons", config.showHeaderDate) { applyConfig(config.copy(showHeaderDate = it)) }
@@ -1396,6 +1564,37 @@ class MainActivity : Activity() {
             sliderItem("Slider height", config.sliderHeight, 120, 260, "dp") { applyConfig(config.copy(sliderHeight = it)) }
             sliderItem("Short QS top padding", config.qqsTopPadding, 24, 96, "dp") { applyConfig(config.copy(qqsTopPadding = it)) }
             sliderItem("Short QS extra row height", config.qqsTileHeight, 48, 84, "dp") { applyConfig(config.copy(qqsTileHeight = it)) }
+            actionItem("Reset spacing defaults", "Restore default header, gaps and widget heights", null, titleColor = t.accent) {
+                styleAndShow(
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Reset spacing defaults?")
+                        .setMessage("Resets header toggles, padding, gaps, and widget heights. Your tiles and colors stay unchanged.")
+                        .setPositiveButton("Reset") { _, _ ->
+                            val d = QsConfig()
+                            applyConfig(
+                                config.copy(
+                                    showHeader = d.showHeader,
+                                    showHeaderDate = d.showHeaderDate,
+                                    autoClearHeader = d.autoClearHeader,
+                                    outerPaddingH = d.outerPaddingH,
+                                    gapH = d.gapH,
+                                    gapV = d.gapV,
+                                    extraTopOffset = d.extraTopOffset,
+                                    mediaHeight = d.mediaHeight,
+                                    pillHeight = d.pillHeight,
+                                    sliderHeight = d.sliderHeight,
+                                    qqsTopPadding = d.qqsTopPadding,
+                                    qqsTileHeight = d.qqsTileHeight
+                                ),
+                                immediateSave = true,
+                                rerenderTab = true
+                            )
+                            toast("Spacing defaults restored")
+                        }
+                        .setNegativeButton("Cancel", null),
+                    t
+                )
+            }
         }
     }
 
@@ -1409,8 +1608,15 @@ class MainActivity : Activity() {
     private fun showExpandedPreviewDialog() {
         val t = tokens()
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(if (t.isDark) Color.parseColor("#0D1012") else Color.parseColor("#DCE3EA"))
+            isVerticalScrollBarEnabled = false
+            background = m3Rounded(if (t.isDark) Color.parseColor("#0D1012") else Color.parseColor("#DCE3EA"), dpF(16))
+            clipToOutline = true
             setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(4))
+            addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         val bigPreview = BentoPreviewView(this).apply {
             systemSpecs = readSystemTileSpecs()
@@ -1420,19 +1626,29 @@ class MainActivity : Activity() {
         }
         scroll.addView(bigPreview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val label = (if (previewQqs) "Short QS" else "Full QS") + (if (previewLandscape) " · Landscape" else " · Portrait")
-        AlertDialog.Builder(this)
-            .setTitle("$label preview")
-            .setView(scroll)
-            .setPositiveButton("Edit tiles") { _, _ -> startActivity(Intent(this, TileEditorActivity::class.java)) }
-            .setNegativeButton("Close", null)
-            .show()
+        styleAndShow(
+            AlertDialog.Builder(this)
+                .setTitle("$label preview")
+                .setView(wrap)
+                .setPositiveButton("Edit tiles") { _, _ -> startActivity(Intent(this, TileEditorActivity::class.java)) }
+                .setNegativeButton("Close", null),
+            t
+        )
     }
 
     private fun showDiagnosticsDialog() {
         val t = tokens()
         val (status, diag, _) = ConfigStore.getLastStatus(this)
         val fullReport = "$status\n\n$diag"
-        val scroll = ScrollView(this).apply { setPadding(dp(18), dp(10), dp(18), dp(6)) }
+        val scroll = ScrollView(this).apply {
+            background = m3Rounded(t.bgRoot, dpF(14))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(4))
+            addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
         scroll.addView(TextView(this).apply {
             text = fullReport
             typeface = Typeface.MONOSPACE
@@ -1440,16 +1656,18 @@ class MainActivity : Activity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setTextIsSelectable(true)
         })
-        AlertDialog.Builder(this)
-            .setTitle("Diagnostics")
-            .setView(scroll)
-            .setPositiveButton("Copy") { _, _ ->
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("Axion QS Diagnostics", fullReport))
-                toast("Diagnostics copied")
-            }
-            .setNegativeButton("Close", null)
-            .show()
+        styleAndShow(
+            AlertDialog.Builder(this)
+                .setTitle("Diagnostics")
+                .setView(wrap)
+                .setPositiveButton("Copy") { _, _ ->
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Axion QS Diagnostics", fullReport))
+                    toast("Diagnostics copied")
+                }
+                .setNegativeButton("Close", null),
+            t
+        )
     }
 
     private fun showMicroLogsDialog() {
@@ -1462,7 +1680,7 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(8), dp(14), dp(6))
+            setPadding(dp(16), dp(8), dp(16), dp(4))
         }
         val metaTv = TextView(this).apply {
             setTextColor(t.textSecondary)
@@ -1504,6 +1722,7 @@ class MainActivity : Activity() {
                 val sel = cat == activeCat
                 b.background = m3Ripple(if (sel) t.accentContainer else t.bgHigh, t.ripple, 999f)
                 b.setTextColor(if (sel) t.onAccentContainer else t.textSecondary)
+                b.typeface = Typeface.create(if (sel) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
             }
             val shownCount = if (activeCat == "ALL") allLines.size else allLines.count { it.contains("[$activeCat]") }
             metaTv.text = "$shownCount / ${allLines.size} lines · ${totalBytes / 1024L} KB · logging=${config.microLogEnabled}"
@@ -1529,43 +1748,55 @@ class MainActivity : Activity() {
         }
         renderFilter()
 
-        AlertDialog.Builder(this)
-            .setTitle("Micro-trace logs")
-            .setView(root)
-            .setPositiveButton("Copy") { _, _ ->
-                val header = "=== Axion QS Bento Micro-Trace ($activeCat) v${BuildConfig.VERSION_NAME} ===\n"
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("Axion Micro Trace", header + filteredText()))
-                toast("Copied $activeCat trace logs")
-            }
-            .setNeutralButton("Clear") { _, _ ->
-                MicroLogger.clearLocal(this)
-                toast("Logs cleared")
-                renderActiveTab()
-            }
-            .setNegativeButton("Close", null)
-            .show()
+        styleAndShow(
+            AlertDialog.Builder(this)
+                .setTitle("Micro-trace logs")
+                .setView(root)
+                .setPositiveButton("Copy") { _, _ ->
+                    val header = "=== Axion QS Bento Micro-Trace ($activeCat) v${BuildConfig.VERSION_NAME} ===\n"
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Axion Micro Trace", header + filteredText()))
+                    toast("Copied $activeCat trace logs")
+                }
+                .setNeutralButton("Clear") { _, _ ->
+                    MicroLogger.clearLocal(this)
+                    toast("Logs cleared")
+                    renderActiveTab()
+                }
+                .setNegativeButton("Close", null),
+            t
+        )
     }
 
     private fun showImportDialog() {
+        val t = tokens()
         val input = EditText(this).apply {
             hint = "{\"columns\":4,...}"
+            setTextColor(t.textPrimary)
+            setHintTextColor(t.textTertiary)
             minLines = 4
         }
-        AlertDialog.Builder(this)
-            .setTitle("Import JSON config")
-            .setView(input)
-            .setPositiveButton("Import") { _, _ ->
-                val imported = QsConfig.fromJsonOrNull(input.text.toString())
-                if (imported == null) {
-                    toast("Invalid JSON config")
-                } else {
-                    applyConfig(imported, immediateSave = true, rebuildThemeIfChanged = true, rerenderTab = true)
-                    toast("Imported config")
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input)
+        }
+        styleAndShow(
+            AlertDialog.Builder(this)
+                .setTitle("Import JSON config")
+                .setView(wrap)
+                .setPositiveButton("Import") { _, _ ->
+                    val imported = QsConfig.fromJsonOrNull(input.text.toString())
+                    if (imported == null) {
+                        toast("Invalid JSON config")
+                    } else {
+                        applyConfig(imported, immediateSave = true, rebuildThemeIfChanged = true, rerenderTab = true)
+                        toast("Imported config")
+                    }
                 }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+                .setNegativeButton("Cancel", null),
+            t
+        )
     }
 
     private fun resetSafeMode() {
@@ -1728,13 +1959,15 @@ class MainActivity : Activity() {
                         } else {
                             "Repository ${AppUpdater.REPO_OWNER}/${AppUpdater.REPO_NAME} is private (HTTP ${result.httpCode})."
                         }
-                        AlertDialog.Builder(this)
-                            .setTitle("GitHub access required")
-                            .setMessage(msg)
-                            .setPositiveButton("Set token") { _, _ -> showPrivateRepoTokenDialog() }
-                            .setNeutralButton("Open releases") { _, _ -> openReleasesInBrowser(AppUpdater.RELEASES_PAGE_URL) }
-                            .setNegativeButton("Close", null)
-                            .show()
+                        styleAndShow(
+                            AlertDialog.Builder(this)
+                                .setTitle("GitHub access required")
+                                .setMessage(msg)
+                                .setPositiveButton("Set token") { _, _ -> showPrivateRepoTokenDialog() }
+                                .setNeutralButton("Open releases") { _, _ -> openReleasesInBrowser(AppUpdater.RELEASES_PAGE_URL) }
+                                .setNegativeButton("Close", null),
+                            tokens()
+                        )
                     }
                 }
                 is AppUpdater.CheckResult.Error -> {
@@ -1807,6 +2040,7 @@ class MainActivity : Activity() {
             .create()
 
         dialog.setOnShowListener {
+            applyDialogChrome(dialog, t)
             val posBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             val neuBtn = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
             posBtn.setOnClickListener {
@@ -1869,10 +2103,13 @@ class MainActivity : Activity() {
     }
 
     private fun showPrivateRepoTokenDialog() {
+        val t = tokens()
         val current = AppUpdater.getToken(this)
         val input = EditText(this).apply {
             hint = "github_pat_..."
             setText(current)
+            setTextColor(t.textPrimary)
+            setHintTextColor(t.textTertiary)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
         }
@@ -1881,28 +2118,30 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(10), dp(20), dp(4))
             addView(TextView(this@MainActivity).apply {
                 text = "Only needed for private repos. Stored locally on device."
-                setTextColor(tokens().textSecondary)
+                setTextColor(t.textSecondary)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setPadding(0, 0, 0, dp(8))
             })
             addView(input)
         }
-        AlertDialog.Builder(this)
-            .setTitle("GitHub token")
-            .setView(wrap)
-            .setPositiveButton("Save") { _, _ ->
-                AppUpdater.setToken(this, input.text?.toString().orEmpty())
-                AppUpdater.clearSkippedTag(this)
-                if (activeTab == 2) renderActiveTab()
-                toast(if (AppUpdater.getToken(this).isNotEmpty()) "Token saved" else "Token cleared")
-            }
-            .setNeutralButton("Clear") { _, _ ->
-                AppUpdater.setToken(this, "")
-                if (activeTab == 2) renderActiveTab()
-                toast("Token cleared")
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        styleAndShow(
+            AlertDialog.Builder(this)
+                .setTitle("GitHub token")
+                .setView(wrap)
+                .setPositiveButton("Save") { _, _ ->
+                    AppUpdater.setToken(this, input.text?.toString().orEmpty())
+                    AppUpdater.clearSkippedTag(this)
+                    if (activeTab == 2) renderActiveTab()
+                    toast(if (AppUpdater.getToken(this).isNotEmpty()) "Token saved" else "Token cleared")
+                }
+                .setNeutralButton("Clear") { _, _ ->
+                    AppUpdater.setToken(this, "")
+                    if (activeTab == 2) renderActiveTab()
+                    toast("Token cleared")
+                }
+                .setNegativeButton("Cancel", null),
+            t
+        )
     }
 
     private fun openReleasesInBrowser(url: String) {

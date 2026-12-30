@@ -389,48 +389,60 @@ class M3Slider(
         return super.onTouchEvent(event)
     }
 
+    private val segPath = Path()
+    private val leftRadii: FloatArray
+    private val rightRadii: FloatArray
+    private val trackH = 12f * density
+    private val outerR = trackH * 0.5f
+    private val innerR = 2.2f * density
+
+    init {
+        leftRadii = floatArrayOf(outerR, outerR, innerR, innerR, innerR, innerR, outerR, outerR)
+        rightRadii = floatArrayOf(innerR, innerR, outerR, outerR, outerR, outerR, innerR, innerR)
+    }
+
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val cy = height * 0.5f
-        val trackH = 12f * density
-        val trackR = trackH * 0.5f
         val edgePad = 6f * density
         val usable = (w - edgePad * 2f).coerceAtLeast(1f)
         val f = fraction()
         val tx = edgePad + usable * f
-        val gap = (if (dragging) 5.5f else 6.5f) * density
-        val innerR = 2.5f * density
+        val gap = (if (dragging) 5.2f else 6.2f) * density
 
-        // Inactive right track (rounded inner seam + pill outer end)
+        // Inactive right track (tight inner seam + capsule outer end + stop dot)
         val rStart = tx + gap
         if (w - edgePad > rStart + 2f * density) {
-            rect.set(rStart, cy - trackR, w - edgePad, cy + trackR)
+            rect.set(rStart, cy - outerR, w - edgePad, cy + outerR)
+            segPath.reset()
+            segPath.addRoundRect(rect, rightRadii, Path.Direction.CW)
             paint.style = Paint.Style.FILL
             paint.color = tokens.bgHigh
-            canvas.drawRoundRect(rect, trackR, trackR, paint)
-            // End-stop dot matching Android 16/17 M3 Expressive slider
+            canvas.drawPath(segPath, paint)
             if (f < 0.94f) {
                 paint.color = tokens.accent
-                canvas.drawCircle(w - edgePad - trackR, cy, 1.9f * density, paint)
+                canvas.drawCircle(w - edgePad - outerR, cy, 1.9f * density, paint)
             }
         }
 
-        // Active left track
+        // Active left track (capsule outer end + tight inner seam)
         val lEnd = tx - gap
         if (lEnd > edgePad + 2f * density) {
-            rect.set(edgePad, cy - trackR, lEnd, cy + trackR)
+            rect.set(edgePad, cy - outerR, lEnd, cy + outerR)
+            segPath.reset()
+            segPath.addRoundRect(rect, leftRadii, Path.Direction.CW)
             paint.style = Paint.Style.FILL
             paint.color = tokens.accent
-            canvas.drawRoundRect(rect, trackR, trackR, paint)
+            canvas.drawPath(segPath, paint)
         }
 
-        // Handle (vertical pill, slightly slimmer while dragging like M3 Expressive)
-        val hw = (if (dragging) 1.7f else 2.2f) * density
-        val hh = (if (dragging) 15f else 13.5f) * density
+        // Vertical pill handle (slightly slimmer while dragging like M3 Expressive)
+        val hw = (if (dragging) 1.7f else 2.15f) * density
+        val hh = (if (dragging) 15.5f else 13.5f) * density
         rect.set(tx - hw, cy - hh, tx + hw, cy + hh)
         paint.style = Paint.Style.FILL
         paint.color = tokens.accent
-        canvas.drawRoundRect(rect, innerR, innerR, paint)
+        canvas.drawRoundRect(rect, hw, hw, paint)
     }
 }
 
@@ -546,6 +558,13 @@ class UiIconView(
                 canvas.drawPath(path, stroke)
                 canvas.drawLine(cx, cy - 2.5f * u, cx, cy + 1.8f * u, stroke)
                 canvas.drawCircle(cx, cy + 4.2f * u, 0.9f * u, fill)
+            }
+            "check" -> {
+                path.reset()
+                path.moveTo(cx - 5.8f * u, cy + 0.5f * u)
+                path.lineTo(cx - 1.6f * u, cy + 4.8f * u)
+                path.lineTo(cx + 6.2f * u, cy - 4.4f * u)
+                canvas.drawPath(path, stroke)
             }
             else -> {
                 canvas.drawCircle(cx, cy, 5.5f * u, stroke)
