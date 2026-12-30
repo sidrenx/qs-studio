@@ -1175,6 +1175,14 @@ class BentoQsView(
         }.getOrNull()
     }
 
+    private fun noPadInset(d: android.graphics.drawable.Drawable, l: Int, t: Int, r: Int, b: Int) =
+        object : android.graphics.drawable.InsetDrawable(d, l, t, r, b) {
+            override fun getPadding(padding: android.graphics.Rect): Boolean {
+                padding.setEmpty()
+                return false
+            }
+        }
+
     private fun applyPanelBackground() {
         val pal = currentPalette()
         val base = pal.panelBase
@@ -1207,7 +1215,7 @@ class BentoQsView(
                 tint
             }
             background = if (isSplitLand) {
-                android.graphics.drawable.InsetDrawable(rawBg, dp(4), dp(2), dp(10), dp(10))
+                noPadInset(rawBg, dp(4), dp(2), dp(10), dp(10))
             } else {
                 rawBg
             }
@@ -1218,11 +1226,14 @@ class BentoQsView(
                 if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
             }
             background = if (isSplitLand) {
-                android.graphics.drawable.InsetDrawable(solid, dp(4), dp(2), dp(10), dp(10))
+                noPadInset(solid, dp(4), dp(2), dp(10), dp(10))
             } else {
                 solid
             }
             clipToOutline = false
+        }
+        if (paddingLeft != 0 || paddingTop != 0 || paddingRight != 0 || paddingBottom != 0) {
+            setPadding(0, 0, 0, 0)
         }
     }
 
@@ -1258,8 +1269,8 @@ class BentoQsView(
     private fun computeHorizontalPads(isLand: Boolean, isSplitLand: Boolean): Pair<Int, Int> {
         val (insetL, insetR) = horizontalInsets()
         val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(12) else config.outerPaddingH)
-        val padL = if (isSplitLand) dp(10) else padH + insetL
-        val padR = if (isSplitLand) dp(22) else padH + insetR
+        val padL = if (isSplitLand) dp(14) else padH + insetL
+        val padR = if (isSplitLand) dp(32) else padH + insetR
         return padL to padR
     }
 
@@ -1288,7 +1299,7 @@ class BentoQsView(
         val isSplitLand = isLand && config.landscapeSplitShade
         applyPanelBackground()
         val (padL, padR) = computeHorizontalPads(isLand, isSplitLand)
-        val padTop = resolveTopPaddingPx(isLand)
+        val padTop = resolveTopPaddingPx(isLand) + if (isSplitLand) dp(2) else 0
         val padBot = dp(if (isLand) config.outerPaddingBottom.coerceAtMost(16) else config.outerPaddingBottom)
         outerColumn.setPadding(0, padTop, 0, 0)
         val contentTopPad = if ((config.showHeader && !isLand) || isEditing) dp((config.headerBottomGap - 8).coerceAtLeast(0)) else dp(if (isSplitLand) 8 else 0)
@@ -1304,14 +1315,14 @@ class BentoQsView(
         val actualBentoW = if (width > 0) width else totalWidthPx
         val effectiveTotalW = if (isSplitLand) {
             val baseHalf = if (actualBentoW > screenW * 0.7f) (actualBentoW * 0.50f).roundToInt() else actualBentoW
-            val (iL, _) = horizontalInsets()
+            val (iL, iR) = horizontalInsets()
             val selfLeft = if (isAttachedToWindow) {
                 val loc = IntArray(2)
                 getLocationOnScreen(loc)
                 loc[0].coerceIn(0, (screenW * 0.25f).toInt())
             } else 0
             // Real physical screen width is displayMetrics.widthPixels + cutout inset; keep right edge strictly left of 50%
-            val realScreenHalf = (screenW + iL) / 2
+            val realScreenHalf = (screenW + iL + iR) / 2
             val maxSafeW = (realScreenHalf - selfLeft - dp(4)).coerceAtLeast(dp(220))
             minOf(baseHalf, maxSafeW)
         } else actualBentoW
@@ -1940,7 +1951,7 @@ class BentoQsView(
             val showDots = pages.size > 1
             val dotsH = if (showDots) dp(24) else dp(6)
             val editExtraH = if (isEditing) dp(116) + editBoxPad * 2 else 0
-            val botReserve = if (isEditing) dp(6) else safeBot
+            val botReserve = if (isEditing) dp(6) else if (isSplitLand) safeBot + dp(10) else safeBot
             val screenH = if (height > dp(320)) height else resources.displayMetrics.heightPixels
             val cardBotExtra = if (isSplitLand) dp(14) else 0
             val availH = (screenH - padTop - contentTopPad - headerEstH - dotsH - editExtraH - botReserve - cardBotExtra).coerceAtLeast(dp(180))
@@ -2333,9 +2344,12 @@ class BentoQsView(
     }
 
     private fun updateTopClearance() {
+        if (paddingLeft != 0 || paddingTop != 0 || paddingRight != 0 || paddingBottom != 0) {
+            setPadding(0, 0, 0, 0)
+        }
         val isLand = isLandscapeView()
         val isSplitLand = isLand && config.landscapeSplitShade
-        val targetTop = resolveTopPaddingPx(isLand)
+        val targetTop = resolveTopPaddingPx(isLand) + if (isSplitLand) dp(2) else 0
         if (outerColumn.paddingTop != targetTop) {
             outerColumn.setPadding(0, targetTop, 0, 0)
         }
@@ -2345,7 +2359,7 @@ class BentoQsView(
         }.getOrDefault(0)
         val padBot = dp(if (isLand) config.outerPaddingBottom.coerceAtMost(16) else config.outerPaddingBottom)
         val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(if (isLand) 20 else 24))
-        val colBot = if (isEditing) dp(12) else safeBot
+        val colBot = if (isEditing) dp(12) else if (isSplitLand) safeBot + dp(10) else safeBot
         if (rootColumn.paddingLeft != padL || rootColumn.paddingRight != padR || rootColumn.paddingBottom != colBot) {
             rootColumn.setPadding(padL, rootColumn.paddingTop, padR, colBot)
         }
@@ -2370,7 +2384,7 @@ class BentoQsView(
                     }
                 }
             }
-            val botReserve = if (isEditing) dp(8) else safeBot
+            val botReserve = if (isEditing) dp(8) else if (isSplitLand) safeBot + dp(10) else safeBot
             for (i in 0 until pager.childCount) {
                 val page = pager.getChildAt(i)
                 if (page.paddingLeft != padL || page.paddingRight != padR) {
@@ -2378,8 +2392,8 @@ class BentoQsView(
                 }
             }
             if (dotsRow.visibility == View.VISIBLE) {
-                if (dotsRow.paddingBottom != botReserve) {
-                    dotsRow.setPadding(dotsRow.paddingLeft, dotsRow.paddingTop, dotsRow.paddingRight, botReserve)
+                if (dotsRow.paddingLeft != padL || dotsRow.paddingRight != padR || dotsRow.paddingBottom != botReserve) {
+                    dotsRow.setPadding(padL, dotsRow.paddingTop, padR, botReserve)
                 }
                 if (pager.paddingBottom != 0) pager.setPadding(0, 0, 0, 0)
             } else {
