@@ -566,6 +566,81 @@ class UiIconView(
                 path.lineTo(cx + 6.2f * u, cy - 4.4f * u)
                 canvas.drawPath(path, stroke)
             }
+            "back" -> {
+                canvas.drawLine(cx - 6.5f * u, cy, cx + 6.8f * u, cy, stroke)
+                path.reset()
+                path.moveTo(cx - 1.0f * u, cy - 5.8f * u)
+                path.lineTo(cx - 6.8f * u, cy)
+                path.lineTo(cx - 1.0f * u, cy + 5.8f * u)
+                canvas.drawPath(path, stroke)
+            }
+            "undo" -> {
+                path.reset()
+                path.moveTo(cx - 3.6f * u, cy - 6.8f * u)
+                path.lineTo(cx - 7.6f * u, cy - 2.6f * u)
+                path.lineTo(cx - 3.6f * u, cy + 1.4f * u)
+                canvas.drawPath(path, stroke)
+                rect.set(cx - 7.2f * u, cy - 2.6f * u, cx + 7.2f * u, cy + 7.2f * u)
+                canvas.drawArc(rect, -90f, 180f, false, stroke)
+            }
+            "plus" -> {
+                canvas.drawLine(cx - 6.2f * u, cy, cx + 6.2f * u, cy, stroke)
+                canvas.drawLine(cx, cy - 6.2f * u, cx, cy + 6.2f * u, stroke)
+            }
+            "minus" -> {
+                canvas.drawLine(cx - 6.2f * u, cy, cx + 6.2f * u, cy, stroke)
+            }
+            "close" -> {
+                canvas.drawLine(cx - 5.4f * u, cy - 5.4f * u, cx + 5.4f * u, cy + 5.4f * u, stroke)
+                canvas.drawLine(cx + 5.4f * u, cy - 5.4f * u, cx - 5.4f * u, cy + 5.4f * u, stroke)
+            }
+            "trash" -> {
+                canvas.drawLine(cx - 7.0f * u, cy - 4.8f * u, cx + 7.0f * u, cy - 4.8f * u, stroke)
+                rect.set(cx - 2.6f * u, cy - 7.8f * u, cx + 2.6f * u, cy - 4.8f * u)
+                canvas.drawRoundRect(rect, 1.2f * u, 1.2f * u, stroke)
+                path.reset()
+                path.moveTo(cx - 5.2f * u, cy - 4.8f * u)
+                path.lineTo(cx - 4.4f * u, cy + 6.2f * u)
+                path.quadTo(cx - 4.2f * u, cy + 7.6f * u, cx - 2.8f * u, cy + 7.6f * u)
+                path.lineTo(cx + 2.8f * u, cy + 7.6f * u)
+                path.quadTo(cx + 4.2f * u, cy + 7.6f * u, cx + 4.4f * u, cy + 6.2f * u)
+                path.lineTo(cx + 5.2f * u, cy - 4.8f * u)
+                canvas.drawPath(path, stroke)
+                canvas.drawLine(cx - 1.8f * u, cy - 1.4f * u, cx - 1.5f * u, cy + 4.2f * u, stroke)
+                canvas.drawLine(cx + 1.8f * u, cy - 1.4f * u, cx + 1.5f * u, cy + 4.2f * u, stroke)
+            }
+            "search" -> {
+                canvas.drawCircle(cx - 1.6f * u, cy - 1.6f * u, 5.6f * u, stroke)
+                canvas.drawLine(cx + 2.6f * u, cy + 2.6f * u, cx + 7.2f * u, cy + 7.2f * u, stroke)
+            }
+            "arrow_left" -> {
+                path.reset()
+                path.moveTo(cx + 2.5f * u, cy - 5.2f * u)
+                path.lineTo(cx - 2.8f * u, cy)
+                path.lineTo(cx + 2.5f * u, cy + 5.2f * u)
+                canvas.drawPath(path, stroke)
+            }
+            "arrow_right" -> {
+                path.reset()
+                path.moveTo(cx - 2.5f * u, cy - 5.2f * u)
+                path.lineTo(cx + 2.8f * u, cy)
+                path.lineTo(cx - 2.5f * u, cy + 5.2f * u)
+                canvas.drawPath(path, stroke)
+            }
+            "arrow_up" -> {
+                path.reset()
+                path.moveTo(cx - 5.2f * u, cy + 2.5f * u)
+                path.lineTo(cx, cy - 2.8f * u)
+                path.lineTo(cx + 5.2f * u, cy + 2.5f * u)
+                canvas.drawPath(path, stroke)
+            }
+            "arrow_down" -> {
+                path.reset()
+                path.moveTo(cx - 5.2f * u, cy - 2.5f * u)
+                path.lineTo(cx, cy + 2.8f * u)
+                path.lineTo(cx + 5.2f * u, cy - 2.5f * u)
+                canvas.drawPath(path, stroke)
+            }
             else -> {
                 canvas.drawCircle(cx, cy, 5.5f * u, stroke)
             }
