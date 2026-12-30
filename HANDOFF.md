@@ -28,7 +28,7 @@ Next task:
   - `custom(com.google.android.gms/.nearby.sharing.SharingTileService)` (Quick Share)
 
 ## 3. Current Release State
-- **Latest release:** `v0.4.2-alpha` (`versionCode = 16`)
+- **Latest release:** `v0.4.3-alpha` (`versionCode = 17`)
 - **Repo:** `https://github.com/sidrenx/axion-qs-bento` (private, branch `main`)
 - **What's already shipped:**
   - `v0.1.0`–`v0.1.1`: Core LSPosed module (`QSFragmentCompose` `onCreateView`/`setQsExpansion`/`setExpanded` hooks), `CrashGuard` circuit breaker, `ConfigProvider` + `XSharedPreferences` dual config bridge.
@@ -41,11 +41,11 @@ Next task:
   - `v0.3.6` (`commit 7a19b50`): Full bug/UX/perf audit fixes across hooks, dialogs, media, sliders, preview, editor, `CrashGuard` atomic write, `RECEIVER_EXPORTED` API guards, `MediaController` caching, `WeakReference` pruning, and non-blocking saves.
   - `v0.4.0` (`commit 2a17444`): Phase 1 AxionOS 2.8/2.9 parity (glass tint, area-aware press physics, M3 Expressive sliders, `Ringer`/`Auto Brightness`/`Volume Mute`, expanded blurred media popup, `Running Services`, LRU art cache).
   - `v0.4.1` (`commit f51e3f3`): Pinned header slot fixing `ShadeHeader` scroll overlap, eager Full QS cold-mount + post-update sync, translucent backdrop mode, curve-aware expressive slider thumb inset, tightened Style 0 media header.
-  - `v0.4.2`: Landscape overhaul, unified Dark/Light theming, Transparency Intensity & app UI/UX redesign:
-    - **Landscape fix:** Auto 6–8 column grid (`effectiveColumns(isLand)` with optional `landscapeColumns` override), capped tile/pill/media/slider heights so tiles stay compact instead of giant circles, horizontal `displayCutout` + `navigationBars` insets, landscape-aware top clearance, `onConfigurationChanged` hook in `QsBentoHook`, skipped portrait QQS collapse in landscape, width-capped dialogs (`<=600dp` landscape) & height-capped Wi-Fi list, and `TileEditorActivity` rotation re-layout.
-    - **Unified Dark & Light Mode (`QsPalette`):** Added `themeMode` (`Auto` / `Dark` / `Light`), luminance-checked active icon ink contrast, theme-aware Monet accents (`accent1_200` dark / `accent1_600` light), adaptive badge/ripple/cutout/stroke colors, adaptive `MediaCardView` Style 0 (dark ink when no artwork in light mode + `WavySeekBar.trackColor`), adaptive `CompactMediaView` + Torch/Wi-Fi dialogs, and split `values/themes.xml` (`Light.NoActionBar`) + `values-night/themes.xml` (`NoActionBar`) with matching `colors.xml`.
-    - **Transparency Intensity (`0–100%`):** Scales both panel scrim and glass tile/media/slider opacity with quick chips (`Solid 0%`, `Frost 45%`, `Glass 65%`, `Clear 85%`) and new **`Frosted Light`** preset.
-    - **Companion App UI/UX Overhaul (`MainActivity`):** 4 bottom-nav tabs (`Home` / `Glass` / `Layout` / `Shade`), responsive portrait top-preview vs landscape side-by-side split pane, `Port` / `Land` preview toggle, adaptive light/dark chrome.
+  - `v0.4.2` (`commit 29863a4`): Landscape column system, unified Dark/Light `QsPalette`, `transparencyIntensity` (0–100%), and tabbed `MainActivity` redesign with `Port`/`Land` preview.
+  - `v0.4.3`: Hotfix from real-device screenshots:
+    - Fixed **Short QS portrait** being squeezed to half-width (`BentoQqsBarView.isLandscapeView()` checked view `width > height` instead of screen orientation!).
+    - Removed unwanted **1dp white borders** around tiles, pills, header buttons, and media blocks (`QsPalette.glassStroke = Color.TRANSPARENT`).
+    - Unlocked **6–8+ columns in `BentoGridPacker.pack()`** (was clamped at `5`, leaving empty right space in landscape Full QS) and kept landscape `1×1` circles perfectly square and sliders sleekly proportioned.
 - **Planned next phases:**
   - Phase 2 (`v0.5.0-alpha`): Bluetooth Fast Pair `productImage` + L/R/Case battery + `2×2` multi-device pager, multi-session media carousel, `2×2` Stacked Tiles.
   - Phase 3 (`v0.6.0-alpha`): Cross-ROM `QsHostAdapter` (`ComposeQsHostAdapter`, `LegacyQsHostAdapter`, `SceneContainerHostAdapter`, optional overlay fallback).

@@ -67,11 +67,12 @@ class BentoQqsBarView(
     private fun currentNightMask(): Int =
         resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
 
-    private fun isLandscapeView(widthPx: Int = width): Boolean {
+    private fun isLandscapeView(): Boolean {
+        val cfgOrient = resources.configuration.orientation
+        if (cfgOrient == android.content.res.Configuration.ORIENTATION_LANDSCAPE) return true
+        if (cfgOrient == android.content.res.Configuration.ORIENTATION_PORTRAIT) return false
         val dm = resources.displayMetrics
-        val w = if (widthPx > 0) widthPx else dm.widthPixels
-        val h = if (height > 0) height else dm.heightPixels
-        return resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE || w > h
+        return dm.widthPixels > dm.heightPixels
     }
 
     private fun horizontalInsets(): Pair<Int, Int> = runCatching {
@@ -180,7 +181,7 @@ class BentoQqsBarView(
         volMuteControls.clear()
 
         val pal = currentPalette()
-        val isLand = isLandscapeView(totalW)
+        val isLand = isLandscapeView()
         val (insetL, insetR) = horizontalInsets()
         val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(18) else config.outerPaddingH)
         val padL = padH + insetL

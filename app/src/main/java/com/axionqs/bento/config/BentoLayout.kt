@@ -215,7 +215,7 @@ data class PackedBentoGrid(
  */
 object BentoGridPacker {
     fun pack(items: List<BentoItem>, columns: Int): PackedBentoGrid {
-        val cols = columns.coerceIn(3, 5)
+        val cols = columns.coerceIn(3, 10)
         val occupied = mutableListOf<BooleanArray>()
         val placements = mutableListOf<PackedBentoItem>()
 

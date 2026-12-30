@@ -576,11 +576,7 @@ data class QsPalette(
             val inactiveBadge = if (dark) Color.argb(40, 255, 255, 255) else Color.argb(24, 17, 28, 34)
             val ripple = if (dark) Color.argb(65, 255, 255, 255) else Color.argb(42, 17, 28, 34)
             val cutoutInactive = if (dark) Color.parseColor("#2A353B") else Color.parseColor("#DCE5EC")
-            val glassStroke = if (config.panelTranslucentMode) {
-                if (dark) Color.argb(38, 255, 255, 255) else Color.argb(55, 255, 255, 255)
-            } else {
-                Color.TRANSPARENT
-            }
+            val glassStroke = Color.TRANSPARENT
 
             val dialogBg = if (blurOn) {
                 Color.argb(if (dark) 182 else 208, if (dark) 18 else 242, if (dark) 26 else 246, if (dark) 31 else 250)

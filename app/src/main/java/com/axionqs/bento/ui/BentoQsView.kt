@@ -134,11 +134,12 @@ class BentoQsView(
     private fun currentNightMask(): Int =
         resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
 
-    private fun isLandscapeView(widthPx: Int = width): Boolean {
+    private fun isLandscapeView(): Boolean {
+        val cfgOrient = resources.configuration.orientation
+        if (cfgOrient == Configuration.ORIENTATION_LANDSCAPE) return true
+        if (cfgOrient == Configuration.ORIENTATION_PORTRAIT) return false
         val dm = resources.displayMetrics
-        val w = if (widthPx > 0) widthPx else dm.widthPixels
-        val h = if (height > 0) height else dm.heightPixels
-        return resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE || w > h
+        return dm.widthPixels > dm.heightPixels
     }
 
     private fun horizontalInsets(): Pair<Int, Int> = runCatching {
@@ -316,7 +317,7 @@ class BentoQsView(
         dateTextView = null
 
         val pal = currentPalette()
-        val isLand = isLandscapeView(totalWidthPx)
+        val isLand = isLandscapeView()
         val (insetL, insetR) = horizontalInsets()
         val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(18) else config.outerPaddingH)
         val padL = padH + insetL
@@ -338,12 +339,13 @@ class BentoQsView(
         val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).roundToInt().coerceAtLeast(dp(44))
         val maxLandCell = dp(74)
         val effectiveCellSize = if (isLand) cellW.coerceAtMost(maxLandCell) else cellW
-        val tileW = (effectiveCellSize * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
+        val rawTileW = (effectiveCellSize * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
         val rowUnitH = if (isLand) {
-            minOf(if (config.tileSquareLock) tileW else dp(config.tileHeight), dp(64))
+            minOf(if (config.tileSquareLock) rawTileW else dp(config.tileHeight), dp(64))
         } else {
-            if (config.tileSquareLock) tileW else dp(config.tileHeight)
+            if (config.tileSquareLock) rawTileW else dp(config.tileHeight)
         }
+        val tileW = if (isLand && config.tileSquareLock) minOf(rawTileW, rowUnitH) else rawTileW
         val pillH = if (isLand) dp(config.pillHeight.coerceAtMost(62)) else dp(config.pillHeight)
         val mediaH = if (isLand) dp(config.mediaHeight.coerceAtMost(136)) else dp(config.mediaHeight)
         val sliderH = if (isLand) dp(config.sliderHeight.coerceAtMost(136)) else dp(config.sliderHeight)
@@ -554,7 +556,8 @@ class BentoQsView(
                     }
                     if (isVol) volumeSliders.add(sl) else brightnessSliders.add(sl)
                     val isTallSingle = p.colSpan == 1 && p.rowSpan >= 2
-                    val actualW = if (isTallSingle) (cellW * (config.sliderWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(36)) else boxW
+                    val sliderBaseW = if (isLand) minOf(cellW, dp(88)) else cellW
+                    val actualW = if (isTallSingle) (sliderBaseW * (config.sliderWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(36)) else boxW
                     val offsetX = if (isTallSingle) (boxW - actualW) / 2 else 0
                     view = sl
                     lp = LayoutParams(actualW, boxH).apply {
