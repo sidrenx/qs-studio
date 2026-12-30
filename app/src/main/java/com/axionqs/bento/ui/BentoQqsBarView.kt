@@ -91,6 +91,41 @@ class BentoQqsBarView(
     private var cachedGridHeightPx = -1
     private var cachedGridConfigKey = ""
 
+    private val tmpTouchLoc = IntArray(2)
+
+    private fun isRawPointIn(v: View, rawX: Float, rawY: Float): Boolean {
+        if (v.visibility != View.VISIBLE || v.width <= 0 || v.height <= 0) return false
+        v.getLocationOnScreen(tmpTouchLoc)
+        return rawX >= tmpTouchLoc[0] && rawX <= tmpTouchLoc[0] + v.width &&
+            rawY >= tmpTouchLoc[1] && rawY <= tmpTouchLoc[1] + v.height
+    }
+
+    private fun hitsInteractiveChild(rawX: Float, rawY: Float): Boolean {
+        if (volumeSliders.any { isRawPointIn(it, rawX, rawY) }) return true
+        if (brightnessSliders.any { isRawPointIn(it, rawX, rawY) }) return true
+        if (ringerSliders.any { isRawPointIn(it, rawX, rawY) }) return true
+        if (mediaCards.any { isRawPointIn(it, rawX, rawY) }) return true
+        if (compactMedias.any { isRawPointIn(it, rawX, rawY) }) return true
+        if (autoBrightControls.any { isRawPointIn(it.view, rawX, rawY) }) return true
+        if (volMuteControls.any { isRawPointIn(it.view, rawX, rawY) }) return true
+        if (holders.any { isRawPointIn(it.root, rawX, rawY) }) return true
+        return false
+    }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                if (hitsInteractiveChild(ev.rawX, ev.rawY)) {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     private fun currentNightMask(): Int =
         resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
 
