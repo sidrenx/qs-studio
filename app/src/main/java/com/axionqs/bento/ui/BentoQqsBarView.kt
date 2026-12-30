@@ -222,7 +222,7 @@ class BentoQqsBarView(
 
         val gapH = dp(if (isLand) config.gapH.coerceAtMost(12) else config.gapH)
         val gapV = dp(if (isLand) config.gapV.coerceAtMost(10) else config.gapV)
-        val cols = config.effectiveColumns(isLand)
+        val cols = config.effectiveColumns(isLand).coerceIn(4, 5)
         val effectiveTotalW = if (isSplitLand && totalW > resources.displayMetrics.widthPixels * 0.7f) {
             (totalW * 0.50f).roundToInt()
         } else totalW
@@ -239,7 +239,9 @@ class BentoQqsBarView(
         val primaryText = pal.primaryText
         val secondaryText = pal.secondaryText
 
-        val packed = BentoGridPacker.pack(resolvedQqsItems(cols), cols)
+        val rawPacked = BentoGridPacker.packPaged(resolvedQqsItems(cols), cols, maxRowsPerPage = 4)
+            .firstOrNull() ?: BentoGridPacker.pack(emptyList(), cols)
+        val packed = rawPacked
         val rowHeights = IntArray(packed.totalRows) { r ->
             val onlySingleIcons = packed.placements.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 && it.row == r } &&
                 packed.placements.none { (it.item.isWidget || it.colSpan >= 2 || it.rowSpan >= 2) && it.row <= r && r < it.row + it.rowSpan }
@@ -251,8 +253,10 @@ class BentoQqsBarView(
             rowTops[r] = cursorY
             cursorY += rowHeights[r] + if (r < packed.totalRows - 1) gapV else 0
         }
-        lastPackedHeightPx = cursorY
-        cachedGridHeightPx = cursorY
+        val minTwoRowH = rowUnitH * 2 + gapV
+        val effectiveGridH = cursorY.coerceAtLeast(minTwoRowH)
+        lastPackedHeightPx = effectiveGridH
+        cachedGridHeightPx = effectiveGridH
         cachedGridConfigKey = gridHeightCacheKey(cols, isLand)
 
         val gridBox = FrameLayout(context)
@@ -577,7 +581,7 @@ class BentoQqsBarView(
     fun getDesiredBottomPx(): Int {
         val isLand = isLandscapeView()
         val padTop = resolveQqsTopPaddingPx(isLand)
-        val cols = config.effectiveColumns(isLand)
+        val cols = config.effectiveColumns(isLand).coerceIn(4, 5)
         val key = gridHeightCacheKey(cols, isLand)
         val cacheHit = cachedGridHeightPx >= 0 && cachedGridConfigKey == key
         val gridH = if (cacheHit) {
@@ -587,16 +591,18 @@ class BentoQqsBarView(
             val gapV = dp(if (isLand) config.gapV.coerceAtMost(10) else config.gapV)
             val rowUnitH = if (isLand) dp(config.pillHeight.coerceAtMost(if (isSplitLand) 64 else 58)) else dp(config.pillHeight)
             val extraIconRowH = if (isLand) dp(config.qqsTileHeight.coerceAtMost(56)) else dp(config.qqsTileHeight)
-            val packed = BentoGridPacker.pack(resolvedQqsItems(cols), cols)
+            val packed = BentoGridPacker.packPaged(resolvedQqsItems(cols), cols, maxRowsPerPage = 4)
+                .firstOrNull() ?: BentoGridPacker.pack(emptyList(), cols)
             var cursorY = 0
             for (r in 0 until packed.totalRows) {
                 val onlySingleIcons = packed.placements.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 && it.row == r } &&
                     packed.placements.none { (it.item.isWidget || it.colSpan >= 2 || it.rowSpan >= 2) && it.row <= r && r < it.row + it.rowSpan }
                 cursorY += (if (onlySingleIcons && config.qqsShowIconRow) extraIconRowH else rowUnitH) + if (r < packed.totalRows - 1) gapV else 0
             }
-            cachedGridHeightPx = cursorY
+            val effectiveGridH = cursorY.coerceAtLeast(rowUnitH * 2 + gapV)
+            cachedGridHeightPx = effectiveGridH
             cachedGridConfigKey = key
-            cursorY
+            effectiveGridH
         }
         val computed = padTop + gridH + dp(config.qqsBottomGap)
         return if (cacheHit && measuredHeight > dp(100) && visibility == View.VISIBLE) {

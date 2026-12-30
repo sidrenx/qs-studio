@@ -334,14 +334,16 @@ object QsBentoHook {
             })
         }
 
-        // 4b) Collapse dead space left by hidden stock media player on single-swipe shade
+        // 4b) Dynamically fit Short QS height (both shrink dead space AND grow for 3-4 rows)
         runCatching {
             val unhooks = XposedBridge.hookAllMethods(qsClass, "getQsMinExpansionHeight", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!shouldCollapseQqsSpace()) return
                     val orig = param.result as? Int ?: return
-                    val desired = qqsBarRef?.get()?.getDesiredBottomPx() ?: return
-                    if (desired in 120 until orig) {
+                    val qqs = qqsBarRef?.get() ?: return
+                    val desired = qqs.getDesiredBottomPx()
+                    val maxAllowed = (qqs.resources.displayMetrics.heightPixels * 0.62f).toInt().coerceAtLeast(orig)
+                    if (desired in 120..maxAllowed && desired != orig) {
                         if (!loggedMinHeight) {
                             loggedMinHeight = true
                             XposedBridge.log("[AxionQsBento] getQsMinExpansionHeight $orig -> $desired")
@@ -359,8 +361,10 @@ object QsBentoHook {
                     val isQsExpanding = param.args.firstOrNull() as? Boolean ?: false
                     if (isQsExpanding || !shouldCollapseQqsSpace()) return
                     val orig = (param.result as? Number)?.toFloat() ?: return
-                    val desired = qqsBarRef?.get()?.getDesiredBottomPx()?.toFloat() ?: return
-                    if (desired in 120f..orig) {
+                    val qqs = qqsBarRef?.get() ?: return
+                    val desired = qqs.getDesiredBottomPx().toFloat()
+                    val maxAllowed = (qqs.resources.displayMetrics.heightPixels * 0.62f).coerceAtLeast(orig)
+                    if (desired in 120f..maxAllowed && desired != orig) {
                         if (!loggedTopPadding) {
                             loggedTopPadding = true
                             XposedBridge.log("[AxionQsBento] calculateNotificationsTopPadding $orig -> $desired")
