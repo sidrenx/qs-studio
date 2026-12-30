@@ -34,6 +34,7 @@ object MicroLogger {
 
     @Volatile
     var enabled: Boolean = true
+        private set
 
     @Volatile
     private var isSystemUiProcess: Boolean = false
