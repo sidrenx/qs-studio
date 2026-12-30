@@ -46,6 +46,14 @@ class ConfigProvider : ContentProvider() {
                 Bundle().apply { putBoolean("ok", true) }
             }
 
+            "saveConfig" -> {
+                if (!isAllowedWriter(ctx)) return null
+                val raw = extras?.getString(QsConfig.KEY_CONFIG_JSON) ?: return null
+                val parsed = QsConfig.fromJsonOrNull(raw) ?: return null
+                ConfigStore.saveConfig(ctx, parsed, notifySystemUi = false, syncCommit = true)
+                Bundle().apply { putBoolean("ok", true) }
+            }
+
             else -> null
         }
     }

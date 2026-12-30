@@ -103,6 +103,7 @@ object QsBentoHook {
 
                     Intent.ACTION_SCREEN_OFF -> {
                         stopMediaTicker()
+                        mainHandler.post { bentoViewRef?.get()?.exitEditMode(save = false) }
                         com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
                     }
 
@@ -244,6 +245,7 @@ object QsBentoHook {
                             editModeBypass = false
                             lastQsExpansion = 0f
                             lastPanelExpansion = 0f
+                            bentoViewRef?.get()?.exitEditMode(save = false)
                             com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
                             applyVisibility()
                         } else {
@@ -272,6 +274,7 @@ object QsBentoHook {
                         cancelExpandAnimator()
                         lastQsExpansion = 0f
                         lastPanelExpansion = 0f
+                        bentoViewRef?.get()?.exitEditMode(save = false)
                         com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
                         applyVisibility()
                     }
@@ -434,7 +437,7 @@ object QsBentoHook {
             context = ctx,
             bridge = bridge,
             config = config,
-            onRequestEditMode = {
+            onRequestStyleEditor = {
                 lastQsExpansion = 0f
                 lastPanelExpansion = 0f
                 applyVisibility()
@@ -443,6 +446,24 @@ object QsBentoHook {
             onRequestToggleStock = {
                 sessionBypass = !sessionBypass
                 applyVisibility()
+            },
+            onSaveConfig = { updatedCfg, openStyleAfter ->
+                config = updatedCfg
+                bridgeRef?.config = updatedCfg
+                bridgeRef?.hapticsEnabled = updatedCfg.sliderHaptics
+                qqsBarRef?.get()?.updateConfig(updatedCfg, forceRebuild = true)
+                val appCtx = ctx.applicationContext
+                Thread {
+                    runCatching { ConfigStore.saveFromSystemUi(appCtx, updatedCfg) }
+                    if (openStyleAfter) {
+                        mainHandler.post {
+                            lastQsExpansion = 0f
+                            lastPanelExpansion = 0f
+                            applyVisibility()
+                            bridge.openTileEditorApp()
+                        }
+                    }
+                }.start()
             }
         ).apply {
             tag = "axion_bento_qs_root"

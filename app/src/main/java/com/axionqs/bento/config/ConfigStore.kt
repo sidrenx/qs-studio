@@ -91,6 +91,15 @@ object ConfigStore {
         return QsConfig.fromJson(fromXsp)
     }
 
+    fun saveFromSystemUi(context: Context, config: QsConfig): Boolean = runCatching {
+        val uri = Uri.parse("content://${QsConfig.PROVIDER_AUTHORITY}")
+        val extras = Bundle().apply {
+            putString(QsConfig.KEY_CONFIG_JSON, config.toJson())
+        }
+        val res = context.contentResolver.call(uri, "saveConfig", null, extras)
+        res?.getBoolean("ok", false) == true
+    }.getOrDefault(false)
+
     fun reportStatusToApp(context: Context, status: String, diagnostics: String) {
         runCatching {
             val uri = Uri.parse("content://${QsConfig.PROVIDER_AUTHORITY}")
