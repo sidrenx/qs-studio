@@ -54,6 +54,28 @@ class ConfigProvider : ContentProvider() {
                 Bundle().apply { putBoolean("ok", true) }
             }
 
+            "appendLog" -> {
+                if (!isAllowedWriter(ctx)) return null
+                val chunk = extras?.getString("chunk") ?: return null
+                MicroLogger.appendToLocalFile(ctx, chunk)
+                Bundle().apply { putBoolean("ok", true) }
+            }
+
+            "getLogs" -> {
+                if (Binder.getCallingUid() != Process.myUid()) return null
+                val maxBytes = extras?.getInt("maxBytes", 260_000) ?: 260_000
+                Bundle().apply {
+                    putString("logs", MicroLogger.readRecent(ctx, maxBytes))
+                    putLong("bytes", MicroLogger.fileSizeBytes(ctx))
+                }
+            }
+
+            "clearLogs" -> {
+                if (Binder.getCallingUid() != Process.myUid()) return null
+                MicroLogger.clearLocal(ctx)
+                Bundle().apply { putBoolean("ok", true) }
+            }
+
             else -> null
         }
     }

@@ -125,9 +125,11 @@ object QsBentoHook {
                         // Always reload from our ConfigProvider/XSharedPreferences rather than
                         // blindly trusting arbitrary broadcast extras from third-party apps.
                         config = ConfigStore.loadInSystemUi(context)
+                        com.axionqs.bento.config.MicroLogger.setEnabled(config.microLogEnabled)
                         sessionBypass = config.forceBypass
                         bridgeRef?.config = config
                         bridgeRef?.hapticsEnabled = config.sliderHaptics
+                        com.axionqs.bento.config.MicroLogger.log("CFG", "broadcast configUpdated en=${config.enabled} bypass=${config.forceBypass} split=${config.landscapeSplitShade} qqs=${config.showBentoQqs} qqsCollapse=${config.qqsCollapseEmptySpace} cols=${config.columns} rows=${config.qsRowsPerPage} log=${config.microLogEnabled}")
                         mainHandler.post {
                             lastContainerKey = ""
                             applyContainerLayoutForOrientation(force = true)
@@ -336,21 +338,32 @@ object QsBentoHook {
                         }
                         if (isSplitShadeLandscape()) {
                             val newPull = minOf(qsExp, panelExp)
-                            if (landLoggedCount < 8 && (kotlin.math.abs(qsExp - lastQsExpansion) > 0.02f || kotlin.math.abs(panelExp - lastPanelExpansion) > 0.02f)) {
-                                landLoggedCount++
-                                XposedBridge.log("[AxionQsBento] land exp #$landLoggedCount: qs=$qsExp panel=$panelExp arg2=${param.args.getOrNull(2)}")
-                            }
+                            com.axionqs.bento.config.MicroLogger.logIfChanged(
+                                "land_exp",
+                                "LAND",
+                                "setQsExpansion qs=${"%.3f".format(qsExp)} panel=${"%.3f".format(panelExp)} arg2=${param.args.getOrNull(2)} pull=${"%.3f".format(newPull)} anim=${"%.3f".format(landAnimValue)}"
+                            )
                             if (newPull - prevLandPull > 0.45f && prevLandPull < 0.08f && newPull > 0.65f) {
+                                com.axionqs.bento.config.MicroLogger.log("LAND", "jump OPEN ${"%.2f".format(prevLandPull)}->${"%.2f".format(newPull)} triggering 280ms anim")
                                 animateLandProgress(0f, newPull, 280L, com.axionqs.bento.ui.BentoMotion.emphasizedDecel)
                             } else if (prevLandPull - newPull > 0.45f && newPull < 0.08f && prevLandPull > 0.65f) {
+                                com.axionqs.bento.config.MicroLogger.log("LAND", "jump CLOSE ${"%.2f".format(prevLandPull)}->${"%.2f".format(newPull)} triggering 210ms anim")
                                 animateLandProgress(prevLandPull, 0f, 210L, com.axionqs.bento.ui.BentoMotion.emphasizedAccel)
                             } else if (landAnimator != null && kotlin.math.abs(newPull - prevLandPull) > 0.01f && newPull in 0.05f..0.95f) {
+                                com.axionqs.bento.config.MicroLogger.log("LAND", "finger drag resumed pull=${"%.3f".format(newPull)} cancel anim")
                                 cancelLandAnimator()
                             }
                             prevLandPull = newPull
-                        } else if (landAnimator != null || landAnimValue >= 0f) {
-                            cancelLandAnimator()
-                            prevLandPull = 0f
+                        } else {
+                            com.axionqs.bento.config.MicroLogger.logIfChanged(
+                                "port_exp",
+                                "EXP",
+                                "setQsExpansion qs=${"%.3f".format(qsExp)} panel=${"%.3f".format(panelExp)} arg2=${param.args.getOrNull(2)}"
+                            )
+                            if (landAnimator != null || landAnimValue >= 0f) {
+                                cancelLandAnimator()
+                                prevLandPull = 0f
+                            }
                         }
                         lastQsExpansion = qsExp
                         lastPanelExpansion = panelExp
@@ -369,6 +382,7 @@ object QsBentoHook {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     runCatching {
                         val expanded = param.args.firstOrNull() as? Boolean ?: return
+                        com.axionqs.bento.config.MicroLogger.log("EXP", "setExpanded($expanded) split=${isSplitShadeLandscape()} qs=${"%.3f".format(lastQsExpansion)} panel=${"%.3f".format(lastPanelExpansion)} prevLand=${"%.3f".format(prevLandPull)}")
                         if (!expanded) {
                             cancelExpandAnimator()
                             editModeBypass = false
@@ -408,6 +422,7 @@ object QsBentoHook {
             XposedBridge.hookAllMethods(qsClass, "setQsVisible", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val visible = param.args.firstOrNull() as? Boolean ?: return
+                    com.axionqs.bento.config.MicroLogger.logIfChanged("qs_vis", "EXP", "setQsVisible($visible) split=${isSplitShadeLandscape()} qs=${"%.2f".format(lastQsExpansion)} panel=${"%.2f".format(lastPanelExpansion)}")
                     if (!visible) {
                         cancelExpandAnimator()
                         val animateLandClose = isSplitShadeLandscape() && prevLandPull > 0.4f &&
@@ -433,12 +448,25 @@ object QsBentoHook {
         runCatching {
             val unhooks = XposedBridge.hookAllMethods(qsClass, "getQsMinExpansionHeight", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
-                    if (!shouldCollapseQqsSpace()) return
                     val orig = param.result as? Int ?: return
+                    if (!shouldCollapseQqsSpace()) {
+                        com.axionqs.bento.config.MicroLogger.logIfChanged(
+                            "qqs_minh",
+                            "QQS",
+                            "getQsMinExpansionHeight SKIP orig=$orig en=${config.enabled} showQqs=${config.showBentoQqs} collapse=${config.qqsCollapseEmptySpace} safe=${CrashGuard.safeModeActive} qqsNull=${qqsBarRef?.get()==null} orient=${appContextRef?.get()?.resources?.configuration?.orientation}"
+                        )
+                        return
+                    }
                     val qqs = qqsBarRef?.get() ?: return
                     val desired = qqs.getDesiredBottomPx()
                     val maxAllowed = (qqs.resources.displayMetrics.heightPixels * 0.62f).toInt().coerceAtLeast(orig)
-                    if (desired in 120..maxAllowed && desired != orig) {
+                    val applied = desired in 120..maxAllowed && desired != orig
+                    com.axionqs.bento.config.MicroLogger.logIfChanged(
+                        "qqs_minh",
+                        "QQS",
+                        "getQsMinExpansionHeight orig=$orig desired=$desired max=$maxAllowed applied=$applied qqsH=${qqs.height} measH=${qqs.measuredHeight} vis=${qqs.visibility}"
+                    )
+                    if (applied) {
                         if (!loggedMinHeight) {
                             loggedMinHeight = true
                             XposedBridge.log("[AxionQsBento] getQsMinExpansionHeight $orig -> $desired")
@@ -454,12 +482,25 @@ object QsBentoHook {
             val unhooks = XposedBridge.hookAllMethods(qsClass, "calculateNotificationsTopPadding", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val isQsExpanding = param.args.firstOrNull() as? Boolean ?: false
-                    if (isQsExpanding || !shouldCollapseQqsSpace()) return
                     val orig = (param.result as? Number)?.toFloat() ?: return
+                    if (isQsExpanding || !shouldCollapseQqsSpace()) {
+                        com.axionqs.bento.config.MicroLogger.logIfChanged(
+                            "qqs_tpad",
+                            "QQS",
+                            "calcNotifTopPad SKIP orig=${orig.toInt()} expanding=$isQsExpanding should=${shouldCollapseQqsSpace()}"
+                        )
+                        return
+                    }
                     val qqs = qqsBarRef?.get() ?: return
                     val desired = qqs.getDesiredBottomPx().toFloat()
                     val maxAllowed = (qqs.resources.displayMetrics.heightPixels * 0.62f).coerceAtLeast(orig)
-                    if (desired in 120f..maxAllowed && desired != orig) {
+                    val applied = desired in 120f..maxAllowed && desired != orig
+                    com.axionqs.bento.config.MicroLogger.logIfChanged(
+                        "qqs_tpad",
+                        "QQS",
+                        "calcNotifTopPad orig=${orig.toInt()} desired=${desired.toInt()} max=${maxAllowed.toInt()} applied=$applied qqsH=${qqs.height} measH=${qqs.measuredHeight} vis=${qqs.visibility}"
+                    )
+                    if (applied) {
                         if (!loggedTopPadding) {
                             loggedTopPadding = true
                             XposedBridge.log("[AxionQsBento] calculateNotificationsTopPadding $orig -> $desired")
@@ -556,13 +597,16 @@ object QsBentoHook {
         lastFragmentRef = WeakReference(fragment)
         lastRootRef = WeakReference(root)
         config = ConfigStore.loadInSystemUi(ctx)
+        com.axionqs.bento.config.MicroLogger.init(ctx.applicationContext, systemUi = true, enabledFlag = config.microLogEnabled)
         sessionBypass = config.forceBypass
+        com.axionqs.bento.config.MicroLogger.log("HOOK", "handleViewCreated orient=${ctx.resources.configuration.orientation} en=${config.enabled} bypass=${config.forceBypass} split=${config.landscapeSplitShade} qqs=${config.showBentoQqs} qqsCollapse=${config.qqsCollapseEmptySpace}")
         // Always register observers before Safe Mode check so ACTION_RESET_SAFE_MODE
         // and config updates are never deadlocked when Safe Mode is active.
         registerObservers(ctx)
 
         val safeToRun = CrashGuard.checkAndRecordStart(ctx, config.crashGuardEnabled)
         if (!safeToRun) {
+            com.axionqs.bento.config.MicroLogger.log("ERR", "SAFE MODE active: ${CrashGuard.lastReason}")
             reportStatus(ctx, "SAFE MODE: ${CrashGuard.lastReason}")
             return
         }
@@ -699,6 +743,10 @@ object QsBentoHook {
         } else {
             FrameLayout.LayoutParams.MATCH_PARENT
         }
+        com.axionqs.bento.config.MicroLogger.log(
+            if (isLand) "LAND" else "HOOK",
+            "applyContainer land=$isLand split=$split dmW=$dmW rootW=$rootW frameW=$frameW targetW=$targetW"
+        )
 
         bentoViewRef?.get()?.let { bento ->
             val lp = (bento.layoutParams as? FrameLayout.LayoutParams)
@@ -838,6 +886,7 @@ object QsBentoHook {
                     depth++
                 }
                 XposedBridge.log(sb.toString())
+                com.axionqs.bento.config.MicroLogger.log("QQS", sb.toString().removePrefix("[AxionQsBento] "))
             }
         }
         val clsName = cls.name
@@ -870,7 +919,12 @@ object QsBentoHook {
                         val km = keyguardManager ?: (ctx.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager)
                             ?.also { keyguardManager = it }
                         if (runCatching { km?.isKeyguardLocked == true }.getOrDefault(false)) return@runCatching
-                        if (!curQqs.hitsInteractiveChild(ev.rawX, ev.rawY)) return@runCatching
+                        val hit = curQqs.hitsInteractiveChild(ev.rawX, ev.rawY)
+                        if (!hit) {
+                            com.axionqs.bento.config.MicroLogger.log("TOUCH", "SHADE_FWD MISS raw=(${ev.rawX.toInt()},${ev.rawY.toInt()}) qqs=(${curQqs.width}x${curQqs.height},a=${"%.2f".format(curQqs.alpha)})")
+                            return@runCatching
+                        }
+                        com.axionqs.bento.config.MicroLogger.log("TOUCH", "SHADE_FWD CAPTURE raw=(${ev.rawX.toInt()},${ev.rawY.toInt()}) qqs=(${curQqs.width}x${curQqs.height},a=${"%.2f".format(curQqs.alpha)})")
                         qqsTouchCaptured = true
                         dispatchToQqsLocal(curQqs, ev)
                         param.result = true
@@ -1028,6 +1082,12 @@ object QsBentoHook {
                     if (qqs.visibility != View.GONE) qqs.visibility = View.GONE
                 }
             }
+            val qqsPar = qqs?.parent as? View
+            com.axionqs.bento.config.MicroLogger.logIfChanged(
+                "vis_state",
+                if (isSplitLand) "LAND" else "EXP",
+                "applyVis qs=${"%.2f".format(qsExp)} pan=${"%.2f".format(panelExp)} lPull=${"%.2f".format(landPull)} bento=(v=${bento.visibility},a=${"%.2f".format(bento.alpha)},y=${bento.translationY.toInt()},s=${"%.2f".format(bento.scaleY)},${bento.width}x${bento.height}) qqs=(v=${qqs?.visibility},a=${"%.2f".format(qqs?.alpha ?: 0f)},y=${qqs?.translationY?.toInt()},${qqs?.width}x${qqs?.height},mh=${qqs?.measuredHeight},parH=${qqsPar?.height}) stockV=${stock?.visibility}"
+            )
 
             if (stock != null) {
                 stock.alpha = 0f
@@ -1182,6 +1242,7 @@ object QsBentoHook {
     }
 
     private fun handleHookFailure(where: String, t: Throwable) {
+        com.axionqs.bento.config.MicroLogger.logError("HOOK", where, t)
         XposedBridge.log("[AxionQsBento] Error in $where: ${t.stackTraceToString()}")
         val ctx = appContextRef?.get() ?: return
         CrashGuard.tripNow(ctx, "$where crashed: ${t.javaClass.simpleName}: ${t.message}")

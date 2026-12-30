@@ -116,11 +116,14 @@ class BentoQqsBarView(
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
         when (ev.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> {
-                if (hitsInteractiveChild(ev.rawX, ev.rawY)) {
+                val hit = hitsInteractiveChild(ev.rawX, ev.rawY)
+                com.axionqs.bento.config.MicroLogger.log("TOUCH", "QQS DOWN raw=(${ev.rawX.toInt()},${ev.rawY.toInt()}) local=(${ev.x.toInt()},${ev.y.toInt()}) hit=$hit h=$height vis=$visibility")
+                if (hit) {
                     parent?.requestDisallowInterceptTouchEvent(true)
                 }
             }
             android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                com.axionqs.bento.config.MicroLogger.log("TOUCH", "QQS ${if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) "UP" else "CANCEL"} raw=(${ev.rawX.toInt()},${ev.rawY.toInt()})")
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
         }
@@ -166,6 +169,7 @@ class BentoQqsBarView(
         lastOrientation = resources.configuration.orientation
         lastUiNightMask = currentNightMask()
         cachedGridHeightPx = -1
+        com.axionqs.bento.config.MicroLogger.log("QQS", "updateConfig force=$forceRebuild w=$width h=$height orient=$lastOrientation cols=${config.effectiveColumns(isLandscapeView())} qqsLen=${config.qqsLayoutJson.length} pillH=${config.pillHeight} tileH=${config.qqsTileHeight} top=${config.qqsTopPadding} bot=${config.qqsBottomGap}")
         val w = if (width > 0) width else resources.displayMetrics.widthPixels
         if (w > 0) rebuildSafe(w)
     }
@@ -174,6 +178,11 @@ class BentoQqsBarView(
         super.onSizeChanged(w, h, oldw, oldh)
         val curOrient = resources.configuration.orientation
         val curNight = currentNightMask()
+        com.axionqs.bento.config.MicroLogger.logIfChanged(
+            "qqs_size",
+            "QQS",
+            "onSizeChanged ${oldw}x${oldh}->${w}x${h} orient=$curOrient night=$curNight vis=$visibility alpha=${"%.2f".format(alpha)} pad=($paddingLeft,$paddingTop,$paddingRight,$paddingBottom)"
+        )
         if (w > 0 && (w != lastWidthPx || curOrient != lastOrientation || curNight != lastUiNightMask)) {
             lastWidthPx = w
             lastOrientation = curOrient
@@ -187,6 +196,7 @@ class BentoQqsBarView(
         super.onConfigurationChanged(newConfig)
         lastWidthPx = -1
         cachedGridHeightPx = -1
+        com.axionqs.bento.config.MicroLogger.log("QQS", "onConfigChanged orient=${newConfig?.orientation} uiMode=${newConfig?.uiMode} w=$width h=$height")
         post {
             val w = if (width > 0) width else resources.displayMetrics.widthPixels
             if (w > 0) {
@@ -200,6 +210,7 @@ class BentoQqsBarView(
 
     private fun rebuildSafe(totalW: Int) {
         runCatching { rebuild(totalW) }
+            .onFailure { com.axionqs.bento.config.MicroLogger.logError("QQS", "rebuildSafe", it) }
     }
 
     private fun openExpandedMediaPopup(accent: Int, activeIcon: Int) {
@@ -295,6 +306,11 @@ class BentoQqsBarView(
         lastPackedHeightPx = effectiveGridH
         cachedGridHeightPx = effectiveGridH
         cachedGridConfigKey = gridHeightCacheKey(cols, isLand)
+        val placementSummary = packed.placements.joinToString(",") { "${it.item.id}@(${it.col},${it.row},${it.colSpan}x${it.rowSpan})" }
+        com.axionqs.bento.config.MicroLogger.log(
+            "QQS",
+            "rebuild totalW=$totalW effW=$effectiveTotalW usableW=$usableW cols=$cols rows=${packed.totalRows} pad=($padL,$padTop,$padR,${dp(8)}) ins=($insetL,$insetR) cellW=$cellW rowH=$rowUnitH iconRowH=$extraIconRowH gap=($gapH,$gapV) cursorY=$cursorY effH=$effectiveGridH land=$isLand split=$isSplitLand items=[$placementSummary]"
+        )
 
         val gridBox = FrameLayout(context)
         packed.placements.forEach { p ->
@@ -642,11 +658,17 @@ class BentoQqsBarView(
             effectiveGridH
         }
         val computed = padTop + gridH + dp(config.qqsBottomGap)
-        return if (cacheHit && measuredHeight > dp(100) && visibility == View.VISIBLE) {
+        val result = if (cacheHit && measuredHeight > dp(100) && visibility == View.VISIBLE) {
             maxOf(measuredHeight - dp(8) + dp(config.qqsBottomGap), computed)
         } else {
             computed
         }
+        com.axionqs.bento.config.MicroLogger.logIfChanged(
+            "qqs_desired",
+            "QQS",
+            "desiredBottom=$result (computed=$computed cacheHit=$cacheHit gridH=$gridH padTop=$padTop measH=$measuredHeight h=$height vis=$visibility botGap=${config.qqsBottomGap})"
+        )
+        return result
     }
 
     private fun lerpColor(from: Int, to: Int, t: Float): Int {

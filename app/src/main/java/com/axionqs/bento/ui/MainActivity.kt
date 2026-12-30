@@ -593,6 +593,10 @@ class MainActivity : Activity() {
                 resetSafeMode()
             }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(6) })
             card.addView(row)
+            val kb = (com.axionqs.bento.config.MicroLogger.fileSizeBytes(this) / 1024L)
+            card.addView(makeChipButton("Micro-Trace Logs (${kb} KB)", t.bgElevated, t.accent) {
+                showMicroLogsDialog()
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply { topMargin = dp(8) })
         }
     }
 
@@ -896,6 +900,10 @@ class MainActivity : Activity() {
             addSwitch(card, "Force Stock QS Bypass", "Temporarily show PixelOS stock Compose QS", config.forceBypass) {
                 applyConfig(config.copy(forceBypass = it), immediateSave = true)
             }
+            addSwitch(card, "Micro-Trace Logging", "Capture every micro UI/layout/expansion/touch change", config.microLogEnabled) {
+                com.axionqs.bento.config.MicroLogger.setEnabled(it)
+                applyConfig(config.copy(microLogEnabled = it), immediateSave = true)
+            }
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(8), 0, 0)
@@ -907,6 +915,10 @@ class MainActivity : Activity() {
                 showDiagnosticsDialog()
             }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(6) })
             card.addView(row)
+            val kb = (com.axionqs.bento.config.MicroLogger.fileSizeBytes(this) / 1024L)
+            card.addView(makeChipButton("Micro-Trace Logs (${kb} KB)", t.accent, t.accentInk) {
+                showMicroLogsDialog()
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)).apply { topMargin = dp(8) })
             card.addView(makeChipButton("Restart SystemUI (Apply Split-Shade)", t.bgElevated, t.textPrimary) {
                 restartSystemUi()
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply { topMargin = dp(8) })
@@ -1221,6 +1233,102 @@ class MainActivity : Activity() {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("Axion QS Diagnostics", fullReport))
                 toast("Diagnostics copied")
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showMicroLogsDialog() {
+        val t = ui()
+        val categories = listOf("ALL", "QQS", "FULL", "EXP", "LAND", "TOUCH", "CFG", "HOOK", "ERR")
+        var activeCat = "ALL"
+        var allLines: List<String> = emptyList()
+        var totalBytes = 0L
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(6))
+        }
+        val metaTv = TextView(this).apply {
+            setTextColor(t.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(dp(2), 0, dp(2), dp(6))
+        }
+        root.addView(metaTv)
+
+        val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chipRow)
+        }
+        root.addView(chipScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8)
+        })
+
+        val logTv = TextView(this).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(t.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
+            setTextIsSelectable(true)
+        }
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(t.bgRoot)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            addView(logTv)
+        }
+        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(360)))
+
+        fun filteredText(): String {
+            val shown = if (activeCat == "ALL") allLines else allLines.filter { it.contains("[$activeCat]") }
+            return if (shown.isEmpty()) "(No $activeCat events recorded yet)" else shown.joinToString("\n")
+        }
+
+        val chipViews = mutableListOf<Pair<String, Button>>()
+        fun renderFilter() {
+            chipViews.forEach { (cat, btn) ->
+                val sel = cat == activeCat
+                btn.background = rounded(if (sel) t.accent else t.bgElevated, 999)
+                btn.setTextColor(if (sel) t.accentInk else t.textPrimary)
+            }
+            val shownCount = if (activeCat == "ALL") allLines.size else allLines.count { it.contains("[$activeCat]") }
+            metaTv.text = "Showing $shownCount / ${allLines.size} lines (${totalBytes / 1024L} KB) • logging=${config.microLogEnabled}"
+            logTv.text = filteredText()
+            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        }
+
+        fun reload() {
+            val raw = com.axionqs.bento.config.MicroLogger.readRecent(this, 260_000)
+            totalBytes = com.axionqs.bento.config.MicroLogger.fileSizeBytes(this)
+            allLines = if (raw.isBlank()) emptyList() else raw.trimEnd().lines()
+            renderFilter()
+        }
+
+        categories.forEach { cat ->
+            val btn = makeChipButton(cat, t.bgElevated, t.textPrimary) {
+                activeCat = cat
+                renderFilter()
+            }
+            chipViews.add(cat to btn)
+            chipRow.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply {
+                marginEnd = dp(6)
+            })
+        }
+
+        reload()
+
+        AlertDialog.Builder(this)
+            .setTitle("Micro-Trace Logs")
+            .setView(root)
+            .setPositiveButton("Copy") { _, _ ->
+                val header = "=== Axion QS Bento Micro-Trace ($activeCat) v${BuildConfig.VERSION_NAME} ===\n"
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Axion Micro Trace", header + filteredText()))
+                toast("Copied $activeCat trace logs")
+            }
+            .setNeutralButton("Clear") { _, _ ->
+                com.axionqs.bento.config.MicroLogger.clearLocal(this)
+                toast("Micro-trace logs cleared")
+                rebuildControls()
             }
             .setNegativeButton("Close", null)
             .show()

@@ -1106,6 +1106,7 @@ class BentoQsView(
         lastConfigJson = json
         lastBuiltOrientation = resources.configuration.orientation
         lastUiNightMask = currentNightMask()
+        com.axionqs.bento.config.MicroLogger.log("FULL", "updateConfig force=$forceRebuild w=$width h=$height orient=$lastBuiltOrientation night=$lastUiNightMask cols=${config.effectiveColumns(isLandscapeView())} rows=${config.qsRowsPerPage} split=${config.landscapeSplitShade}")
         applyPanelBackground()
         val w = if (width > 0) width else resources.displayMetrics.widthPixels
         if (w > 0) {
@@ -1138,6 +1139,11 @@ class BentoQsView(
         super.onSizeChanged(w, h, oldw, oldh)
         val curOrient = resources.configuration.orientation
         val curNight = currentNightMask()
+        com.axionqs.bento.config.MicroLogger.logIfChanged(
+            "full_size",
+            "FULL",
+            "onSizeChanged ${oldw}x${oldh}->${w}x${h} orient=$curOrient night=$curNight lastBuiltW=$lastBuiltWidthPx pad=($paddingLeft,$paddingTop,$paddingRight,$paddingBottom)"
+        )
         if (w > 0 && (w != lastBuiltWidthPx || curOrient != lastBuiltOrientation || curNight != lastUiNightMask || isLayoutEmpty())) {
             lastBuiltWidthPx = w
             lastBuiltOrientation = curOrient
@@ -1150,6 +1156,7 @@ class BentoQsView(
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
         lastBuiltWidthPx = -1
+        com.axionqs.bento.config.MicroLogger.log("FULL", "onConfigChanged orient=${newConfig?.orientation} uiMode=${newConfig?.uiMode} w=$width h=$height")
         post {
             val w = if (width > 0) width else resources.displayMetrics.widthPixels
             if (w > 0) {
@@ -1329,8 +1336,12 @@ class BentoQsView(
         val editBoxPad = if (isEditing) dp(10) else 0
         val usableW = (effectiveTotalW - padL - padR - editBoxPad * 2).coerceAtLeast(dp(180))
         val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).toInt().coerceAtLeast(dp(40))
+        val (iL, iR) = horizontalInsets()
+        com.axionqs.bento.config.MicroLogger.log(
+            if (isLand) "LAND" else "FULL",
+            "rebuildLayout w=$width totalW=$totalWidthPx effW=$effectiveTotalW usableW=$usableW cellW=$cellW cols=$cols pad=($padL,$padTop,$padR,$safeBot) selfPad=($paddingLeft,$paddingTop,$paddingRight,$paddingBottom) ins=($iL,$iR) split=$isSplitLand edit=$isEditing"
+        )
         if (isLand) {
-            val (iL, iR) = horizontalInsets()
             android.util.Log.i("AxionQsBento", "land rebuild: w=$width totalW=$totalWidthPx effW=$effectiveTotalW padL=$padL padR=$padR iL=$iL iR=$iR usableW=$usableW cellW=$cellW cols=$cols split=$isSplitLand")
         }
         val maxLandCell = dp(if (isSplitLand) 92 else 72)
@@ -1977,6 +1988,11 @@ class BentoQsView(
             }
             val maxNatH = pages.maxOfOrNull { pageNatH(it) } ?: 0
             val fitScale = if (maxNatH > availH && maxNatH > 0) (availH.toFloat() / maxNatH.toFloat()).coerceIn(0.52f, 1f) else 1f
+            com.axionqs.bento.config.MicroLogger.logIfChanged(
+                if (isLand) "land_paged" else "full_paged",
+                if (isLand) "LAND" else "FULL",
+                "paged pages=${pages.size} rows/pg=$rowsPerPage screenH=$screenH availH=$availH maxNatH=$maxNatH fit=${"%.3f".format(fitScale)} padTop=$padTop contentTop=$contentTopPad dotsH=$dotsH botRes=$botReserve cardBot=$cardBotExtra"
+            )
             val rowUnitH = (baseRowUnitH * fitScale).roundToInt()
             val pillH = (basePillH * fitScale).roundToInt()
             val mediaH = (baseMediaH * fitScale).roundToInt()
@@ -2405,6 +2421,11 @@ class BentoQsView(
                 if (pager.paddingBottom != botReserve) pager.setPadding(0, 0, 0, botReserve)
             }
         }
+        com.axionqs.bento.config.MicroLogger.logIfChanged(
+            "full_clear",
+            if (isLand) "LAND" else "FULL",
+            "updateTopClearance top=$targetTop pad=($padL,$padR) selfPad=($paddingLeft,$paddingTop,$paddingRight,$paddingBottom) pagerW=${pager.width} lastW=$lastBuiltWidthPx dotsV=${dotsRow.visibility} dotsPad=(${dotsRow.paddingLeft},${dotsRow.paddingRight},${dotsRow.paddingBottom})"
+        )
     }
 
     fun refreshAllStates() {

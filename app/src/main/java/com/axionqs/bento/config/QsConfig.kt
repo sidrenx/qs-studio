@@ -7,6 +7,7 @@ data class QsConfig(
     // Master / Safety
     val enabled: Boolean = true,
     val crashGuardEnabled: Boolean = true,
+    val microLogEnabled: Boolean = true,
     val forceBypass: Boolean = false,
     val tileOrder: String = "wifi,bt,cell,hotspot,battery,airplane,cast,dnd,rotation,flashlight,alarm,screenrecord,night,reduce_brightness,dark,cameratoggle,location,mictoggle",
 
@@ -124,6 +125,7 @@ data class QsConfig(
     fun toJson(): String = JSONObject().apply {
         put("enabled", enabled)
         put("crashGuardEnabled", crashGuardEnabled)
+        put("microLogEnabled", microLogEnabled)
         put("forceBypass", forceBypass)
         put("tileOrder", tileOrder)
 
@@ -286,6 +288,7 @@ data class QsConfig(
                 QsConfig(
                     enabled = j.optBoolean("enabled", d.enabled),
                     crashGuardEnabled = j.optBoolean("crashGuardEnabled", d.crashGuardEnabled),
+                    microLogEnabled = j.optBoolean("microLogEnabled", d.microLogEnabled),
                     forceBypass = j.optBoolean("forceBypass", d.forceBypass),
                     tileOrder = j.optString("tileOrder", d.tileOrder),
 
