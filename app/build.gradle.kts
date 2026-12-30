@@ -11,8 +11,8 @@ android {
         applicationId = "com.axionqs.bento"
         minSdk = 30
         targetSdk = 35
-        versionCode = 33
-        versionName = "0.6.10-alpha"
+        versionCode = 34
+        versionName = "0.6.11-alpha"
     }
 
     val ksFile = System.getenv("KEYSTORE_FILE")?.let { file(it) }

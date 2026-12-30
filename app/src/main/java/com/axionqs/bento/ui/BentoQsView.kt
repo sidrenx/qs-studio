@@ -1278,33 +1278,34 @@ class BentoQsView(
         val pal = currentPalette()
         val isLand = isLandscapeView()
         val isSplitLand = isLand && config.landscapeSplitShade
+        applyPanelBackground()
         val (insetL, insetR) = horizontalInsets()
-        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(16) else config.outerPaddingH)
-        val padL = padH + insetL
-        val padR = if (isSplitLand) dp(10) else padH + insetR
+        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(14) else config.outerPaddingH)
+        val padL = if (isSplitLand) padH + maxOf(insetL, dp(10)) else padH + insetL
+        val padR = if (isSplitLand) dp(18) else padH + insetR
         val padTop = resolveTopPaddingPx(isLand)
-        val padBot = dp(if (isLand) config.outerPaddingBottom.coerceAtMost(18) else config.outerPaddingBottom)
+        val padBot = dp(if (isLand) config.outerPaddingBottom.coerceAtMost(16) else config.outerPaddingBottom)
         outerColumn.setPadding(0, padTop, 0, 0)
-        val contentTopPad = if (config.showHeader || isEditing) dp((config.headerBottomGap - 8).coerceAtLeast(0)) else 0
+        val contentTopPad = if ((config.showHeader && !isLand) || isEditing) dp((config.headerBottomGap - 8).coerceAtLeast(0)) else dp(if (isSplitLand) 8 else 0)
         val navInsetBot = runCatching {
             rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
         }.getOrDefault(0)
-        val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(if (isLand) 18 else 24))
+        val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(if (isLand) 20 else 24))
 
-        val gapH = dp(if (isLand) config.gapH.coerceAtMost(12) else config.gapH)
-        val baseGapV = dp(if (isLand) config.gapV.coerceAtMost(12) else config.gapV)
+        val gapH = dp(if (isLand) config.gapH.coerceAtMost(10) else config.gapH)
+        val baseGapV = dp(if (isLand) config.gapV.coerceAtMost(10) else config.gapV)
         val cols = config.effectiveColumns(isLand)
         val effectiveTotalW = if (isSplitLand && totalWidthPx > resources.displayMetrics.widthPixels * 0.7f) {
             (totalWidthPx * 0.50f).roundToInt()
         } else totalWidthPx
         val editBoxPad = if (isEditing) dp(10) else 0
         val usableW = (effectiveTotalW - padL - padR - editBoxPad * 2).coerceAtLeast(dp(200))
-        val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).roundToInt().coerceAtLeast(dp(44))
-        val maxLandCell = dp(if (isSplitLand) 88 else 74)
+        val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).roundToInt().coerceAtLeast(dp(42))
+        val maxLandCell = dp(if (isSplitLand) 84 else 72)
         val effectiveCellSize = if (isLand) cellW.coerceAtMost(maxLandCell) else cellW
         val rawTileW = (effectiveCellSize * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
         val baseRowUnitH = if (isLand) {
-            minOf(if (config.tileSquareLock) rawTileW else dp(config.tileHeight), dp(if (isSplitLand) 74 else 64))
+            minOf(if (config.tileSquareLock) rawTileW else dp(config.tileHeight), dp(if (isSplitLand) 70 else 62))
         } else {
             if (config.tileSquareLock) rawTileW else dp(config.tileHeight)
         }
@@ -1920,7 +1921,8 @@ class BentoQsView(
             val editExtraH = if (isEditing) dp(116) + editBoxPad * 2 else 0
             val botReserve = if (isEditing) dp(6) else safeBot
             val screenH = if (height > dp(320)) height else resources.displayMetrics.heightPixels
-            val availH = (screenH - padTop - headerEstH - dotsH - editExtraH - botReserve).coerceAtLeast(dp(200))
+            val cardBotExtra = if (isSplitLand) dp(14) else 0
+            val availH = (screenH - padTop - contentTopPad - headerEstH - dotsH - editExtraH - botReserve - cardBotExtra).coerceAtLeast(dp(180))
 
             // Compute natural height of the tallest page; auto-scale proportionally so all rows fit cleanly
             fun pageNatH(pg: com.axionqs.bento.config.PackedBentoGrid): Int {
@@ -1942,7 +1944,7 @@ class BentoQsView(
                 return sum
             }
             val maxNatH = pages.maxOfOrNull { pageNatH(it) } ?: 0
-            val fitScale = if (maxNatH > availH && maxNatH > 0) (availH.toFloat() / maxNatH.toFloat()).coerceIn(0.60f, 1f) else 1f
+            val fitScale = if (maxNatH > availH && maxNatH > 0) (availH.toFloat() / maxNatH.toFloat()).coerceIn(0.52f, 1f) else 1f
             val rowUnitH = (baseRowUnitH * fitScale).roundToInt()
             val pillH = (basePillH * fitScale).roundToInt()
             val mediaH = (baseMediaH * fitScale).roundToInt()
