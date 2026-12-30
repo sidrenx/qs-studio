@@ -953,21 +953,40 @@ class TileEditorActivity : Activity() {
 
         val dialogRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#10191F"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#10191F"))
+                cornerRadius = dpF(24)
+                setStroke(dp(1), Color.parseColor("#2A4250"))
+            }
+            clipToOutline = true
         }
 
-        // ---- 1) PINNED LIVE 1:1 PREVIEW STAGE (never scrolls off-screen!) ----
+        // ---- 0) COMPACT HEADER BAR ----
+        val dlgHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(14), dp(14), dp(8))
+            setBackgroundColor(Color.parseColor("#152128"))
+        }
+        dlgHeader.addView(TextView(this).apply {
+            text = "Customize ${BentoItem.friendlyName(item.id)}"
+            setTextColor(Color.parseColor("#F2F7FA"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        dialogRoot.addView(dlgHeader, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        // ---- 1) PINNED LIVE 1:1 PREVIEW STAGE (never scrolls off-screen, strictly compact!) ----
         val previewStage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#152128"))
-            }
+            setPadding(dp(16), dp(4), dp(16), dp(10))
+            setBackgroundColor(Color.parseColor("#152128"))
         }
         val previewHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(8))
+            setPadding(0, 0, 0, dp(6))
         }
         val previewMetaTv = TextView(this).apply {
             setTextColor(Color.parseColor("#9CB8C9"))
@@ -999,57 +1018,57 @@ class TileEditorActivity : Activity() {
         }
         previewStage.addView(previewHeader)
 
-        // Exact translucent wallpaper backdrop card matching BentoPreviewView / PixelOS 17
-        val backdropFrame = FrameLayout(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                if (pal.isDark) intArrayOf(
-                    Color.parseColor("#183247"),
-                    Color.parseColor("#35284A"),
-                    Color.parseColor("#0F1E28")
-                ) else intArrayOf(
-                    Color.parseColor("#C7DFF5"),
-                    Color.parseColor("#E8D6F5"),
-                    Color.parseColor("#C6E6EA")
-                )
-            ).apply { cornerRadius = dpF(20) }
-            setPadding(dp(12), dp(14), dp(12), dp(14))
+        // Exact translucent wallpaper backdrop + panel tint composited via LayerDrawable
+        // (avoids FrameLayout MATCH_PARENT child expanding to full dialog height!)
+        val wallGrad = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            if (pal.isDark) intArrayOf(
+                Color.parseColor("#183247"),
+                Color.parseColor("#35284A"),
+                Color.parseColor("#0F1E28")
+            ) else intArrayOf(
+                Color.parseColor("#C7DFF5"),
+                Color.parseColor("#E8D6F5"),
+                Color.parseColor("#C6E6EA")
+            )
+        ).apply { cornerRadius = dpF(18) }
+        val tintLayer = GradientDrawable().apply {
+            setColor(QsConfig.applyAlpha(pal.panelBase, pal.panelAlpha))
+            cornerRadius = dpF(18)
         }
-        // Panel tint overlay matching config.effectivePanelAlpha()
-        val tintOverlay = View(this).apply {
-            background = GradientDrawable().apply {
-                setColor(QsConfig.applyAlpha(pal.panelBase, pal.panelAlpha))
-                cornerRadius = dpF(20)
-            }
+        val backdropFrame = FrameLayout(this).apply {
+            background = android.graphics.drawable.LayerDrawable(arrayOf(wallGrad, tintLayer))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         val previewBox = FrameLayout(this)
-        backdropFrame.addView(tintOverlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         backdropFrame.addView(previewBox, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         previewStage.addView(backdropFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         val previewHintTv = TextView(this).apply {
             setTextColor(Color.parseColor("#7D97A6"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(2), dp(6), dp(2), 0)
         }
         previewStage.addView(previewHintTv)
-        dialogRoot.addView(previewStage)
+        dialogRoot.addView(previewStage, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         dialogRoot.addView(View(this).apply {
             setBackgroundColor(Color.parseColor("#243740"))
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
 
-        // ---- 2) SCROLLABLE CONTROLS ----
+        // ---- 2) SCROLLABLE CONTROLS (weight=1f ALWAYS fills remaining space!) ----
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#10191F"))
+            isVerticalScrollBarEnabled = true
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(8), dp(18), dp(14))
+            setPadding(dp(18), dp(8), dp(18), dp(18))
         }
-        scroll.addView(box)
-        val maxScrollH = (resources.displayMetrics.heightPixels * 0.44f).roundToInt().coerceAtLeast(dp(220))
-        dialogRoot.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxScrollH))
+        scroll.addView(box, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        dialogRoot.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         fun addTitle(text: String, dimmed: Boolean = false) {
             box.addView(TextView(this).apply {
@@ -1600,35 +1619,66 @@ class TileEditorActivity : Activity() {
             previewHintTv.setTextColor(Color.parseColor(if (badFields.isNotEmpty()) "#FFAD9E" else "#7D97A6"))
         }
 
+        dialogRoot.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor("#243740"))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
+
+        val dlg = android.app.Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            setCanceledOnTouchOutside(true)
+        }
+
+        // ---- 3) PINNED FOOTER ACTION BAR ----
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(12))
+            setBackgroundColor(Color.parseColor("#152128"))
+        }
+        footer.addView(makePill("Reset Style", "#243740", "#DCEBF2") {
+            list[idx] = item.copy(style = null)
+            markDirty()
+            renderGrid()
+            renderInspector()
+            dlg.dismiss()
+            toast("Reset style for ${BentoItem.friendlyName(item.id)}")
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)))
+        footer.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        footer.addView(makePill("Cancel", "#1D2C34", "#9BAEB8") {
+            dlg.dismiss()
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)).apply { marginEnd = dp(8) })
+        footer.addView(makePill("Apply", "#B7DEFA", "#0E1A22") {
+            val rawBad = listOf(borderHexField, activeBgField, inactiveBgField, activeIconField, inactiveIconField).any { et ->
+                val s = et.text?.toString()?.trim().orEmpty()
+                if (s.isEmpty()) false else {
+                    val norm = if (s.startsWith("#")) s else "#$s"
+                    runCatching { Color.parseColor(norm) }.isFailure
+                }
+            }
+            val newStyle = buildCurrentStyle()
+            list[idx] = item.copy(style = if (newStyle.isEmpty) null else newStyle)
+            markDirty()
+            renderGrid()
+            renderInspector()
+            dlg.dismiss()
+            if (rawBad) toast("Applied (ignored invalid hex value)")
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)))
+        dialogRoot.addView(footer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
         refreshLivePreview()
 
-        val dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Customize ${BentoItem.friendlyName(item.id)}")
-            .setView(dialogRoot)
-            .setNeutralButton("Reset Style") { _, _ ->
-                list[idx] = item.copy(style = null)
-                markDirty()
-                renderGrid()
-                renderInspector()
-                toast("Reset style for ${BentoItem.friendlyName(item.id)}")
-            }
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Apply") { _, _ ->
-                val rawBad = listOf(borderHexField, activeBgField, inactiveBgField, activeIconField, inactiveIconField).any { et ->
-                    val s = et.text?.toString()?.trim().orEmpty()
-                    if (s.isEmpty()) false else {
-                        val norm = if (s.startsWith("#")) s else "#$s"
-                        runCatching { Color.parseColor(norm) }.isFailure
-                    }
-                }
-                val newStyle = buildCurrentStyle()
-                list[idx] = item.copy(style = if (newStyle.isEmpty) null else newStyle)
-                markDirty()
-                renderGrid()
-                renderInspector()
-                if (rawBad) toast("Applied (ignored invalid hex value)")
-            }
-            .create()
+        dlg.setContentView(dialogRoot)
+        dlg.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.58f)
+            @Suppress("DEPRECATION")
+            setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            val isLand = dm.widthPixels > dm.heightPixels
+            val targetW = (dm.widthPixels * if (isLand) 0.86f else 0.94f).roundToInt().coerceAtMost(dp(if (isLand) 680 else 440))
+            val targetH = (dm.heightPixels * if (isLand) 0.92f else 0.86f).roundToInt()
+            setLayout(targetW, targetH)
+        }
         dlg.show()
     }
 

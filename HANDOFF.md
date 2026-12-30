@@ -28,7 +28,7 @@ Next task:
   - `custom(com.google.android.gms/.nearby.sharing.SharingTileService)` (Quick Share)
 
 ## 3. Current Release State
-- **Latest release:** `v0.5.1-alpha` (`versionCode = 20`)
+- **Latest release:** `v0.5.2-alpha` (`versionCode = 21`)
 - **Repo:** `https://github.com/sidrenx/axion-qs-bento` (private, branch `main`)
 - **What's already shipped:**
   - `v0.1.0`–`v0.1.1`: Core LSPosed module (`QSFragmentCompose` `onCreateView`/`setQsExpansion`/`setExpanded` hooks), `CrashGuard` circuit breaker, `ConfigProvider` + `XSharedPreferences` dual config bridge.
@@ -45,9 +45,8 @@ Next task:
   - `v0.4.3`: Hotfix from real-device screenshots (Short QS portrait width check, removed 1dp tile/pill borders, unlocked `BentoGridPacker` columns `3..10`, square landscape `1×1` circles).
   - `v0.4.4`: Landscape split-shade initial layout & native dialog pruning (`InternetDialogDelegate`, `FlashlightDialogDelegate`), `effectivePanelAlpha()` fix, overloaded `invokeTileClick()`.
   - `v0.5.0`: Native split-shade hooks, combined Internet dialog, `QsHorizontalPager` portrait paging (`7×5` max / `<7×4` min), accidental touch guard, customizable Media Play/Pause button, smooth QQS↔QS cross-fade, full per-tile `TileStyle` editor.
-  - `v0.5.1`:
-    - **Exact 1:1 Pinned Live Tile Preview in `TileEditorActivity`:** renders the actual tile/widget at real QS DP proportions over the live translucent palette backdrop with `ON`/`OFF` state toggle, live hex color swatches & validation (`✓` / `!` / `auto`), dimmed N/A labels for fields that don't affect the current tile shape, and real-time hint notes.
-    - **SystemUI-Matched Torch Intensity Dialog (`SystemUiDialogs.showTorchIntensityDialog`):** M3 Expressive segmented horizontal capsule slider with curve-aware thumb, hardware step dots, per-step haptic ticks, dynamic glow halo, `Turn off/on` + `Done` pills, API 31+ blur behind, real Camera2 `turnOnTorchWithStrengthLevel` (API 33+), honest fallback when `maxLevel <= 1`, saved preferred brightness (`torchIntensityPercent`), toggle (`customTorchDialog`), and live **Preview Torch Dialog** button in `MainActivity`.
+  - `v0.5.1`: Exact 1:1 live tile preview in `TileEditorActivity` + SystemUI-matched M3 Expressive Torch Intensity dialog (`SystemUiDialogs.showTorchIntensityDialog`, Camera2 `turnOnTorchWithStrengthLevel`, `customTorchDialog`, `torchIntensityPercent`, live preview button).
+  - `v0.5.2`: Hotfix — replaced `MATCH_PARENT` `tintOverlay` child inside `WRAP_CONTENT` `FrameLayout` with a `LayerDrawable` backdrop and switched `showTileStyleDialog()` to an explicit-height `Dialog` with a `weight = 1f` `ScrollView` + pinned Reset/Cancel/Apply footer so customization controls are always visible.
 - **Planned next phases:**
   - Phase 2 (`v0.6.0-alpha`): Bluetooth Fast Pair `productImage` + L/R/Case battery + `2×2` multi-device pager, multi-session media carousel, `2×2` Stacked Tiles.
   - Phase 3 (`v0.7.0-alpha`): Cross-ROM `QsHostAdapter` (`ComposeQsHostAdapter`, `LegacyQsHostAdapter`, `SceneContainerHostAdapter`, optional overlay fallback).
