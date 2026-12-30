@@ -66,3 +66,16 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: app/build/outputs/apk/release/*.apk
+
+      - name: Mirror APK to Public Releases Repo (if RELEASES_REPO_TOKEN is set)
+        if: github.event_name == 'release' && env.RELEASES_REPO_TOKEN != ''
+        env:
+          RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: sidrenx/axion-qs-bento-releases
+          token: ${{ secrets.RELEASES_REPO_TOKEN }}
+          tag_name: ${{ github.event.release.tag_name }}
+          name: ${{ github.event.release.name }}
+          body: ${{ github.event.release.body }}
+          files: app/build/outputs/apk/release/*.apk

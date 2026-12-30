@@ -29,7 +29,7 @@ import kotlin.concurrent.thread
 object AppUpdater {
 
     const val REPO_OWNER = "sidrenx"
-    const val REPO_NAME = "axion-qs-bento"
+    const val REPO_NAME = "axion-qs-bento-releases"
     const val RELEASES_PAGE_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
     private const val RELEASES_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=10"
 
