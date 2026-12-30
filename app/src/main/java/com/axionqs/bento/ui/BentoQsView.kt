@@ -1281,7 +1281,7 @@ class BentoQsView(
         applyPanelBackground()
         val (insetL, insetR) = horizontalInsets()
         val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(14) else config.outerPaddingH)
-        val padL = if (isSplitLand) padH + maxOf(insetL, dp(10)) else padH + insetL
+        val padL = if (isSplitLand) padH + dp(12) else padH + insetL
         val padR = if (isSplitLand) dp(18) else padH + insetR
         val padTop = resolveTopPaddingPx(isLand)
         val padBot = dp(if (isLand) config.outerPaddingBottom.coerceAtMost(16) else config.outerPaddingBottom)
@@ -1300,7 +1300,7 @@ class BentoQsView(
         } else totalWidthPx
         val editBoxPad = if (isEditing) dp(10) else 0
         val usableW = (effectiveTotalW - padL - padR - editBoxPad * 2).coerceAtLeast(dp(200))
-        val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).roundToInt().coerceAtLeast(dp(42))
+        val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).toInt().coerceAtLeast(dp(42))
         val maxLandCell = dp(if (isSplitLand) 84 else 72)
         val effectiveCellSize = if (isLand) cellW.coerceAtMost(maxLandCell) else cellW
         val rawTileW = (effectiveCellSize * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))

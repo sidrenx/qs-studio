@@ -801,6 +801,8 @@ object QsBentoHook {
                     }
                     if (qsExp <= 0.06f) bringToFrontIfNeeded(qqs)
                     if (qqs.height > 0) qqs.pivotY = 0f
+                    qqs.elevation = 24f * d
+                    qqs.translationZ = 24f * d
                     qqs.alpha = qqsAlpha
                     qqs.translationY = (-18f * d) * qqsExit
                     val qScale = 1f - 0.042f * qqsExit
@@ -809,6 +811,8 @@ object QsBentoHook {
                 } else {
                     qqsWasShown = false
                     if (qqs.layerType != View.LAYER_TYPE_NONE) qqs.setLayerType(View.LAYER_TYPE_NONE, null)
+                    qqs.elevation = 0f
+                    qqs.translationZ = 0f
                     qqs.alpha = 0f
                     qqs.translationY = 0f
                     qqs.scaleX = 1f
