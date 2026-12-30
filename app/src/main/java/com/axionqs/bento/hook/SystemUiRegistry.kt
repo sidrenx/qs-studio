@@ -42,6 +42,7 @@ object SystemUiRegistry {
     @Volatile var rotationControllerRef: WeakReference<Any>? = null
     @Volatile var locationControllerRef: WeakReference<Any>? = null
     @Volatile var flashlightControllerRef: WeakReference<Any>? = null
+    @Volatile var activityStarterRef: WeakReference<Any>? = null
 
     // Live MediaData captured straight from SystemUI's media pipeline
     data class CapturedMedia(
@@ -169,6 +170,14 @@ object SystemUiRegistry {
         }
         hookConstructors(cl, "com.android.systemui.statusbar.policy.FlashlightControllerImpl") { obj ->
             flashlightControllerRef = WeakReference(obj)
+        }
+        listOf(
+            "com.android.systemui.statusbar.phone.ActivityStarterImpl",
+            "com.android.systemui.statusbar.phone.StatusBarActivityStarter"
+        ).forEach { clsName ->
+            hookConstructors(cl, clsName) { obj ->
+                activityStarterRef = WeakReference(obj)
+            }
         }
 
         // 5) Capture stock MediaCarouselController / MediaHierarchyManager views to hide duplicate floating player

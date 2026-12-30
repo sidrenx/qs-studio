@@ -720,6 +720,9 @@ object QsBentoHook {
         }
 
         val active = config.enabled && !CrashGuard.safeModeActive && !editModeBypass && !sessionBypass
+        if (bento.isEditing && bridgeRef?.isDeviceLocked() == true) {
+            bento.exitEditMode(save = false)
+        }
         val d = bento.resources.displayMetrics.density
         val qsExp = lastQsExpansion.coerceIn(0f, 1f)
         val panelExp = lastPanelExpansion.coerceIn(0f, 1f)

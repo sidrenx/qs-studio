@@ -67,6 +67,7 @@ class SystemUiBridge(
     private val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
     private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
     private val mediaSessionManager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+    private val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
 
     private var torchEnabled = false
     private var torchCameraId: String? = null
@@ -578,10 +579,77 @@ class SystemUiBridge(
         }
     }
 
+    fun isDeviceLocked(): Boolean = runCatching {
+        keyguardManager?.isKeyguardLocked == true
+    }.getOrDefault(false)
+
+    fun isActionRestrictedOnLockscreen(spec: String): Boolean {
+        val s = spec.lowercase()
+        return s == "wifi" || s == "internet" || s == "cell" ||
+            s == "bt" || s == "bluetooth" || s == "airplane" ||
+            s == "hotspot" || s == "location" || s == "saver" || s == "datasaver" ||
+            s == "cameratoggle" || s == "mictoggle" || s == "nfc" ||
+            s == "sync" || s == "controls" || s == "devicecontrols" ||
+            s == "wallet" || s == "qr" || s == "qr_code_scanner" ||
+            s == "screenrecord" || s == "cast" || s.startsWith("custom(")
+    }
+
+    fun runAfterUnlock(reason: String, action: () -> Unit) {
+        if (!isDeviceLocked()) {
+            action()
+            return
+        }
+        val startedPrompt = runCatching {
+            val starter = SystemUiRegistry.activityStarterRef?.get() ?: return@runCatching false
+            val r = Runnable { runCatching { action() } }
+            val m1 = starter.javaClass.methods.firstOrNull {
+                it.name == "postQSRunnableDismissingKeyguard" && it.parameterCount == 1 &&
+                    Runnable::class.java.isAssignableFrom(it.parameterTypes[0])
+            }
+            if (m1 != null) {
+                m1.invoke(starter, r)
+                return@runCatching true
+            }
+            val m2 = starter.javaClass.methods.firstOrNull {
+                it.name == "executeRunnableDismissingKeyguard" && it.parameterCount >= 1 &&
+                    Runnable::class.java.isAssignableFrom(it.parameterTypes[0])
+            }
+            if (m2 != null) {
+                val args = Array<Any?>(m2.parameterCount) { i ->
+                    when {
+                        i == 0 -> r
+                        m2.parameterTypes[i] == Boolean::class.javaPrimitiveType -> false
+                        else -> null
+                    }
+                }
+                m2.invoke(starter, *args)
+                return@runCatching true
+            }
+            false
+        }.getOrDefault(false)
+        if (!startedPrompt) {
+            runCatching {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Unlock device to $reason",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
     /**
      * Direct ON/OFF toggle triggered when tapping the circular icon badge on 2x1 pills.
      */
     fun toggleTileDirect(spec: String) {
+        if (isDeviceLocked() && isActionRestrictedOnLockscreen(spec)) {
+            runAfterUnlock("toggle ${com.axionqs.bento.config.BentoItem.friendlyName(spec)}") {
+                toggleTileDirect(spec)
+            }
+            return
+        }
         when (spec.lowercase()) {
             "wifi", "internet" -> {
                 val on = runCatching { wifiManager?.isWifiEnabled == true }.getOrDefault(false)
@@ -633,7 +701,14 @@ class SystemUiBridge(
      * when tapping the remaining text/body area of 2x1 connectivity pills.
      */
     fun openTileDialog(spec: String) {
-        when (spec.lowercase()) {
+        val s = spec.lowercase()
+        if (isDeviceLocked() && s != "flashlight" && s != "torch") {
+            runAfterUnlock("open ${com.axionqs.bento.config.BentoItem.friendlyName(spec)}") {
+                openTileDialog(spec)
+            }
+            return
+        }
+        when (s) {
             "bt", "bluetooth" -> {
                 // 1) Try native BluetoothTileDialogViewModel.showDialog(Expandable?)
                 val vmOk = runCatching {
@@ -884,6 +959,12 @@ class SystemUiBridge(
 
     fun clickTile(spec: String) {
         val s = spec.lowercase()
+        if (isDeviceLocked() && isActionRestrictedOnLockscreen(spec)) {
+            runAfterUnlock("use ${com.axionqs.bento.config.BentoItem.friendlyName(spec)}") {
+                clickTile(spec)
+            }
+            return
+        }
         // Flashlight: deterministic direct ON <-> OFF toggle respecting preferred intensity level
         if (s == "flashlight" || s == "torch") {
             val targetOn = !isTorchCurrentlyOn()
@@ -1154,6 +1235,10 @@ class SystemUiBridge(
     }
 
     fun openForegroundServicesDialog() {
+        if (isDeviceLocked()) {
+            runAfterUnlock("view Running Services") { openForegroundServicesDialog() }
+            return
+        }
         // Fallback opens Running Services / App Info cleanly across ROMs if FgsManager is uncaptured
         runCatching {
             val i = Intent(Settings.ACTION_SETTINGS).apply {
@@ -1398,9 +1483,11 @@ class SystemUiBridge(
         }
     }
 
-    fun openSettings() = collapsePanelsAndLaunch(Intent(Settings.ACTION_SETTINGS))
+    fun openSettings() = runAfterUnlock("open Settings") {
+        collapsePanelsAndLaunch(Intent(Settings.ACTION_SETTINGS))
+    }
 
-    fun openCustomizerApp() {
+    fun openCustomizerApp() = runAfterUnlock("open Axion QS Bento") {
         collapsePanelsOnly()
         runCatching {
             val pm: PackageManager = context.packageManager
@@ -1412,7 +1499,7 @@ class SystemUiBridge(
         }
     }
 
-    fun openTileEditorApp() {
+    fun openTileEditorApp() = runAfterUnlock("edit Quick Settings") {
         collapsePanelsOnly()
         runCatching {
             val i = Intent().apply {
