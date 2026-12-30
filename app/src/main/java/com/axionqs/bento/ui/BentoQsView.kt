@@ -1207,7 +1207,7 @@ class BentoQsView(
                 tint
             }
             background = if (isSplitLand) {
-                android.graphics.drawable.InsetDrawable(rawBg, dp(8), dp(2), dp(6), dp(10))
+                android.graphics.drawable.InsetDrawable(rawBg, dp(6), dp(2), dp(6), dp(10))
             } else {
                 rawBg
             }
@@ -1218,7 +1218,7 @@ class BentoQsView(
                 if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
             }
             background = if (isSplitLand) {
-                android.graphics.drawable.InsetDrawable(solid, dp(8), dp(2), dp(6), dp(10))
+                android.graphics.drawable.InsetDrawable(solid, dp(6), dp(2), dp(6), dp(10))
             } else {
                 solid
             }
@@ -1255,6 +1255,14 @@ class BentoQsView(
         }
     }
 
+    private fun computeHorizontalPads(isLand: Boolean, isSplitLand: Boolean): Pair<Int, Int> {
+        val (insetL, insetR) = horizontalInsets()
+        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(12) else config.outerPaddingH)
+        val padL = if (isSplitLand) dp(18) else padH + insetL
+        val padR = if (isSplitLand) dp(18) else padH + insetR
+        return padL to padR
+    }
+
     private fun rebuildLayout(totalWidthPx: Int) {
         headerSlot.removeAllViews()
         rootColumn.removeAllViews()
@@ -1279,10 +1287,7 @@ class BentoQsView(
         val isLand = isLandscapeView()
         val isSplitLand = isLand && config.landscapeSplitShade
         applyPanelBackground()
-        val (insetL, insetR) = horizontalInsets()
-        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(14) else config.outerPaddingH)
-        val padL = if (isSplitLand) padH + dp(12) else padH + insetL
-        val padR = if (isSplitLand) dp(18) else padH + insetR
+        val (padL, padR) = computeHorizontalPads(isLand, isSplitLand)
         val padTop = resolveTopPaddingPx(isLand)
         val padBot = dp(if (isLand) config.outerPaddingBottom.coerceAtMost(16) else config.outerPaddingBottom)
         outerColumn.setPadding(0, padTop, 0, 0)
@@ -1295,12 +1300,17 @@ class BentoQsView(
         val gapH = dp(if (isLand) config.gapH.coerceAtMost(10) else config.gapH)
         val baseGapV = dp(if (isLand) config.gapV.coerceAtMost(10) else config.gapV)
         val cols = config.effectiveColumns(isLand)
-        val effectiveTotalW = if (isSplitLand && totalWidthPx > resources.displayMetrics.widthPixels * 0.7f) {
-            (totalWidthPx * 0.50f).roundToInt()
-        } else totalWidthPx
+        val actualBentoW = if (width > 0) width else totalWidthPx
+        val effectiveTotalW = if (isSplitLand && actualBentoW > resources.displayMetrics.widthPixels * 0.7f) {
+            (actualBentoW * 0.50f).roundToInt()
+        } else actualBentoW
         val editBoxPad = if (isEditing) dp(10) else 0
-        val usableW = (effectiveTotalW - padL - padR - editBoxPad * 2).coerceAtLeast(dp(200))
-        val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).toInt().coerceAtLeast(dp(42))
+        val usableW = (effectiveTotalW - padL - padR - editBoxPad * 2).coerceAtLeast(dp(180))
+        val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).toInt().coerceAtLeast(dp(40))
+        if (isLand) {
+            val (iL, iR) = horizontalInsets()
+            android.util.Log.i("AxionQsBento", "land rebuild: w=$width totalW=$totalWidthPx effW=$effectiveTotalW padL=$padL padR=$padR iL=$iL iR=$iR usableW=$usableW cellW=$cellW cols=$cols split=$isSplitLand")
+        }
         val maxLandCell = dp(if (isSplitLand) 84 else 72)
         val effectiveCellSize = if (isLand) cellW.coerceAtMost(maxLandCell) else cellW
         val rawTileW = (effectiveCellSize * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
@@ -2318,10 +2328,7 @@ class BentoQsView(
         if (outerColumn.paddingTop != targetTop) {
             outerColumn.setPadding(0, targetTop, 0, 0)
         }
-        val (insetL, insetR) = horizontalInsets()
-        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(14) else config.outerPaddingH)
-        val padL = if (isSplitLand) padH + dp(12) else padH + insetL
-        val padR = if (isSplitLand) dp(18) else padH + insetR
+        val (padL, padR) = computeHorizontalPads(isLand, isSplitLand)
         val navInsetBot = runCatching {
             rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
         }.getOrDefault(0)
@@ -2343,6 +2350,15 @@ class BentoQsView(
             }
         }
         if (usingPagedMode) {
+            if (pager.width > 0 && pager.width != lastBuiltWidthPx && !isEditing) {
+                post {
+                    val pw = pager.width
+                    if (pw > 0 && pw != lastBuiltWidthPx && !isEditing) {
+                        lastBuiltWidthPx = pw
+                        rebuildLayoutSafe(pw)
+                    }
+                }
+            }
             val botReserve = if (isEditing) dp(8) else safeBot
             for (i in 0 until pager.childCount) {
                 val page = pager.getChildAt(i)

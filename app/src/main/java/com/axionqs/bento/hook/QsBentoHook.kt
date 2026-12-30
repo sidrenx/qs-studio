@@ -58,6 +58,11 @@ object QsBentoHook {
     private var qqsWasShown = false
     private var keyguardManager: android.app.KeyguardManager? = null
     private var lastContainerKey = ""
+    private var shadeRootRef: WeakReference<View>? = null
+    private val hookedShadeRootClasses = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private var qqsTouchCaptured = false
+    private val qqsScreenLoc = IntArray(2)
+    private var loggedQqsHierarchy = false
     private val pendingTileSpecs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var tileFlushScheduled = false
     private val tileFlushRunnable = Runnable {
@@ -390,6 +395,8 @@ object QsBentoHook {
                             tileFlushScheduled = false
                             pendingTileSpecs.clear()
                             lastContainerKey = ""
+                            qqsTouchCaptured = false
+                            shadeRootRef = null
                             com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
                             setStockMediaHidden(null, false)
                             bentoViewRef?.get()?.let { (it.parent as? ViewGroup)?.removeView(it) }
@@ -705,6 +712,83 @@ object QsBentoHook {
         return null
     }
 
+    private fun dispatchToQqsLocal(qqs: BentoQqsBarView, ev: android.view.MotionEvent) {
+        qqs.getLocationOnScreen(qqsScreenLoc)
+        val copy = android.view.MotionEvent.obtain(ev)
+        val dx = ev.rawX - ev.x - qqsScreenLoc[0]
+        val dy = ev.rawY - ev.y - qqsScreenLoc[1]
+        copy.offsetLocation(dx, dy)
+        runCatching { qqs.dispatchTouchEvent(copy) }
+        copy.recycle()
+    }
+
+    private fun installShadeRootTouchForwarder(qqs: BentoQqsBarView) {
+        val winRoot = qqs.rootView ?: return
+        if (winRoot === qqs || winRoot === rootFrameRef?.get()) return
+        if (shadeRootRef?.get() !== winRoot) {
+            shadeRootRef = WeakReference(winRoot)
+        }
+        val cls = winRoot.javaClass
+        if (cls == FrameLayout::class.java || cls == ViewGroup::class.java) return
+        if (!loggedQqsHierarchy && qqs.isAttachedToWindow) {
+            loggedQqsHierarchy = true
+            runCatching {
+                val sb = StringBuilder("[AxionQsBento] QQS hierarchy: ")
+                var cur: View? = qqs
+                var depth = 0
+                while (cur != null && depth < 6) {
+                    val clip = if (cur is ViewGroup) cur.clipChildren else true
+                    sb.append("${cur.javaClass.simpleName}(h=${cur.height},b=${cur.bottom},w=${cur.width},clip=$clip) -> ")
+                    cur = cur.parent as? View
+                    depth++
+                }
+                XposedBridge.log(sb.toString())
+            }
+        }
+        val clsName = cls.name
+        if (!hookedShadeRootClasses.add(clsName)) return
+        runCatching {
+            val m = findMethodInHierarchy(cls, "dispatchTouchEvent", android.view.MotionEvent::class.java) ?: return@runCatching
+            XposedBridge.hookMethod(m, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (param.thisObject !== shadeRootRef?.get()) return
+                    runCatching {
+                        val ev = param.args.firstOrNull() as? android.view.MotionEvent ?: return@runCatching
+                        val curQqs = qqsBarRef?.get() ?: run {
+                            qqsTouchCaptured = false
+                            return@runCatching
+                        }
+                        val action = ev.actionMasked
+                        if (qqsTouchCaptured) {
+                            dispatchToQqsLocal(curQqs, ev)
+                            if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                                qqsTouchCaptured = false
+                            }
+                            param.result = true
+                            return@runCatching
+                        }
+                        if (action != android.view.MotionEvent.ACTION_DOWN) return@runCatching
+                        if (!config.enabled || !config.showBentoQqs || CrashGuard.safeModeActive || editModeBypass || sessionBypass) return@runCatching
+                        if (curQqs.visibility != View.VISIBLE || curQqs.alpha <= 0.45f || lastQsExpansion > 0.08f || lastPanelExpansion <= 0.25f) return@runCatching
+                        if (!curQqs.isAttachedToWindow || curQqs.width <= 0 || curQqs.height <= 0) return@runCatching
+                        val ctx = appContextRef?.get() ?: return@runCatching
+                        val km = keyguardManager ?: (ctx.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager)
+                            ?.also { keyguardManager = it }
+                        if (runCatching { km?.isKeyguardLocked == true }.getOrDefault(false)) return@runCatching
+                        if (!curQqs.hitsInteractiveChild(ev.rawX, ev.rawY)) return@runCatching
+                        qqsTouchCaptured = true
+                        dispatchToQqsLocal(curQqs, ev)
+                        param.result = true
+                    }
+                }
+            })
+            XposedBridge.log("[AxionQsBento] Hooked shade root touch forwarder on $clsName")
+        }.onFailure {
+            hookedShadeRootClasses.remove(clsName)
+            XposedBridge.log("[AxionQsBento] Failed hooking shade root dispatchTouchEvent: ${it.message}")
+        }
+    }
+
     private fun bringToFrontIfNeeded(v: View) {
         val p = v.parent as? ViewGroup ?: return
         if (p.indexOfChild(v) != p.childCount - 1) {
@@ -799,6 +883,7 @@ object QsBentoHook {
                             qqs.refreshAll()
                         }
                     }
+                    installShadeRootTouchForwarder(qqs)
                     if (qsExp <= 0.06f) bringToFrontIfNeeded(qqs)
                     if (qqs.height > 0) qqs.pivotY = 0f
                     qqs.elevation = 24f * d
@@ -810,6 +895,7 @@ object QsBentoHook {
                     qqs.scaleY = qScale
                 } else {
                     qqsWasShown = false
+                    qqsTouchCaptured = false
                     if (qqs.layerType != View.LAYER_TYPE_NONE) qqs.setLayerType(View.LAYER_TYPE_NONE, null)
                     qqs.elevation = 0f
                     qqs.translationZ = 0f

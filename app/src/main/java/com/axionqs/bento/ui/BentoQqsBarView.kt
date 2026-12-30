@@ -100,7 +100,8 @@ class BentoQqsBarView(
             rawY >= tmpTouchLoc[1] && rawY <= tmpTouchLoc[1] + v.height
     }
 
-    private fun hitsInteractiveChild(rawX: Float, rawY: Float): Boolean {
+    fun hitsInteractiveChild(rawX: Float, rawY: Float): Boolean {
+        if (!isAttachedToWindow || visibility != View.VISIBLE) return false
         if (volumeSliders.any { isRawPointIn(it, rawX, rawY) }) return true
         if (brightnessSliders.any { isRawPointIn(it, rawX, rawY) }) return true
         if (ringerSliders.any { isRawPointIn(it, rawX, rawY) }) return true
