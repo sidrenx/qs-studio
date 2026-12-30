@@ -1220,6 +1220,23 @@ class MainActivity : Activity() {
             val safeMax = maxLvl.coerceAtLeast(1)
             val initLvl = ((config.torchIntensityPercent.coerceIn(10, 100) / 100f) * safeMax).roundToInt().coerceIn(1, safeMax)
             var localOn = false
+            var previewCb: android.hardware.camera2.CameraManager.TorchCallback? = null
+            if (cm != null && camId != null) {
+                val targetId = camId
+                val cb = object : android.hardware.camera2.CameraManager.TorchCallback() {
+                    override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                        if (cameraId == targetId) localOn = enabled
+                    }
+                    override fun onTorchModeUnavailable(cameraId: String) {
+                        if (cameraId == targetId) localOn = false
+                    }
+                }
+                val registered = runCatching {
+                    cm.registerTorchCallback(cb, android.os.Handler(android.os.Looper.getMainLooper()))
+                    true
+                }.getOrDefault(false)
+                if (registered) previewCb = cb
+            }
             SystemUiDialogs.showTorchIntensityDialog(
                 context = this,
                 palette = config.resolvePalette(this),
@@ -1243,7 +1260,11 @@ class MainActivity : Activity() {
                     applyConfig(config.copy(torchIntensityPercent = pct), immediateSave = true)
                 },
                 hapticsEnabled = config.sliderHaptics,
-                useActivityWindow = true
+                useActivityWindow = true,
+                onDismiss = {
+                    previewCb?.let { cb -> runCatching { cm?.unregisterTorchCallback(cb) } }
+                    previewCb = null
+                }
             )
         }.onFailure {
             toast("Unable to open Torch dialog: ${it.message}")

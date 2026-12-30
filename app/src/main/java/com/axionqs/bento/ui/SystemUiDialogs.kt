@@ -450,7 +450,8 @@ object SystemUiDialogs {
         onSetLevel: (Int) -> Unit,
         onSavePreferredPercent: (Int) -> Unit = {},
         hapticsEnabled: Boolean = true,
-        useActivityWindow: Boolean = false
+        useActivityWindow: Boolean = false,
+        onDismiss: () -> Unit = {}
     ) {
         val d = context.resources.displayMetrics.density
         fun dp(v: Int) = (v * d).roundToInt()
@@ -481,6 +482,7 @@ object SystemUiDialogs {
         showDialogSafely(
             context = context,
             useActivityWindow = useActivityWindow,
+            onCleanup = onDismiss,
             cardBuilder = { dialog ->
                 val root = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
@@ -772,9 +774,13 @@ object SystemUiDialogs {
                     applyTouchX(event.x, w)
                     return true
                 }
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                android.view.MotionEvent.ACTION_UP -> {
                     parent?.requestDisallowInterceptTouchEvent(false)
                     onDragEnd?.invoke()
+                    return true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
                     return true
                 }
             }

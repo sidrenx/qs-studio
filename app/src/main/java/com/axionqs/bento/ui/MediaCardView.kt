@@ -1142,7 +1142,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                     val endY = cy + amp * sin(((fx - padX) / wavelength) * 2f * PI.toFloat() - phase)
                     wavePath.lineTo(fx, endY)
                     canvas.drawPath(wavePath, wavePaint)
-                    if (isAttachedToWindow && isShown && windowVisibility == VISIBLE) {
+                    if (isAttachedToWindow && isShown && windowVisibility == VISIBLE && getLocalVisibleRect(visibleRect) && visibleRect.width() > 0 && visibleRect.height() > 0) {
                         postInvalidateOnAnimation()
                     }
                 } else {
@@ -1153,6 +1153,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             // Crisp thumb dot
             canvas.drawCircle(fx, cy, thumbR, thumbPaint)
         }
+
+        private val visibleRect = Rect()
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             when (event.actionMasked) {
@@ -1174,12 +1176,12 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                     if (!isDragging) {
                         val dx = kotlin.math.abs(event.x - downX)
                         val dy = kotlin.math.abs(event.y - downY)
-                        if (dy > touchSlop && dy > dx * 1.1f) {
+                        if (dy > touchSlop && dy > dx * 1.15f) {
                             axisRejected = true
                             parent?.requestDisallowInterceptTouchEvent(false)
                             return false
                         }
-                        if (dx > touchSlop * 1.1f && dx > dy * 1.2f) {
+                        if (dx > touchSlop * 0.85f && dx > dy * 1.1f) {
                             isDragging = true
                             parent?.requestDisallowInterceptTouchEvent(true)
                             if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
@@ -1207,6 +1209,25 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 }
             }
             return super.onTouchEvent(event)
+        }
+    }
+
+    private val tmpSeekLoc = IntArray(2)
+
+    fun isSeekBarAt(rawX: Float, rawY: Float): Boolean {
+        if (!showSeekBar || seekBarView.visibility != View.VISIBLE || seekBarView.width <= 0 || seekBarView.height <= 0) return false
+        seekBarView.getLocationOnScreen(tmpSeekLoc)
+        val pad = dp(8f)
+        val l = tmpSeekLoc[0] - pad
+        val t = tmpSeekLoc[1] - pad
+        val r = tmpSeekLoc[0] + seekBarView.width + pad
+        val b = tmpSeekLoc[1] + seekBarView.height + pad
+        return rawX >= l && rawX <= r && rawY >= t && rawY <= b
+    }
+
+    fun kickWaveAnimation() {
+        if (showSeekBar && isPlaying && seekBarView.visibility == View.VISIBLE) {
+            seekBarView.invalidate()
         }
     }
 }

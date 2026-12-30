@@ -94,6 +94,8 @@ object QsBentoHook {
                             CrashGuard.reset(context)
                             sessionBypass = false
                             config = ConfigStore.loadInSystemUi(context)
+                            bridgeRef?.config = config
+                            bridgeRef?.hapticsEnabled = config.sliderHaptics
                             reportStatus(context, "Active (Safe Mode reset)")
                             mainHandler.post { applyVisibility() }
                         }
@@ -109,6 +111,32 @@ object QsBentoHook {
                     }
                 }
             }
+        }
+    }
+
+    private var expandAnimator: android.animation.ValueAnimator? = null
+
+    private fun cancelExpandAnimator() {
+        expandAnimator?.cancel()
+        expandAnimator = null
+    }
+
+    private fun animateQsExpansionTo(target: Float) {
+        cancelExpandAnimator()
+        val start = lastQsExpansion.coerceIn(0f, 1f)
+        if (kotlin.math.abs(target - start) < 0.02f) {
+            lastQsExpansion = target
+            applyVisibility()
+            return
+        }
+        expandAnimator = android.animation.ValueAnimator.ofFloat(start, target).apply {
+            duration = 220L
+            interpolator = android.view.animation.DecelerateInterpolator(1.6f)
+            addUpdateListener {
+                lastQsExpansion = (it.animatedValue as Float).coerceIn(0f, 1f)
+                applyVisibility()
+            }
+            start()
         }
     }
 
@@ -185,6 +213,9 @@ object QsBentoHook {
                     runCatching {
                         val qsExp = (param.args.getOrNull(0) as? Float ?: 0f).coerceIn(0f, 1f)
                         val panelExp = (param.args.getOrNull(1) as? Float ?: qsExp).coerceIn(0f, 1f)
+                        if (kotlin.math.abs(qsExp - lastQsExpansion) > 0.01f) {
+                            cancelExpandAnimator()
+                        }
                         if (!loggedFirstExpansion && (qsExp > 0.05f || panelExp > 0.15f)) {
                             loggedFirstExpansion = true
                             XposedBridge.log("[AxionQsBento] setQsExpansion active (qs=$qsExp, panel=$panelExp, args=${param.args.size})")
@@ -209,18 +240,23 @@ object QsBentoHook {
                     runCatching {
                         val expanded = param.args.firstOrNull() as? Boolean ?: return
                         if (!expanded) {
+                            cancelExpandAnimator()
                             editModeBypass = false
                             lastQsExpansion = 0f
                             lastPanelExpansion = 0f
                             com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
+                            applyVisibility()
                         } else {
-                            if (lastQsExpansion < 0.9f) lastQsExpansion = 1f
                             mainHandler.post {
                                 bentoViewRef?.get()?.refreshAllStates()
                                 qqsBarRef?.get()?.refreshAll()
                             }
+                            if (lastQsExpansion < 0.9f) {
+                                animateQsExpansionTo(1f)
+                            } else {
+                                applyVisibility()
+                            }
                         }
-                        applyVisibility()
                     }
                 }
             })
@@ -233,6 +269,7 @@ object QsBentoHook {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val visible = param.args.firstOrNull() as? Boolean ?: return
                     if (!visible) {
+                        cancelExpandAnimator()
                         lastQsExpansion = 0f
                         lastPanelExpansion = 0f
                         com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
@@ -288,6 +325,7 @@ object QsBentoHook {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (param.thisObject?.javaClass != qsClass) return
                         runCatching {
+                            cancelExpandAnimator()
                             stopMediaTicker()
                             com.axionqs.bento.ui.SystemUiDialogs.dismissActive()
                             setStockMediaHidden(null, false)
@@ -580,6 +618,13 @@ object QsBentoHook {
         return null
     }
 
+    private fun bringToFrontIfNeeded(v: View) {
+        val p = v.parent as? ViewGroup ?: return
+        if (p.indexOfChild(v) != p.childCount - 1) {
+            v.bringToFront()
+        }
+    }
+
     private fun applyVisibility() {
         val bento = bentoViewRef?.get() ?: return
         val qqs = qqsBarRef?.get()
@@ -634,7 +679,7 @@ object QsBentoHook {
                         bento.refreshAllStates()
                     }
                 }
-                if (qsExp > 0.06f) bento.bringToFront()
+                if (qsExp > 0.06f) bringToFrontIfNeeded(bento)
                 bento.alpha = bentoAlpha
                 bento.translationY = (1f - bentoAlpha) * (-14f * d)
                 val bScale = 0.985f + 0.015f * bentoAlpha
@@ -661,7 +706,7 @@ object QsBentoHook {
                             qqs.refreshAll()
                         }
                     }
-                    if (qsExp <= 0.06f) qqs.bringToFront()
+                    if (qsExp <= 0.06f) bringToFrontIfNeeded(qqs)
                     qqs.alpha = qqsAlpha
                     qqs.translationY = (-12f * d) * qqsExit
                     val qScale = 1f - 0.025f * qqsExit

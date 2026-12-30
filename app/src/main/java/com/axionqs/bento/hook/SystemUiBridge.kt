@@ -81,13 +81,23 @@ class SystemUiBridge(
     private var graphScannedOnce = false
     private var lastMediaDebug = "uninitialized"
     @Volatile var lastDialogDebug: String = "none"
+    @Volatile private var sessionTorchPercent: Int = -1
+    @Volatile private var lastConfigTorchPercent: Int = 100
     var config: com.axionqs.bento.config.QsConfig = com.axionqs.bento.config.QsConfig()
+        set(value) {
+            if (value.torchIntensityPercent != lastConfigTorchPercent) {
+                lastConfigTorchPercent = value.torchIntensityPercent
+                sessionTorchPercent = -1
+            }
+            field = value
+        }
     var hapticsEnabled: Boolean = true
     var onTileStateChanged: ((String) -> Unit)? = null
     var diagnosticSummary: String = "Scanning..."
         private set
 
     init {
+        lastConfigTorchPercent = config.torchIntensityPercent
         SystemUiRegistry.appContext = context.applicationContext
         initTorch()
     }
@@ -189,7 +199,8 @@ class SystemUiBridge(
     private fun preferredTorchLevel(): Int {
         val max = torchMaxLevel.coerceAtLeast(1)
         if (max <= 1) return 1
-        return ((config.torchIntensityPercent.coerceIn(10, 100) / 100f) * max).roundToInt().coerceIn(1, max)
+        val pct = sessionTorchPercent.takeIf { it in 10..100 } ?: config.torchIntensityPercent.coerceIn(10, 100)
+        return ((pct / 100f) * max).roundToInt().coerceIn(1, max)
     }
 
     private fun setTorchLevel(level: Int): Boolean {
@@ -206,13 +217,14 @@ class SystemUiBridge(
                 m.invoke(c, false)
                 true
             }.getOrDefault(false)
-            if (!ctrlOk && id != null) {
-                return runCatching {
+            val ok = if (!ctrlOk && id != null) {
+                runCatching {
                     cameraManager?.setTorchMode(id, false)
                     true
                 }.getOrDefault(false)
-            }
-            return ctrlOk
+            } else ctrlOk
+            onTileStateChanged?.invoke("flashlight")
+            return ok
         }
         // Turning ON or changing strength level
         torchEnabled = true
@@ -234,13 +246,14 @@ class SystemUiBridge(
             m.invoke(c, true)
             true
         }.getOrDefault(false)
-        if (!ctrlOk && id != null) {
-            return runCatching {
+        val ok = if (!ctrlOk && id != null) {
+            runCatching {
                 cameraManager?.setTorchMode(id, true)
                 true
             }.getOrDefault(false)
-        }
-        return ctrlOk
+        } else ctrlOk
+        onTileStateChanged?.invoke("flashlight")
+        return ok
     }
 
     private fun showCustomTorchDialog() {
@@ -263,9 +276,9 @@ class SystemUiBridge(
             isCurrentlyOn = { isTorchCurrentlyOn() },
             onSetLevel = { lvl ->
                 setTorchLevel(lvl)
-                onTileStateChanged?.invoke("flashlight")
             },
             onSavePreferredPercent = { pct ->
+                sessionTorchPercent = pct.coerceIn(10, 100)
                 config = config.copy(torchIntensityPercent = pct)
             },
             hapticsEnabled = hapticsEnabled
@@ -640,10 +653,40 @@ class SystemUiBridge(
         }
     }
 
-    private fun buildSafeArgs(m: java.lang.reflect.Method, boolValue: Boolean = true): Array<Any?> {
+    private fun buildSafeArgs(m: java.lang.reflect.Method, firstBoolTrue: Boolean = false): Array<Any?> {
+        var boolIndex = 0
         return Array(m.parameterCount) { i ->
             when (m.parameterTypes[i]) {
-                Boolean::class.javaPrimitiveType, java.lang.Boolean::class.java -> boolValue
+                Boolean::class.javaPrimitiveType, java.lang.Boolean::class.java -> {
+                    val v = firstBoolTrue && boolIndex == 0
+                    boolIndex++
+                    v
+                }
+                Int::class.javaPrimitiveType, java.lang.Integer::class.java -> 0
+                Long::class.javaPrimitiveType, java.lang.Long::class.java -> 0L
+                Float::class.javaPrimitiveType, java.lang.Float::class.java -> 0f
+                Double::class.javaPrimitiveType, java.lang.Double::class.java -> 0.0
+                Short::class.javaPrimitiveType, java.lang.Short::class.java -> 0.toShort()
+                Byte::class.javaPrimitiveType, java.lang.Byte::class.java -> 0.toByte()
+                Char::class.javaPrimitiveType, java.lang.Character::class.java -> ' '
+                else -> null
+            }
+        }
+    }
+
+    /**
+     * InternetDialogManager.create(aboveStatusBar, canConfigMobileData, canConfigWifi, ...)
+     * wants the first 3 booleans TRUE and any trailing optional flags FALSE.
+     */
+    private fun buildInternetCreateArgs(m: java.lang.reflect.Method): Array<Any?> {
+        var boolIndex = 0
+        return Array(m.parameterCount) { i ->
+            when (m.parameterTypes[i]) {
+                Boolean::class.javaPrimitiveType, java.lang.Boolean::class.java -> {
+                    val v = boolIndex < 3
+                    boolIndex++
+                    v
+                }
                 Int::class.javaPrimitiveType, java.lang.Integer::class.java -> 0
                 Long::class.javaPrimitiveType, java.lang.Long::class.java -> 0L
                 Float::class.javaPrimitiveType, java.lang.Float::class.java -> 0f
@@ -668,7 +711,7 @@ class SystemUiBridge(
         for (m in showCandidates) {
             val ok = runCatching {
                 m.isAccessible = true
-                m.invoke(target, *buildSafeArgs(m, true))
+                m.invoke(target, *buildSafeArgs(m, firstBoolTrue = (m.parameterCount == 1)))
                 lastDialogDebug = "$label.${m.name}(x${m.parameterCount})"
                 true
             }.getOrDefault(false)
@@ -681,7 +724,7 @@ class SystemUiBridge(
         for (m in createCandidates) {
             val ok = runCatching {
                 m.isAccessible = true
-                val dlg = m.invoke(target, *buildSafeArgs(m, true)) as? android.app.Dialog ?: return@runCatching false
+                val dlg = m.invoke(target, *buildSafeArgs(m, firstBoolTrue = (m.parameterCount == 1))) as? android.app.Dialog ?: return@runCatching false
                 dlg.show()
                 lastDialogDebug = "$label.${m.name}().show"
                 true
@@ -702,7 +745,7 @@ class SystemUiBridge(
             for (m in methods) {
                 val ok = runCatching {
                     m.isAccessible = true
-                    m.invoke(mgr, *buildSafeArgs(m, true))
+                    m.invoke(mgr, *buildInternetCreateArgs(m))
                     lastDialogDebug = "inetMgr.create(x${m.parameterCount})"
                     true
                 }.getOrDefault(false)
@@ -731,7 +774,7 @@ class SystemUiBridge(
                             if (tryShowDialogOnObject(obj, "tile.${f.name}")) return@runCatching true
                             val cm = (obj.javaClass.methods + obj.javaClass.declaredMethods)
                                 .firstOrNull { it.name == "create" && it.parameterCount >= 3 }
-                            if (cm != null && runCatching { cm.isAccessible = true; cm.invoke(obj, *buildSafeArgs(cm, true)); true }.getOrDefault(false)) {
+                            if (cm != null && runCatching { cm.isAccessible = true; cm.invoke(obj, *buildInternetCreateArgs(cm)); true }.getOrDefault(false)) {
                                 lastDialogDebug = "tile.${f.name}.create"
                                 return@runCatching true
                             }

@@ -28,7 +28,7 @@ Next task:
   - `custom(com.google.android.gms/.nearby.sharing.SharingTileService)` (Quick Share)
 
 ## 3. Current Release State
-- **Latest release:** `v0.5.2-alpha` (`versionCode = 21`)
+- **Latest release:** `v0.5.3-alpha` (`versionCode = 22`)
 - **Repo:** `https://github.com/sidrenx/axion-qs-bento` (private, branch `main`)
 - **What's already shipped:**
   - `v0.1.0`–`v0.1.1`: Core LSPosed module (`QSFragmentCompose` `onCreateView`/`setQsExpansion`/`setExpanded` hooks), `CrashGuard` circuit breaker, `ConfigProvider` + `XSharedPreferences` dual config bridge.
@@ -47,6 +47,7 @@ Next task:
   - `v0.5.0`: Native split-shade hooks, combined Internet dialog, `QsHorizontalPager` portrait paging (`7×5` max / `<7×4` min), accidental touch guard, customizable Media Play/Pause button, smooth QQS↔QS cross-fade, full per-tile `TileStyle` editor.
   - `v0.5.1`: Exact 1:1 live tile preview in `TileEditorActivity` + SystemUI-matched M3 Expressive Torch Intensity dialog (`SystemUiDialogs.showTorchIntensityDialog`, Camera2 `turnOnTorchWithStrengthLevel`, `customTorchDialog`, `torchIntensityPercent`, live preview button).
   - `v0.5.2`: Hotfix — replaced `MATCH_PARENT` `tintOverlay` child inside `WRAP_CONTENT` `FrameLayout` with a `LayerDrawable` backdrop and switched `showTileStyleDialog()` to an explicit-height `Dialog` with a `weight = 1f` `ScrollView` + pinned Reset/Cancel/Apply footer so customization controls are always visible.
+  - `v0.5.3`: 15-item bug & glitch sweep — pager touch yielding for `RingerSliderView` & `WavySeekBar`, `ControlHolder` preserving `TileStyle` on `auto_brightness`/`volume_mute`, `bringToFrontIfNeeded()` avoiding 120Hz layout thrashing, animated `setExpanded(true)` + Safe Mode bridge sync, page-aware editor Up/Down move, `updateTopClearance()` syncing pager/dots padding, off-screen `WavySeekBar` pause + `kickWaveAnimation()`, Torch dialog fixes (live `TorchCallback` in preview, `sessionTorchPercent` persistence, single callback, `ACTION_CANCEL` split), targeted `buildInternetCreateArgs()`, widget `bgAlpha`+border parity across QQS/QS/Preview, `BentoQqsBarView.getDesiredBottomPx()` cache key/stale height fix, `SystemUiRegistry` dead ref pruning, `#C95035` preview pill parity, `QsHorizontalPager.setPages()` zero-width guard, and `P5` chip in editor.
 - **Planned next phases:**
   - Phase 2 (`v0.6.0-alpha`): Bluetooth Fast Pair `productImage` + L/R/Case battery + `2×2` multi-device pager, multi-session media carousel, `2×2` Stacked Tiles.
   - Phase 3 (`v0.7.0-alpha`): Cross-ROM `QsHostAdapter` (`ComposeQsHostAdapter`, `LegacyQsHostAdapter`, `SceneContainerHostAdapter`, optional overlay fallback).

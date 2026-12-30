@@ -880,8 +880,17 @@ class TileEditorActivity : Activity() {
 
     // ---- 4-Way Spatial Moving Helpers (▲ ▼ ◀ ▶) ----
 
+    private fun packedForNav(list: List<BentoItem>, idx: Int, cols: Int): com.axionqs.bento.config.PackedBentoGrid? {
+        return if (!editingQqs && config.qsHorizontalPaging) {
+            val pages = BentoGridPacker.packPaged(list, cols, config.qsRowsPerPage.coerceIn(3, 7))
+            pages.firstOrNull { pg -> pg.placements.any { it.index == idx } }
+        } else {
+            BentoGridPacker.pack(list, cols)
+        }
+    }
+
     private fun findUpTarget(list: List<BentoItem>, idx: Int, cols: Int): Int? {
-        val packed = BentoGridPacker.pack(list, cols)
+        val packed = packedForNav(list, idx, cols) ?: return null
         val cur = packed.placements.firstOrNull { it.index == idx } ?: return null
         val above = packed.placements.filter { it.row < cur.row }
         if (above.isEmpty()) return null
@@ -895,7 +904,7 @@ class TileEditorActivity : Activity() {
     }
 
     private fun findDownTarget(list: List<BentoItem>, idx: Int, cols: Int): Int? {
-        val packed = BentoGridPacker.pack(list, cols)
+        val packed = packedForNav(list, idx, cols) ?: return null
         val cur = packed.placements.firstOrNull { it.index == idx } ?: return null
         val below = packed.placements.filter { it.row > cur.row }
         if (below.isEmpty()) return null
@@ -1251,7 +1260,7 @@ class TileEditorActivity : Activity() {
         if (!editingQqs) {
             addTriChips(
                 "Preferred Page",
-                listOf("Auto" to -1, "P1" to 0, "P2" to 1, "P3" to 2, "P4" to 3),
+                listOf("Auto" to -1, "P1" to 0, "P2" to 1, "P3" to 2, "P4" to 3, "P5" to 4),
                 dPage
             ) { dPage = it }
         }
@@ -1397,7 +1406,8 @@ class TileEditorActivity : Activity() {
             val realView: View = when {
                 item.isMedia && item.colSpan >= 2 && item.rowSpan >= 2 -> MediaCardView(this).apply {
                     cornerRadiusPx = dpF(if (st.radiusDp >= 0) st.radiusDp else config.mediaRadius) * fit
-                    surfaceColor = if (st.inactiveBgHex.isNotEmpty()) pInactive else pal.mediaSurface
+                    val baseMedia = if (st.inactiveBgHex.isNotEmpty()) QsConfig.parseColorSafe(st.inactiveBgHex, pal.mediaSurface) else pal.mediaSurface
+                    surfaceColor = if (st.bgAlpha >= 0) QsConfig.applyAlpha(baseMedia, st.bgAlpha) else baseMedia
                     accentColor = pAccent
                     activeIconColor = pActiveIcon
                     mediaStyle = config.mediaStyle
@@ -1415,27 +1425,45 @@ class TileEditorActivity : Activity() {
                 }
                 item.isMedia -> CompactMediaView(this, item.colSpan, item.rowSpan).apply {
                     cornerRadiusPx = dpF(if (st.radiusDp >= 0) st.radiusDp else if (isSingle) config.tileRadius else config.mediaRadius) * fit
-                    surfaceColor = if (st.inactiveBgHex.isNotEmpty()) pInactive else pal.mediaSurface
+                    val baseMedia = if (st.inactiveBgHex.isNotEmpty()) QsConfig.parseColorSafe(st.inactiveBgHex, pal.mediaSurface) else pal.mediaSurface
+                    surfaceColor = if (st.bgAlpha >= 0) QsConfig.applyAlpha(baseMedia, st.bgAlpha) else baseMedia
                     this.primaryTextColor = pPrimary
                     updateMedia("Midnight Echoes", "Demo Track", true, null)
+                    if (pBorderW > 0) foreground = GradientDrawable().apply {
+                        setColor(Color.TRANSPARENT)
+                        cornerRadius = cornerRadiusPx
+                        setStroke(pBorderW, pBorderCol)
+                    }
                 }
                 item.isSlider -> VerticalSliderView(this, if (item.isVolume) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS).apply {
                     cornerRadiusPx = dpF(if (st.radiusDp >= 0) st.radiusDp else config.sliderRadius) * fit
                     sliderStyle = config.sliderStyle
-                    trackColor = if (st.inactiveBgHex.isNotEmpty()) pInactive else pal.sliderTrack
-                    fillColor = pAccent
+                    val baseTrack = if (st.inactiveBgHex.isNotEmpty()) QsConfig.parseColorSafe(st.inactiveBgHex, pal.sliderTrack) else pal.sliderTrack
+                    val baseFill = if (st.activeBgHex.isNotEmpty()) QsConfig.parseColorSafe(st.activeBgHex, pal.accent) else pal.accent
+                    trackColor = if (st.bgAlpha >= 0) QsConfig.applyAlpha(baseTrack, st.bgAlpha) else baseTrack
+                    fillColor = if (st.bgAlpha >= 0) QsConfig.applyAlpha(baseFill, st.bgAlpha) else baseFill
                     iconColorOnFill = pActiveIcon
                     iconColorOnTrack = pPrimary
                     iconSizePx = dpF(if (st.iconSizeDp > 0) st.iconSizeDp else config.sliderIconSize) * fit
                     progress = if (item.isVolume) 0.48f else 0.65f
+                    if (pBorderW > 0) foreground = GradientDrawable().apply {
+                        setColor(Color.TRANSPARENT)
+                        cornerRadius = cornerRadiusPx
+                        setStroke(pBorderW, pBorderCol)
+                    }
                 }
                 item.isRinger -> RingerSliderView(this).apply {
                     surfaceColor = pInactive
-                    activeColor = pAccent
+                    activeColor = pActiveBg
                     activeIconColor = pActiveIcon
                     inactiveIconColor = pPrimary
                     cornerRadiusPx = dpF(if (st.radiusDp >= 0) st.radiusDp else config.pillRadius) * fit
                     setModeImmediate(if (previewActive) 2 else 0)
+                    if (pBorderW > 0) foreground = GradientDrawable().apply {
+                        setColor(Color.TRANSPARENT)
+                        cornerRadius = cornerRadiusPx
+                        setStroke(pBorderW, pBorderCol)
+                    }
                 }
                 item.isAutoBrightness || item.isVolumeMute || isSingle -> {
                     val r = (dpF(if (st.radiusDp >= 0) st.radiusDp else config.tileRadius) * fit).coerceAtMost(minOf(pvW, pvH) / 2f)

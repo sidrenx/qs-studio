@@ -43,14 +43,17 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
         isDragging || (SystemClock.uptimeMillis() - lastDragEndMs) < windowMs
 
     fun setPages(pages: List<View>, initialPage: Int = 0) {
+        val prevPage = currentPage
         removeAllViews()
         pages.forEach { addView(it) }
         val target = if (pages.isEmpty()) 0 else initialPage.coerceIn(0, pages.lastIndex)
         currentPage = target
         scroller.abortAnimation()
-        scrollTo(target * width.coerceAtLeast(0), 0)
+        if (width > 0) {
+            scrollTo(target * width, 0)
+            if (target != prevPage) onPageChanged?.invoke(target)
+        }
         requestLayout()
-        onPageChanged?.invoke(target)
     }
 
     fun setCurrentPage(page: Int, smooth: Boolean = true) {
@@ -119,6 +122,30 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
         }
     }
 
+    private val tmpLoc = IntArray(2)
+    private var yieldToHorizChild = false
+
+    private fun isPointInView(v: View, rawX: Float, rawY: Float): Boolean {
+        if (v.visibility != View.VISIBLE || v.width <= 0 || v.height <= 0) return false
+        v.getLocationOnScreen(tmpLoc)
+        val x = tmpLoc[0]
+        val y = tmpLoc[1]
+        return rawX >= x && rawX <= x + v.width && rawY >= y && rawY <= y + v.height
+    }
+
+    private fun hasHorizontalControlAt(v: View, rawX: Float, rawY: Float): Boolean {
+        if (!isPointInView(v, rawX, rawY)) return false
+        if (v is RingerSliderView) return true
+        if (v is MediaCardView && v.isSeekBarAt(rawX, rawY)) return true
+        if (v is VerticalSliderView && v.width > v.height * 1.25f) return true
+        if (v is ViewGroup) {
+            for (i in v.childCount - 1 downTo 0) {
+                if (hasHorizontalControlAt(v.getChildAt(i), rawX, rawY)) return true
+            }
+        }
+        return false
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         if (childCount <= 1) return false
         when (ev.actionMasked) {
@@ -128,7 +155,9 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
                 lastX = ev.x
                 isDragging = false
                 rejectedVertical = false
-                if (!scroller.isFinished) {
+                val curChild = getChildAt(currentPage.coerceIn(0, childCount - 1))
+                yieldToHorizChild = curChild != null && hasHorizontalControlAt(curChild, ev.rawX, ev.rawY)
+                if (!scroller.isFinished && !yieldToHorizChild) {
                     scroller.abortAnimation()
                     isDragging = true
                     lastDragEndMs = SystemClock.uptimeMillis()
@@ -138,7 +167,7 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
             }
             MotionEvent.ACTION_MOVE -> {
                 if (isDragging) return true
-                if (rejectedVertical) return false
+                if (rejectedVertical || yieldToHorizChild) return false
                 val dx = ev.x - downX
                 val dy = ev.y - downY
                 val absDx = abs(dx)
@@ -157,6 +186,7 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 isDragging = false
                 rejectedVertical = false
+                yieldToHorizChild = false
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
         }

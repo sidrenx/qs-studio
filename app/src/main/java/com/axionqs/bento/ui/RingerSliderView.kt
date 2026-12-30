@@ -195,7 +195,7 @@ class RingerSliderView(context: Context) : View(context) {
                         parent?.requestDisallowInterceptTouchEvent(false)
                         return false
                     }
-                    if (dx > touchSlop * 1.15f && dx > dy * 1.25f) {
+                    if (dx > touchSlop * 0.85f && dx > dy * 1.15f) {
                         dragging = true
                         isUserDragging = true
                         animate().cancel()

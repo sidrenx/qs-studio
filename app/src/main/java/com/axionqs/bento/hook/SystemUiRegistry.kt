@@ -223,6 +223,9 @@ object SystemUiRegistry {
 
     private fun registerTile(tile: Any?) {
         tile ?: return
+        if (tiles.size > 40) {
+            tiles.entries.removeIf { it.value.get() == null }
+        }
         val spec = runCatching {
             val m = tile.javaClass.methods.firstOrNull { it.name == "getTileSpec" && it.parameterCount == 0 }
             m?.invoke(tile)?.toString()
@@ -323,6 +326,7 @@ object SystemUiRegistry {
     }
 
     fun summary(): String = buildString {
+        tiles.entries.removeIf { it.value.get() == null }
         append("Registry tiles: ${tiles.size}")
         if (tiles.isNotEmpty()) {
             append(" [${tiles.keys.sorted().take(24).joinToString(",")}]")

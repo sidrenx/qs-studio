@@ -562,7 +562,7 @@ class BentoPreviewView(context: Context) : View(context) {
                 val pillT = baseT + cfg.mediaPlayBtnOffsetY * s
                 val pillR = (cfg.mediaPlayBtnRadius * s).coerceAtMost(minOf(pillW, pillH) / 2f)
                 rect.set(pillL, pillT, pillL + pillW, pillT + pillH)
-                badgeBgPaint.color = Color.parseColor("#CE5238")
+                badgeBgPaint.color = Color.parseColor("#C95035")
                 canvas.drawRoundRect(rect, pillR, pillR, badgeBgPaint)
                 if (cfg.mediaPlayBtnBorderWidth > 0) {
                     val bCol = QsConfig.parseColorSafe(cfg.mediaPlayBtnBorderColor, Color.WHITE)
