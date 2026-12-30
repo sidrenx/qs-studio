@@ -520,6 +520,8 @@ class MainActivity : Activity() {
                                 qsHorizontalPaging = config.qsHorizontalPaging,
                                 accidentalTouchGuard = config.accidentalTouchGuard,
                                 landscapeSplitShade = config.landscapeSplitShade,
+                                customTorchDialog = config.customTorchDialog,
+                                torchIntensityPercent = config.torchIntensityPercent,
                                 sliderHaptics = config.sliderHaptics,
                                 qsLayoutJson = config.qsLayoutJson,
                                 qqsLayoutJson = config.qqsLayoutJson
@@ -827,6 +829,23 @@ class MainActivity : Activity() {
             addSlider(card, "QQS Top Padding", config.qqsTopPadding, 24, 96, "dp") {
                 applyConfig(config.copy(qqsTopPadding = it))
             }
+        }
+
+        addSection("Torch & Popups") { card ->
+            addSwitch(
+                card,
+                "System-Matched Torch Intensity Dialog",
+                "Uses PixelOS 17 M3 Expressive slider dialog (long-press Torch tile or tap Torch pill body)",
+                config.customTorchDialog
+            ) {
+                applyConfig(config.copy(customTorchDialog = it), immediateSave = true)
+            }
+            addSlider(card, "Default Torch Brightness", config.torchIntensityPercent, 10, 100, "%") {
+                applyConfig(config.copy(torchIntensityPercent = it))
+            }
+            card.addView(makeChipButton("Preview Torch Dialog (Live)", t.accent, t.accentInk) {
+                previewTorchDialog()
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply { topMargin = dp(8) })
         }
 
         addSection("Safety & Diagnostics") { card ->
@@ -1174,6 +1193,60 @@ class MainActivity : Activity() {
                 ConfigStore.saveConfig(this, config, notifySystemUi = true, syncCommit = true)
                 prefs.edit().putLong("last_synced_version_code", currentVer).apply()
             }
+        }
+    }
+
+    private fun previewTorchDialog() {
+        runCatching {
+            val cm = getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
+            var camId: String? = null
+            var maxLvl = 1
+            if (cm != null) {
+                for (id in cm.cameraIdList) {
+                    val chars = cm.getCameraCharacteristics(id)
+                    val hasFlash = chars.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                    val facing = chars.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING)
+                    if (hasFlash && facing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK) {
+                        camId = id
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            maxLvl = runCatching {
+                                chars.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                            }.getOrDefault(1)
+                        }
+                        break
+                    }
+                }
+            }
+            val safeMax = maxLvl.coerceAtLeast(1)
+            val initLvl = ((config.torchIntensityPercent.coerceIn(10, 100) / 100f) * safeMax).roundToInt().coerceIn(1, safeMax)
+            var localOn = false
+            SystemUiDialogs.showTorchIntensityDialog(
+                context = this,
+                palette = config.resolvePalette(this),
+                maxLevel = safeMax,
+                initialLevel = initLvl,
+                isCurrentlyOn = { localOn },
+                onSetLevel = { lvl ->
+                    val id = camId ?: return@showTorchIntensityDialog
+                    if (lvl <= 0) {
+                        localOn = false
+                        runCatching { cm?.setTorchMode(id, false) }
+                    } else {
+                        localOn = true
+                        val ok = if (safeMax > 1 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            runCatching { cm?.turnOnTorchWithStrengthLevel(id, lvl); true }.getOrDefault(false)
+                        } else false
+                        if (!ok) runCatching { cm?.setTorchMode(id, true) }
+                    }
+                },
+                onSavePreferredPercent = { pct ->
+                    applyConfig(config.copy(torchIntensityPercent = pct), immediateSave = true)
+                },
+                hapticsEnabled = config.sliderHaptics,
+                useActivityWindow = true
+            )
+        }.onFailure {
+            toast("Unable to open Torch dialog: ${it.message}")
         }
     }
 

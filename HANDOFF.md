@@ -28,7 +28,7 @@ Next task:
   - `custom(com.google.android.gms/.nearby.sharing.SharingTileService)` (Quick Share)
 
 ## 3. Current Release State
-- **Latest release:** `v0.5.0-alpha` (`versionCode = 19`)
+- **Latest release:** `v0.5.1-alpha` (`versionCode = 20`)
 - **Repo:** `https://github.com/sidrenx/axion-qs-bento` (private, branch `main`)
 - **What's already shipped:**
   - `v0.1.0`–`v0.1.1`: Core LSPosed module (`QSFragmentCompose` `onCreateView`/`setQsExpansion`/`setExpanded` hooks), `CrashGuard` circuit breaker, `ConfigProvider` + `XSharedPreferences` dual config bridge.
@@ -44,14 +44,10 @@ Next task:
   - `v0.4.2` (`commit 29863a4`): Landscape column system, unified Dark/Light `QsPalette`, `transparencyIntensity` (0–100%), and tabbed `MainActivity` redesign with `Port`/`Land` preview.
   - `v0.4.3`: Hotfix from real-device screenshots (Short QS portrait width check, removed 1dp tile/pill borders, unlocked `BentoGridPacker` columns `3..10`, square landscape `1×1` circles).
   - `v0.4.4`: Landscape split-shade initial layout & native dialog pruning (`InternetDialogDelegate`, `FlashlightDialogDelegate`), `effectivePanelAlpha()` fix, overloaded `invokeTileClick()`.
-  - `v0.5.0`:
-    - **Native Android Split-Shade:** hooks `config_use_split_notification_shade`, `SplitShadeStateControllerImpl`, and `LargeScreenUtils.shouldUseSplitNotificationShade` (landscape-only) so real PixelOS notifications sit on the right half; detects `alreadySplitBySystem` to avoid double-halving; adds **Restart SystemUI (Apply Split-Shade)** button.
-    - **Native Combined Internet & Torch Dialogs:** Wi-Fi/Internet/Cell all open native full Internet dialog (`canConfigMobileData = true, canConfigWifi = true`) with `InternetDialogDelegateLegacy` / `InternetDetailsViewModel` / `InternetTileUserActionInteractor` support and `buildSafeArgs()` primitive safety; Torch delegates strictly to native flashlight dialog/interactor and logs `torchMaxLevel` + `lastDialogDebug` in Diagnostics.
-    - **Horizontal Paged Portrait Full QS (`QsHorizontalPager.kt`):** default 7×4 screenshot-matched Page 1 layout with smooth snapping horizontal swipe + dot indicator (no vertical scroll when paging ON); supports max `7×5`, min `<7×4` (`qsRowsPerPage` `3..7`, `columns` `4..5`).
-    - **Accidental Touch Guard:** axis-locked sliders (`VerticalSliderView`, `RingerSliderView`, `WavySeekBar`), disabled accidental tap-to-jump on slider body, and post-open / post-swipe tap guard.
-    - **Customizable Media Play/Pause Button:** sleeker `34×28dp` / `16dp` icon default + full settings for icon size, width, height, radius, border width/opacity/color, position (`0..5`), and X/Y offsets.
-    - **Smooth QQS ↔ QS Cross-Fade:** overlapping smoothstep glide/scale + pre-warming + transient `LAYER_TYPE_HARDWARE`.
-    - **Full Per-Tile Customization (`TileStyle`):** label, visibility, subtitle, radius, icon/badge/text sizes, active/inactive colors, opacity, border width/color, and preferred page editable per tile in `TileEditorActivity` and previewed across `BentoQsView`, `BentoQqsBarView`, and `BentoPreviewView`.
+  - `v0.5.0`: Native split-shade hooks, combined Internet dialog, `QsHorizontalPager` portrait paging (`7×5` max / `<7×4` min), accidental touch guard, customizable Media Play/Pause button, smooth QQS↔QS cross-fade, full per-tile `TileStyle` editor.
+  - `v0.5.1`:
+    - **Exact 1:1 Pinned Live Tile Preview in `TileEditorActivity`:** renders the actual tile/widget at real QS DP proportions over the live translucent palette backdrop with `ON`/`OFF` state toggle, live hex color swatches & validation (`✓` / `!` / `auto`), dimmed N/A labels for fields that don't affect the current tile shape, and real-time hint notes.
+    - **SystemUI-Matched Torch Intensity Dialog (`SystemUiDialogs.showTorchIntensityDialog`):** M3 Expressive segmented horizontal capsule slider with curve-aware thumb, hardware step dots, per-step haptic ticks, dynamic glow halo, `Turn off/on` + `Done` pills, API 31+ blur behind, real Camera2 `turnOnTorchWithStrengthLevel` (API 33+), honest fallback when `maxLevel <= 1`, saved preferred brightness (`torchIntensityPercent`), toggle (`customTorchDialog`), and live **Preview Torch Dialog** button in `MainActivity`.
 - **Planned next phases:**
   - Phase 2 (`v0.6.0-alpha`): Bluetooth Fast Pair `productImage` + L/R/Case battery + `2×2` multi-device pager, multi-session media carousel, `2×2` Stacked Tiles.
   - Phase 3 (`v0.7.0-alpha`): Cross-ROM `QsHostAdapter` (`ComposeQsHostAdapter`, `LegacyQsHostAdapter`, `SceneContainerHostAdapter`, optional overlay fallback).

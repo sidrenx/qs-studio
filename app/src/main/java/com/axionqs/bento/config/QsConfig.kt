@@ -100,6 +100,10 @@ data class QsConfig(
     val tileShowLabel: Boolean = false,
     val tileBgAlpha: Int = 215,         // 0..255
 
+    // Torch Intensity Dialog (SystemUI-matched)
+    val customTorchDialog: Boolean = true,  // true = use our PixelOS-matched Torch intensity dialog (fallback always enabled)
+    val torchIntensityPercent: Int = 65,    // 10..100% preferred brightness when turning Torch ON
+
     // Colors
     val useMonetAccent: Boolean = false,
     val useAxionGlassTint: Boolean = false, // Axion 2.8 lStar 6/98 @ 52% glass tint (accent2 fallback when blur off)
@@ -204,6 +208,9 @@ data class QsConfig(
         put("tileIconSize", tileIconSize)
         put("tileShowLabel", tileShowLabel)
         put("tileBgAlpha", tileBgAlpha)
+
+        put("customTorchDialog", customTorchDialog)
+        put("torchIntensityPercent", torchIntensityPercent)
 
         put("useMonetAccent", useMonetAccent)
         put("useAxionGlassTint", useAxionGlassTint)
@@ -363,6 +370,9 @@ data class QsConfig(
                     tileIconSize = j.optInt("tileIconSize", d.tileIconSize).coerceIn(14, 34),
                     tileShowLabel = j.optBoolean("tileShowLabel", d.tileShowLabel),
                     tileBgAlpha = j.optInt("tileBgAlpha", d.tileBgAlpha).coerceIn(40, 255),
+
+                    customTorchDialog = j.optBoolean("customTorchDialog", d.customTorchDialog),
+                    torchIntensityPercent = j.optInt("torchIntensityPercent", d.torchIntensityPercent).coerceIn(10, 100),
 
                     useMonetAccent = j.optBoolean("useMonetAccent", d.useMonetAccent),
                     useAxionGlassTint = j.optBoolean("useAxionGlassTint", d.useAxionGlassTint),

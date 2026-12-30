@@ -79,6 +79,7 @@ object QsBentoHook {
                         // blindly trusting arbitrary broadcast extras from third-party apps.
                         config = ConfigStore.loadInSystemUi(context)
                         sessionBypass = config.forceBypass
+                        bridgeRef?.config = config
                         bridgeRef?.hapticsEnabled = config.sliderHaptics
                         mainHandler.post {
                             applyContainerLayoutForOrientation()
@@ -375,7 +376,8 @@ object QsBentoHook {
 
         bridgeRef?.destroy()
         val bridge = SystemUiBridge(ctx, fragment).apply {
-            hapticsEnabled = config.sliderHaptics
+            config = this@QsBentoHook.config
+            hapticsEnabled = this@QsBentoHook.config.sliderHaptics
             onTileStateChanged = { spec ->
                 mainHandler.post {
                     bentoViewRef?.get()?.refreshTilePublic(spec)

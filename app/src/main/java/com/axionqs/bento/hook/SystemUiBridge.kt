@@ -73,6 +73,7 @@ class SystemUiBridge(
     private var torchCallback: CameraManager.TorchCallback? = null
     @Volatile var torchMaxLevel: Int = 1
         private set
+    @Volatile private var torchCurrentLevel: Int = 0
     private var lastNonZeroVolume = 5
 
     private val discoveredTiles = HashMap<String, java.lang.ref.WeakReference<Any>>()
@@ -80,6 +81,7 @@ class SystemUiBridge(
     private var graphScannedOnce = false
     private var lastMediaDebug = "uninitialized"
     @Volatile var lastDialogDebug: String = "none"
+    var config: com.axionqs.bento.config.QsConfig = com.axionqs.bento.config.QsConfig()
     var hapticsEnabled: Boolean = true
     var onTileStateChanged: ((String) -> Unit)? = null
     var diagnosticSummary: String = "Scanning..."
@@ -159,15 +161,115 @@ class SystemUiBridge(
                 override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
                     if (cameraId == torchCameraId || torchCameraId == null) {
                         torchEnabled = enabled
+                        if (!enabled) {
+                            torchCurrentLevel = 0
+                        } else if (torchCurrentLevel <= 0) {
+                            torchCurrentLevel = preferredTorchLevel()
+                        }
                     }
                 }
                 override fun onTorchModeUnavailable(cameraId: String) {
-                    if (cameraId == torchCameraId) torchEnabled = false
+                    if (cameraId == torchCameraId) {
+                        torchEnabled = false
+                        torchCurrentLevel = 0
+                    }
+                }
+                override fun onTorchStrengthLevelChanged(cameraId: String, newStrengthLevel: Int) {
+                    if (cameraId == torchCameraId || torchCameraId == null) {
+                        torchCurrentLevel = newStrengthLevel
+                        if (newStrengthLevel > 0) torchEnabled = true
+                    }
                 }
             }
             torchCallback = cb
             cm.registerTorchCallback(cb, mainHandler)
         }
+    }
+
+    private fun preferredTorchLevel(): Int {
+        val max = torchMaxLevel.coerceAtLeast(1)
+        if (max <= 1) return 1
+        return ((config.torchIntensityPercent.coerceIn(10, 100) / 100f) * max).roundToInt().coerceIn(1, max)
+    }
+
+    private fun setTorchLevel(level: Int): Boolean {
+        val safeMax = torchMaxLevel.coerceAtLeast(1)
+        val clamped = level.coerceIn(0, safeMax)
+        val id = torchCameraId
+        if (clamped == 0) {
+            torchEnabled = false
+            torchCurrentLevel = 0
+            val ctrlOk = runCatching {
+                val c = SystemUiRegistry.flashlightControllerRef?.get() ?: return@runCatching false
+                val m = c.javaClass.methods.firstOrNull { it.name == "setFlashlight" && it.parameterCount == 1 }
+                    ?: return@runCatching false
+                m.invoke(c, false)
+                true
+            }.getOrDefault(false)
+            if (!ctrlOk && id != null) {
+                return runCatching {
+                    cameraManager?.setTorchMode(id, false)
+                    true
+                }.getOrDefault(false)
+            }
+            return ctrlOk
+        }
+        // Turning ON or changing strength level
+        torchEnabled = true
+        torchCurrentLevel = clamped
+        if (id != null && safeMax > 1 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val strengthOk = runCatching {
+                cameraManager?.turnOnTorchWithStrengthLevel(id, clamped)
+                true
+            }.getOrDefault(false)
+            if (strengthOk) {
+                onTileStateChanged?.invoke("flashlight")
+                return true
+            }
+        }
+        val ctrlOk = runCatching {
+            val c = SystemUiRegistry.flashlightControllerRef?.get() ?: return@runCatching false
+            val m = c.javaClass.methods.firstOrNull { it.name == "setFlashlight" && it.parameterCount == 1 }
+                ?: return@runCatching false
+            m.invoke(c, true)
+            true
+        }.getOrDefault(false)
+        if (!ctrlOk && id != null) {
+            return runCatching {
+                cameraManager?.setTorchMode(id, true)
+                true
+            }.getOrDefault(false)
+        }
+        return ctrlOk
+    }
+
+    private fun showCustomTorchDialog() {
+        val pal = config.resolvePalette(context)
+        val liveMax = torchMaxLevel.coerceAtLeast(1)
+        val initLvl = if (isTorchCurrentlyOn()) {
+            val curFromHw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && torchCameraId != null) {
+                runCatching { cameraManager?.getTorchStrengthLevel(torchCameraId!!) ?: 0 }.getOrDefault(0)
+            } else 0
+            (if (curFromHw > 0) curFromHw else torchCurrentLevel.takeIf { it > 0 } ?: preferredTorchLevel()).coerceIn(1, liveMax)
+        } else {
+            preferredTorchLevel()
+        }
+        lastDialogDebug = "flash->customDialog(maxLvl=$liveMax,init=$initLvl)"
+        com.axionqs.bento.ui.SystemUiDialogs.showTorchIntensityDialog(
+            context = context,
+            palette = pal,
+            maxLevel = liveMax,
+            initialLevel = initLvl,
+            isCurrentlyOn = { isTorchCurrentlyOn() },
+            onSetLevel = { lvl ->
+                setTorchLevel(lvl)
+                onTileStateChanged?.invoke("flashlight")
+            },
+            onSavePreferredPercent = { pct ->
+                config = config.copy(torchIntensityPercent = pct)
+            },
+            hapticsEnabled = hapticsEnabled
+        )
     }
 
     private fun isTorchCurrentlyOn(): Boolean {
@@ -529,8 +631,8 @@ class SystemUiBridge(
             }
 
             "flashlight", "torch" -> {
-                if (!openSystemFlashlightDialog(spec)) {
-                    clickTile(spec)
+                if (config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
+                    showCustomTorchDialog()
                 }
             }
 
@@ -716,31 +818,11 @@ class SystemUiBridge(
 
     fun clickTile(spec: String) {
         val s = spec.lowercase()
-        // Flashlight: deterministic direct ON <-> OFF toggle using authoritative live state
-        // (avoids PixelOS/A17 tile dialog or stale cached state leaving torch stuck ON)
+        // Flashlight: deterministic direct ON <-> OFF toggle respecting preferred intensity level
         if (s == "flashlight" || s == "torch") {
             val targetOn = !isTorchCurrentlyOn()
-            val ctrlOk = runCatching {
-                val c = SystemUiRegistry.flashlightControllerRef?.get() ?: return@runCatching false
-                val m = c.javaClass.methods.firstOrNull { it.name == "setFlashlight" && it.parameterCount == 1 }
-                    ?: return@runCatching false
-                m.invoke(c, targetOn)
-                torchEnabled = targetOn
-                true
-            }.getOrDefault(false)
-            if (!ctrlOk) {
-                val id = torchCameraId
-                val camOk = if (id != null) {
-                    runCatching {
-                        cameraManager?.setTorchMode(id, targetOn)
-                        torchEnabled = targetOn
-                        true
-                    }.getOrDefault(false)
-                } else false
-                if (!camOk) {
-                    invokeTileClick(spec, "click")
-                }
-            }
+            val ok = setTorchLevel(if (targetOn) preferredTorchLevel() else 0)
+            if (!ok) invokeTileClick(spec, "click")
             return
         }
 
@@ -851,7 +933,10 @@ class SystemUiBridge(
             return
         }
         if (s == "flashlight" || s == "torch") {
-            if (openSystemFlashlightDialog(spec)) return
+            if (config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
+                showCustomTorchDialog()
+            }
+            return
         }
         // Try native QSTile longClick (opens built-in popup dialogs like Modes, custom tile prefs!)
         if (invokeTileClick(spec, "longClick")) return
