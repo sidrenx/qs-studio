@@ -22,13 +22,16 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import com.axionqs.bento.BuildConfig
 import com.axionqs.bento.config.ConfigStore
 import com.axionqs.bento.config.QsConfig
+import com.axionqs.bento.update.AppUpdater
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,6 +75,9 @@ class MainActivity : Activity() {
     private var previewLandscape = false
     private var lastIsDark = true
     private var lastIsLandscape = false
+    private var pendingUpdateInfo: AppUpdater.UpdateInfo? = null
+    private var updatePromptShown = false
+    private var checkingUpdate = false
 
     private val saveHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var pendingSaveRunnable: Runnable? = null
@@ -121,7 +127,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         config = ConfigStore.loadConfig(this)
         syncConfigIfAppUpdated()
+        AppUpdater.cleanupStaleApk(this)
         buildShell()
+        if (AppUpdater.shouldAutoCheckNow(this)) {
+            runUpdateCheck(manual = false)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -457,6 +467,35 @@ class MainActivity : Activity() {
     // ---- TAB 0: HOME ----
     private fun buildHomeTab() {
         val t = ui()
+        pendingUpdateInfo?.let { info ->
+            addSection("Update Available · ${info.tagName}") { card ->
+                val sz = AppUpdater.formatBytes(info.sizeBytes)
+                addLabel(
+                    card,
+                    "New version ready: v${BuildConfig.VERSION_NAME} → ${info.tagName}" + if (sz.isNotEmpty()) " ($sz)" else "",
+                    t,
+                    isSubtitle = true
+                )
+                val btnRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, dp(8), 0, 0)
+                }
+                btnRow.addView(
+                    makeChipButton("Download & Install", t.accent, t.accentInk) {
+                        showUpdateDialog(info)
+                    },
+                    LinearLayout.LayoutParams(0, dp(36), 1.4f).apply { marginEnd = dp(6) }
+                )
+                btnRow.addView(
+                    makeChipButton("Later", t.bgElevated, t.textPrimary) {
+                        pendingUpdateInfo = null
+                        rebuildControls()
+                    },
+                    LinearLayout.LayoutParams(0, dp(36), 0.6f)
+                )
+                card.addView(btnRow)
+            }
+        }
         addSection("Quick Controls") { card ->
             addSwitch(card, "Enable Bento QS Panel", "Replace expanded QS with Axion Bento grid", config.enabled) {
                 applyConfig(config.copy(enabled = it), immediateSave = true)
@@ -875,6 +914,56 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply { topMargin = dp(8) })
         }
 
+        addSection("App Updates (GitHub Releases)") { card ->
+            val tokenSet = AppUpdater.getToken(this).isNotEmpty()
+            addLabel(
+                card,
+                "Installed: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) · " +
+                    if (tokenSet) "Token saved" else "Public / Zero-setup",
+                t,
+                isSubtitle = true
+            )
+            addSwitch(
+                card,
+                "Auto-Check on App Open",
+                "Silently checks GitHub Releases every 6 hours (no server needed)",
+                AppUpdater.isAutoCheckEnabled(this)
+            ) {
+                AppUpdater.setAutoCheckEnabled(this, it)
+            }
+            val uRow1 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(8), 0, 0)
+            }
+            uRow1.addView(
+                makeChipButton(
+                    if (checkingUpdate) "Checking…" else "Check for Updates",
+                    t.accent,
+                    t.accentInk
+                ) {
+                    runUpdateCheck(manual = true)
+                },
+                LinearLayout.LayoutParams(0, dp(36), 1.3f).apply { marginEnd = dp(6) }
+            )
+            uRow1.addView(
+                makeChipButton("Releases", t.bgElevated, t.textPrimary) {
+                    openReleasesInBrowser(AppUpdater.RELEASES_PAGE_URL)
+                },
+                LinearLayout.LayoutParams(0, dp(36), 0.7f)
+            )
+            card.addView(uRow1)
+            card.addView(
+                makeChipButton(
+                    if (tokenSet) "GitHub Token (Private Repo · Configured)" else "GitHub Token (Optional · Private Repo)",
+                    t.bgElevated,
+                    t.textPrimary
+                ) {
+                    showPrivateRepoTokenDialog()
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(34)).apply { topMargin = dp(8) }
+            )
+        }
+
         addSection("Backup & System") { card ->
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(makeChipButton("Export JSON", t.bgElevated, t.textPrimary) {
@@ -1268,6 +1357,237 @@ class MainActivity : Activity() {
             )
         }.onFailure {
             toast("Unable to open Torch dialog: ${it.message}")
+        }
+    }
+
+    private fun runUpdateCheck(manual: Boolean) {
+        if (checkingUpdate) return
+        checkingUpdate = true
+        if (manual && activeTab == 3) rebuildControls()
+        AppUpdater.checkForUpdate(this, isManual = manual) { result ->
+            checkingUpdate = false
+            if (isFinishing || isDestroyed) return@checkForUpdate
+            when (result) {
+                is AppUpdater.CheckResult.UpdateAvailable -> {
+                    pendingUpdateInfo = result.info
+                    if (activeTab == 0 || activeTab == 3) rebuildControls()
+                    if (manual || !updatePromptShown) {
+                        updatePromptShown = true
+                        showUpdateDialog(result.info)
+                    }
+                }
+                is AppUpdater.CheckResult.UpToDate -> {
+                    pendingUpdateInfo = null
+                    if (manual) {
+                        rebuildControls()
+                        val latestNote = result.latestTag?.let { " (latest: $it)" }.orEmpty()
+                        toast("You're up to date: v${result.currentVersion}$latestNote")
+                    }
+                }
+                is AppUpdater.CheckResult.AuthRequired -> {
+                    if (manual) {
+                        rebuildControls()
+                        val msg = if (result.hasToken) {
+                            "GitHub returned HTTP ${result.httpCode}. Your saved token may be expired or missing Contents/Metadata read access for ${AppUpdater.REPO_OWNER}/${AppUpdater.REPO_NAME}."
+                        } else {
+                            "Repository ${AppUpdater.REPO_OWNER}/${AppUpdater.REPO_NAME} is private (HTTP ${result.httpCode}).\n\n" +
+                                "• Make the repo Public on GitHub for 100% zero-setup automatic updates, OR\n" +
+                                "• Save a read-only fine-grained GitHub token locally on this device."
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("GitHub Access Required")
+                            .setMessage(msg)
+                            .setPositiveButton("Set Token") { _, _ -> showPrivateRepoTokenDialog() }
+                            .setNeutralButton("Open Releases") { _, _ -> openReleasesInBrowser(AppUpdater.RELEASES_PAGE_URL) }
+                            .setNegativeButton("Close", null)
+                            .show()
+                    }
+                }
+                is AppUpdater.CheckResult.Error -> {
+                    if (manual) {
+                        rebuildControls()
+                        toast("Update check failed: ${result.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showUpdateDialog(info: AppUpdater.UpdateInfo) {
+        val t = ui()
+        val bodyCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+        val sz = AppUpdater.formatBytes(info.sizeBytes)
+        val metaTv = TextView(this).apply {
+            text = "v${BuildConfig.VERSION_NAME} → ${info.tagName}" + (if (sz.isNotEmpty()) "  ·  $sz" else "") +
+                (if (!info.sha256Hex.isNullOrBlank()) "\nSHA-256 verified automatically" else "")
+            setTextColor(t.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, 0, 0, dp(10))
+        }
+        bodyCol.addView(metaTv)
+
+        val notesScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(180))
+        }
+        val notesTv = TextView(this).apply {
+            text = info.notes.ifBlank { "New release available on GitHub." }
+            setTextColor(t.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setLineSpacing(dpF(2), 1.05f)
+        }
+        notesScroll.addView(notesTv)
+        bodyCol.addView(notesScroll)
+
+        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12)
+            }
+        }
+        val progressTv = TextView(this).apply {
+            visibility = View.GONE
+            setTextColor(t.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, dp(4), 0, 0)
+        }
+        bodyCol.addView(progressBar)
+        bodyCol.addView(progressTv)
+
+        var readyToInstall = false
+        var downloading = false
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Update Available: ${info.title}")
+            .setView(bodyCol)
+            .setPositiveButton("Download & Install", null)
+            .setNeutralButton("Skip Version") { _, _ ->
+                AppUpdater.setSkippedTag(this, info.tagName)
+                pendingUpdateInfo = null
+                if (activeTab == 0) rebuildControls()
+                toast("Skipped ${info.tagName}")
+            }
+            .setNegativeButton("Later", null)
+            .create()
+
+        dialog.setOnShowListener {
+            val posBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            val neuBtn = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+            posBtn.setOnClickListener {
+                if (readyToInstall) {
+                    val launched = AppUpdater.launchInstaller(this)
+                    if (!launched) {
+                        toast("Allow 'Install unknown apps' then tap Install Now")
+                    }
+                    return@setOnClickListener
+                }
+                if (downloading) return@setOnClickListener
+                downloading = true
+                posBtn.isEnabled = false
+                posBtn.text = "Downloading…"
+                neuBtn.isEnabled = false
+                progressBar.visibility = View.VISIBLE
+                progressTv.visibility = View.VISIBLE
+                progressBar.isIndeterminate = info.sizeBytes <= 0L
+                progressTv.text = "Connecting to GitHub…"
+
+                AppUpdater.downloadUpdate(
+                    context = this,
+                    info = info,
+                    onProgress = { got, total ->
+                        if (isFinishing || isDestroyed || !dialog.isShowing) return@downloadUpdate
+                        if (total > 0L) {
+                            val pct = ((got * 100L) / total).toInt().coerceIn(0, 100)
+                            progressBar.isIndeterminate = false
+                            progressBar.progress = pct
+                            progressTv.text = "Downloading… $pct%  (${AppUpdater.formatBytes(got)} / ${AppUpdater.formatBytes(total)})"
+                        } else {
+                            progressBar.isIndeterminate = true
+                            progressTv.text = "Downloading… ${AppUpdater.formatBytes(got)}"
+                        }
+                    },
+                    onComplete = { res ->
+                        downloading = false
+                        if (isFinishing || isDestroyed) return@downloadUpdate
+                        when (res) {
+                            is AppUpdater.DownloadResult.Ready -> {
+                                readyToInstall = true
+                                progressBar.isIndeterminate = false
+                                progressBar.progress = 100
+                                progressTv.text = if (!info.sha256Hex.isNullOrBlank()) {
+                                    "Download complete · SHA-256 verified"
+                                } else {
+                                    "Download complete · Ready to install"
+                                }
+                                posBtn.isEnabled = true
+                                posBtn.text = "Install Now"
+                                val launched = AppUpdater.launchInstaller(this)
+                                if (!launched) {
+                                    toast("Enable 'Install unknown apps', then return and tap Install Now")
+                                }
+                            }
+                            is AppUpdater.DownloadResult.Error -> {
+                                progressBar.isIndeterminate = false
+                                progressTv.text = "Error: ${res.message}"
+                                posBtn.isEnabled = true
+                                posBtn.text = "Retry"
+                                neuBtn.isEnabled = true
+                                toast("Download failed: ${res.message}")
+                            }
+                        }
+                    }
+                )
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showPrivateRepoTokenDialog() {
+        val current = AppUpdater.getToken(this)
+        val input = EditText(this).apply {
+            hint = "github_pat_... (read-only Contents/Metadata)"
+            setText(current)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+            addView(TextView(this@MainActivity).apply {
+                text = "Only needed if ${AppUpdater.REPO_OWNER}/${AppUpdater.REPO_NAME} is private. Stored locally on this device and sent only to api.github.com."
+                setTextColor(ui().textSecondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(0, 0, 0, dp(8))
+            })
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("GitHub Token (Optional)")
+            .setView(wrap)
+            .setPositiveButton("Save") { _, _ ->
+                AppUpdater.setToken(this, input.text?.toString().orEmpty())
+                AppUpdater.clearSkippedTag(this)
+                if (activeTab == 3) rebuildControls()
+                toast(if (AppUpdater.getToken(this).isNotEmpty()) "Token saved locally" else "Token cleared")
+            }
+            .setNeutralButton("Clear") { _, _ ->
+                AppUpdater.setToken(this, "")
+                if (activeTab == 3) rebuildControls()
+                toast("Token cleared")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun openReleasesInBrowser(url: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        }.onFailure {
+            toast("Unable to open browser: ${it.message}")
         }
     }
 

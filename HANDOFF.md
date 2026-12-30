@@ -28,7 +28,7 @@ Next task:
   - `custom(com.google.android.gms/.nearby.sharing.SharingTileService)` (Quick Share)
 
 ## 3. Current Release State
-- **Latest release:** `v0.6.4-alpha` (`versionCode = 27`)
+- **Latest release:** `v0.6.5-alpha` (`versionCode = 28`)
 - **Repo:** `https://github.com/sidrenx/axion-qs-bento` (private, branch `main`)
 - **What's already shipped:**
   - `v0.1.0`–`v0.1.1`: Core LSPosed module (`QSFragmentCompose` `onCreateView`/`setQsExpansion`/`setExpanded` hooks), `CrashGuard` circuit breaker, `ConfigProvider` + `XSharedPreferences` dual config bridge.
@@ -53,6 +53,7 @@ Next task:
   - `v0.6.2`: **Lockscreen Security Gating + Android 17 Drag-to-Resize Handles + Smooth Drag Reflow** — `ActivityStarter` capture & `KeyguardManager` gating on Edit Mode, Settings, Customizer, TileEditor, Running Services, More menu, and sensitive tiles/dialogs (with auto-exit if locked while editing); replaced `1×1`/`2×1`/`2×2` chip buttons with right/bottom pill drag-to-resize handles on the selected tile; added smooth `190ms` slide-out-of-the-way reflow animations (`captureEditPositions` / `rebuildWithReflow`) on reorder, resize, and remove.
   - `v0.6.3`: **Real 3rd-Party Tile Icons + Live Frosted Blur** — cached `QSTile.State.icon` loader (`SystemUiBridge.readCustomTileIcon`) rendering real icons for `custom(...)` tiles (Dolby Atmos, Quick Share, Network Mode, Song Search, etc.) with smooth animated tinting in both `BentoQsView` and `BentoQqsBarView`, plus Android 12+ `BackgroundBlurDrawable` frosted blur layered under translucent tint in `BentoQsView.applyPanelBackground()` (graceful fallback on unsupported ROMs).
   - `v0.6.4`: **PixelOS Edit Tiles Border, Chrome & M3 Expressive Motion** — rounded translucent outer grid container (`28dp` corner, `1.5dp` pale accent stroke), clean borderless unselected tiles (removed cluttered per-tile strokes, `−` and `2×1` badges), crisp `2dp` pill selection border with border-straddling capsule resize handles and live drag-only span pill, PixelOS `←` / `[Full | Short]` / `Remove` / `Done` header + `"Edit tiles"` headline + rounded-top `"Add tiles"` bottom card, M3 Expressive `emphasizedDecel` interpolator across Edit entry/exit, position+size resize morphing, magnetic ghost drag lift/settle (`settlingGhost` safe cleanup), pager snapping, and quintic smootherstep Short↔Full QS crossfade.
+  - `v0.6.5`: **Zero-Server GitHub Releases In-App Updater** — `AppUpdater.kt` + zero-dep `ApkFileProvider.kt` checking GitHub Releases API (including `-alpha` prereleases) with SemVer comparator, 6-hour silent auto-check, Home update banner, Shade & Tools update card, live download `ProgressBar`, redirect-safe downloads (never leaks auth token to CDN/S3), SHA-256 verification against GitHub asset `digest`, native Android Package Installer handoff, and optional local-only PAT support for private repos.
 - **Planned next phases:**
   - Phase 2 (`v0.6.0-alpha`): Bluetooth Fast Pair `productImage` + L/R/Case battery + `2×2` multi-device pager, multi-session media carousel, `2×2` Stacked Tiles.
   - Phase 3 (`v0.7.0-alpha`): Cross-ROM `QsHostAdapter` (`ComposeQsHostAdapter`, `LegacyQsHostAdapter`, `SceneContainerHostAdapter`, optional overlay fallback).

@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application
         android:allowBackup="true"
         android:icon="@drawable/ic_launcher"
@@ -46,6 +49,13 @@
             android:authorities="com.axionqs.bento.config"
             android:directBootAware="true"
             android:exported="true" />
+
+        <!-- Zero-dep provider serving strictly cacheDir/updates/app-release.apk to Package Installer -->
+        <provider
+            android:name=".update.ApkFileProvider"
+            android:authorities="com.axionqs.bento.updateprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
     </application>
 </manifest>
