@@ -25,6 +25,12 @@ object BentoMotion {
     private val axPressInterpolator = PathInterpolator(0.0f, 0.0f, 0.1f, 1.0f)
     private val axReleaseInterpolator = OvershootInterpolator(1.35f)
     private val popInterpolator = OvershootInterpolator(3.0f)
+    /** Material 3 Expressive emphasized decelerate curve for spatial glides, reflow & page snapping. */
+    val emphasizedDecel = PathInterpolator(0.05f, 0.7f, 0.1f, 1.0f)
+    /** Material 3 Expressive emphasized accelerate curve for crisp dismiss transitions. */
+    val emphasizedAccel = PathInterpolator(0.3f, 0.0f, 0.8f, 0.15f)
+    /** Soft spatial settle curve for drag-drop & resize morphing. */
+    val spatialSpring = PathInterpolator(0.2f, 0.0f, 0.0f, 1.0f)
     @Volatile private var cachedVibrator: Vibrator? = null
 
     private const val AX_MIN_END_DP = 42.0f

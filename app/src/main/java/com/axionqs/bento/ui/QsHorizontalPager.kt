@@ -21,7 +21,7 @@ import kotlin.math.roundToInt
  */
 class QsHorizontalPager(context: Context) : ViewGroup(context) {
 
-    private val scroller = OverScroller(context)
+    private val scroller = OverScroller(context, BentoMotion.emphasizedDecel)
     private val vc = ViewConfiguration.get(context)
     private val touchSlop = vc.scaledTouchSlop.toFloat()
     private val minFlingVelocity = (420f * context.resources.displayMetrics.density).roundToInt()
@@ -69,7 +69,7 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
         if (smooth) {
             val dx = targetX - scrollX
             if (dx != 0) {
-                scroller.startScroll(scrollX, 0, dx, 0, 290)
+                scroller.startScroll(scrollX, 0, dx, 0, 340)
                 postInvalidateOnAnimation()
             }
         } else {
@@ -258,7 +258,7 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
                     val changed = target != currentPage
                     currentPage = target
                     val destX = target * width
-                    scroller.startScroll(scrollX, 0, destX - scrollX, 0, 260)
+                    scroller.startScroll(scrollX, 0, destX - scrollX, 0, 310)
                     postInvalidateOnAnimation()
                     if (changed) onPageChanged?.invoke(target)
                 }

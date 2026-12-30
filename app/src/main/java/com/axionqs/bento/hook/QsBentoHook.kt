@@ -103,7 +103,7 @@ object QsBentoHook {
 
     private fun smoothStep(t: Float): Float {
         val c = t.coerceIn(0f, 1f)
-        return c * c * (3f - 2f * c)
+        return c * c * c * (c * (c * 6f - 15f) + 10f)
     }
 
     private val configReceiver = object : BroadcastReceiver() {
@@ -168,8 +168,8 @@ object QsBentoHook {
             return
         }
         expandAnimator = android.animation.ValueAnimator.ofFloat(start, target).apply {
-            duration = 220L
-            interpolator = android.view.animation.DecelerateInterpolator(1.6f)
+            duration = 290L
+            interpolator = com.axionqs.bento.ui.BentoMotion.emphasizedDecel
             addUpdateListener {
                 lastQsExpansion = (it.animatedValue as Float).coerceIn(0f, 1f)
                 applyVisibility()
@@ -736,18 +736,20 @@ object QsBentoHook {
         val transitioning = active && ((qsExp > 0.01f && qsExp < 0.99f) || (panelExp > 0.01f && panelExp < 0.99f && qsExp <= 0.01f))
         val targetLayer = if (transitioning) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
 
-        // Overlapping smooth cross-fade curves:
-        //   QQS glides up & fades out cleanly over qsExp 0.00 -> 0.24
-        //   Full QS glides down into place & fades in smoothly over qsExp 0.04 -> 0.44
-        val qqsEnter = smoothStep((panelExp - 0.10f) / 0.28f)
-        val qqsExit = smoothStep(qsExp / 0.24f)
+        // Overlapping smooth cross-fade curves (PixelOS / M3 Expressive motion):
+        //   QQS glides up & softly tucks away over qsExp 0.00 -> 0.28
+        //   Full QS glides down into place & fades in smoothly over qsExp 0.04 -> 0.48
+        val qqsEnter = smoothStep((panelExp - 0.08f) / 0.30f)
+        val qqsExit = smoothStep(qsExp / 0.28f)
         val qqsAlpha = if (active && config.showBentoQqs && qqs != null) {
             (qqsEnter * (1f - qqsExit)).coerceIn(0f, 1f)
         } else 0f
 
-        val bentoAlpha = if (active && qsExp > 0.04f) {
-            smoothStep((qsExp - 0.04f) / 0.40f)
+        val bentoRaw = if (active && qsExp > 0.04f) {
+            ((qsExp - 0.04f) / 0.44f).coerceIn(0f, 1f)
         } else 0f
+        val bentoAlpha = smoothStep(bentoRaw)
+        val bentoMotion = com.axionqs.bento.ui.BentoMotion.emphasizedDecel.getInterpolation(bentoRaw)
 
         val anyCustomVisible = active && (bentoAlpha > 0.01f || qqsAlpha > 0.01f)
 
@@ -766,9 +768,10 @@ object QsBentoHook {
                     }
                 }
                 if (qsExp > 0.06f) bringToFrontIfNeeded(bento)
+                if (bento.height > 0) bento.pivotY = bento.height * 0.16f
                 bento.alpha = bentoAlpha
-                bento.translationY = (1f - bentoAlpha) * (-14f * d)
-                val bScale = 0.985f + 0.015f * bentoAlpha
+                bento.translationY = (1f - bentoMotion) * (-22f * d)
+                val bScale = 0.964f + 0.036f * bentoMotion
                 bento.scaleX = bScale
                 bento.scaleY = bScale
             } else {
@@ -793,9 +796,10 @@ object QsBentoHook {
                         }
                     }
                     if (qsExp <= 0.06f) bringToFrontIfNeeded(qqs)
+                    if (qqs.height > 0) qqs.pivotY = 0f
                     qqs.alpha = qqsAlpha
-                    qqs.translationY = (-12f * d) * qqsExit
-                    val qScale = 1f - 0.025f * qqsExit
+                    qqs.translationY = (-18f * d) * qqsExit
+                    val qScale = 1f - 0.042f * qqsExit
                     qqs.scaleX = qScale
                     qqs.scaleY = qScale
                 } else {
