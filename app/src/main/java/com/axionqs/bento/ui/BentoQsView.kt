@@ -318,10 +318,11 @@ class BentoQsView(
 
         val pal = currentPalette()
         val isLand = isLandscapeView()
+        val isSplitLand = isLand && config.landscapeSplitShade
         val (insetL, insetR) = horizontalInsets()
-        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(18) else config.outerPaddingH)
+        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(16) else config.outerPaddingH)
         val padL = padH + insetL
-        val padR = padH + insetR
+        val padR = if (isSplitLand) dp(10) else padH + insetR
         val padTop = resolveTopPaddingPx(isLand)
         val padBot = dp(if (isLand) config.outerPaddingBottom.coerceAtMost(18) else config.outerPaddingBottom)
         outerColumn.setPadding(0, padTop, 0, 0)
@@ -335,20 +336,23 @@ class BentoQsView(
         val gapH = dp(if (isLand) config.gapH.coerceAtMost(12) else config.gapH)
         val gapV = dp(if (isLand) config.gapV.coerceAtMost(12) else config.gapV)
         val cols = config.effectiveColumns(isLand)
-        val usableW = (totalWidthPx - padL - padR).coerceAtLeast(dp(220))
+        val effectiveTotalW = if (isSplitLand && totalWidthPx > resources.displayMetrics.widthPixels * 0.7f) {
+            (totalWidthPx * 0.50f).roundToInt()
+        } else totalWidthPx
+        val usableW = (effectiveTotalW - padL - padR).coerceAtLeast(dp(220))
         val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).roundToInt().coerceAtLeast(dp(44))
-        val maxLandCell = dp(74)
+        val maxLandCell = dp(if (isSplitLand) 88 else 74)
         val effectiveCellSize = if (isLand) cellW.coerceAtMost(maxLandCell) else cellW
         val rawTileW = (effectiveCellSize * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
         val rowUnitH = if (isLand) {
-            minOf(if (config.tileSquareLock) rawTileW else dp(config.tileHeight), dp(64))
+            minOf(if (config.tileSquareLock) rawTileW else dp(config.tileHeight), dp(if (isSplitLand) 74 else 64))
         } else {
             if (config.tileSquareLock) rawTileW else dp(config.tileHeight)
         }
         val tileW = if (isLand && config.tileSquareLock) minOf(rawTileW, rowUnitH) else rawTileW
-        val pillH = if (isLand) dp(config.pillHeight.coerceAtMost(62)) else dp(config.pillHeight)
-        val mediaH = if (isLand) dp(config.mediaHeight.coerceAtMost(136)) else dp(config.mediaHeight)
-        val sliderH = if (isLand) dp(config.sliderHeight.coerceAtMost(136)) else dp(config.sliderHeight)
+        val pillH = if (isLand) dp(config.pillHeight.coerceAtMost(if (isSplitLand) 68 else 62)) else dp(config.pillHeight)
+        val mediaH = if (isLand) dp(config.mediaHeight.coerceAtMost(if (isSplitLand) 148 else 136)) else dp(config.mediaHeight)
+        val sliderH = if (isLand) dp(config.sliderHeight.coerceAtMost(if (isSplitLand) 148 else 136)) else dp(config.sliderHeight)
 
         val accent = pal.accent
         val activeIcon = pal.activeIcon
@@ -887,14 +891,15 @@ class BentoQsView(
 
     private fun updateTopClearance() {
         val isLand = isLandscapeView()
+        val isSplitLand = isLand && config.landscapeSplitShade
         val targetTop = resolveTopPaddingPx(isLand)
         if (outerColumn.paddingTop != targetTop) {
             outerColumn.setPadding(0, targetTop, 0, 0)
         }
         val (insetL, insetR) = horizontalInsets()
-        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(18) else config.outerPaddingH)
+        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(16) else config.outerPaddingH)
         val padL = padH + insetL
-        val padR = padH + insetR
+        val padR = if (isSplitLand) dp(10) else padH + insetR
         val navInsetBot = runCatching {
             rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
         }.getOrDefault(0)

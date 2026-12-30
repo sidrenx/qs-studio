@@ -118,10 +118,11 @@ class BentoPreviewView(context: Context) : View(context) {
     }
 
     private fun computeRowHeights(packed: com.axionqs.bento.config.PackedBentoGrid, rowUnitH: Float, gapV: Float, s: Float): FloatArray {
-        val pillH = (if (previewLandscape) config.pillHeight.coerceAtMost(62) else config.pillHeight) * s
-        val qqsExtraH = (if (previewLandscape) config.qqsTileHeight.coerceAtMost(54) else config.qqsTileHeight) * s
-        val mediaHalfH = (((if (previewLandscape) config.mediaHeight.coerceAtMost(136) else config.mediaHeight) * s - gapV) / 2f).coerceAtLeast(52f * s)
-        val sliderHalfH = (((if (previewLandscape) config.sliderHeight.coerceAtMost(136) else config.sliderHeight) * s - gapV) / 2f).coerceAtLeast(52f * s)
+        val isSplitLand = previewLandscape && config.landscapeSplitShade
+        val pillH = (if (previewLandscape) config.pillHeight.coerceAtMost(if (isSplitLand) 68 else 62) else config.pillHeight) * s
+        val qqsExtraH = (if (previewLandscape) config.qqsTileHeight.coerceAtMost(if (isSplitLand) 56 else 54) else config.qqsTileHeight) * s
+        val mediaHalfH = (((if (previewLandscape) config.mediaHeight.coerceAtMost(if (isSplitLand) 148 else 136) else config.mediaHeight) * s - gapV) / 2f).coerceAtLeast(52f * s)
+        val sliderHalfH = (((if (previewLandscape) config.sliderHeight.coerceAtMost(if (isSplitLand) 148 else 136) else config.sliderHeight) * s - gapV) / 2f).coerceAtLeast(52f * s)
         return FloatArray(packed.totalRows) { r ->
             if (previewQqs) {
                 val onlySingle = packed.placements.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 && it.row == r } &&
@@ -148,19 +149,22 @@ class BentoPreviewView(context: Context) : View(context) {
     private fun computeDesiredHeightPx(wPx: Int): Int {
         val s = wPx / refWidthDp()
         val cfg = config
-        val padH = (if (previewLandscape) cfg.outerPaddingH.coerceAtMost(18) else cfg.outerPaddingH) * s
+        val isSplitLand = previewLandscape && cfg.landscapeSplitShade
+        val qsAreaW = if (isSplitLand) wPx * 0.50f else wPx.toFloat()
+        val padH = (if (previewLandscape) cfg.outerPaddingH.coerceAtMost(16) else cfg.outerPaddingH) * s
+        val padR = if (isSplitLand) 10f * s else padH
         val gapH = (if (previewLandscape) cfg.gapH.coerceAtMost(12) else cfg.gapH) * s
         val gapV = (if (previewLandscape) cfg.gapV.coerceAtMost(12) else cfg.gapV) * s
         val cols = cfg.effectiveColumns(previewLandscape)
-        val usableW = (wPx - padH * 2f).coerceAtLeast(60f)
+        val usableW = (qsAreaW - padH - padR).coerceAtLeast(60f)
         val cellW = (usableW - gapH * (cols - 1)) / cols
-        val tileW = (if (previewLandscape) cellW.coerceAtMost(74f * s) else cellW) * (cfg.tileWidthPercent / 100f)
+        val rawTileW = (if (previewLandscape) cellW.coerceAtMost((if (isSplitLand) 88f else 74f) * s) else cellW) * (cfg.tileWidthPercent / 100f)
         val rowUnitH = if (previewQqs) {
-            (if (previewLandscape) cfg.pillHeight.coerceAtMost(58) else cfg.pillHeight) * s
+            (if (previewLandscape) cfg.pillHeight.coerceAtMost(if (isSplitLand) 64 else 58) else cfg.pillHeight) * s
         } else if (cfg.tileSquareLock) {
-            if (previewLandscape) tileW.coerceAtMost(64f * s) else tileW
+            if (previewLandscape) rawTileW.coerceAtMost((if (isSplitLand) 74f else 64f) * s) else rawTileW
         } else {
-            (if (previewLandscape) cfg.tileHeight.coerceAtMost(64) else cfg.tileHeight) * s
+            (if (previewLandscape) cfg.tileHeight.coerceAtMost(if (isSplitLand) 74 else 64) else cfg.tileHeight) * s
         }
 
         var y = 16f * s
@@ -242,20 +246,54 @@ class BentoPreviewView(context: Context) : View(context) {
         }
         canvas.restore()
 
-        val padH = (if (previewLandscape) cfg.outerPaddingH.coerceAtMost(18) else cfg.outerPaddingH) * s
+        val isSplitLand = previewLandscape && cfg.landscapeSplitShade
+        val qsAreaW = if (isSplitLand) w * 0.50f else w
+        val padH = (if (previewLandscape) cfg.outerPaddingH.coerceAtMost(16) else cfg.outerPaddingH) * s
+        val padR = if (isSplitLand) 10f * s else padH
         var y = 16f * s
         val gapH = (if (previewLandscape) cfg.gapH.coerceAtMost(12) else cfg.gapH) * s
         val gapV = (if (previewLandscape) cfg.gapV.coerceAtMost(12) else cfg.gapV) * s
         val cols = cfg.effectiveColumns(previewLandscape)
-        val usableW = (w - padH * 2f).coerceAtLeast(60f)
+        val usableW = (qsAreaW - padH - padR).coerceAtLeast(60f)
         val cellW = (usableW - gapH * (cols - 1)) / cols
-        val tileW = (if (previewLandscape) cellW.coerceAtMost(74f * s) else cellW) * (cfg.tileWidthPercent / 100f)
+        val rawTileW = (if (previewLandscape) cellW.coerceAtMost((if (isSplitLand) 88f else 74f) * s) else cellW) * (cfg.tileWidthPercent / 100f)
         val rowUnitH = if (previewQqs) {
-            (if (previewLandscape) cfg.pillHeight.coerceAtMost(58) else cfg.pillHeight) * s
+            (if (previewLandscape) cfg.pillHeight.coerceAtMost(if (isSplitLand) 64 else 58) else cfg.pillHeight) * s
         } else if (cfg.tileSquareLock) {
-            if (previewLandscape) tileW.coerceAtMost(64f * s) else tileW
+            if (previewLandscape) rawTileW.coerceAtMost((if (isSplitLand) 74f else 64f) * s) else rawTileW
         } else {
-            (if (previewLandscape) cfg.tileHeight.coerceAtMost(64) else cfg.tileHeight) * s
+            (if (previewLandscape) cfg.tileHeight.coerceAtMost(if (isSplitLand) 74 else 64) else cfg.tileHeight) * s
+        }
+        val tileW = if (previewLandscape && !previewQqs && cfg.tileSquareLock) minOf(rawTileW, rowUnitH) else rawTileW
+
+        // Right half mock notifications when previewing Landscape Split-Shade
+        if (isSplitLand) {
+            val nL = qsAreaW + 14f * s
+            val nR = w - padH
+            var ny = 18f * s
+            textPaint.color = secondaryText
+            textPaint.textSize = 11.5f * s
+            canvas.drawText("Notifications", nL, ny + 12f * s, textPaint)
+            ny += 24f * s
+            val notifs = listOf(
+                "Messages" to "New chat message · now",
+                "System UI" to "LSPosed module active",
+                "Media" to "Ready on right half"
+            )
+            notifs.forEach { (app, body) ->
+                val nh = 54f * s
+                if (ny + nh > h - 10f * s) return@forEach
+                rect.set(nL, ny, nR, ny + nh)
+                cardPaint.color = inactiveSurface
+                canvas.drawRoundRect(rect, 16f * s, 16f * s, cardPaint)
+                textPaint.color = primaryText
+                textPaint.textSize = 12f * s
+                canvas.drawText(app, nL + 14f * s, ny + 22f * s, textPaint)
+                subTextPaint.color = secondaryText
+                subTextPaint.textSize = 10f * s
+                canvas.drawText(body, nL + 14f * s, ny + 39f * s, subTextPaint)
+                ny += nh + 10f * s
+            }
         }
 
         accentPaint.color = accent
@@ -271,12 +309,11 @@ class BentoPreviewView(context: Context) : View(context) {
             }
             val br = (cfg.headerBtnRadius * s).coerceAtMost(bs / 2f)
             val headerIcons = listOf(BentoIcon.MORE, BentoIcon.SETTINGS, BentoIcon.EDIT)
-            var bx = w - padH - bs
+            var bx = qsAreaW - padR - bs
             cardPaint.color = inactiveSurface
             headerIcons.forEach { bi ->
                 rect.set(bx, y, bx + bs, y + bs)
                 canvas.drawRoundRect(rect, br, br, cardPaint)
-                if (pal.glassStroke != Color.TRANSPARENT) canvas.drawRoundRect(rect, br, br, strokePaint)
                 drawIcon(canvas, bi, bx + bs / 2f, y + bs / 2f, bs * 0.45f, primaryText, inactiveSurface)
                 bx -= (bs + 8f * s)
             }

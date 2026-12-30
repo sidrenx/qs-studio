@@ -21,7 +21,8 @@ data class QsConfig(
 
     // Grid & Panel
     val columns: Int = 4,
-    val landscapeColumns: Int = 0,    // 0 = Auto responsive (2x portrait, clamped 6..8), or 6..8
+    val landscapeSplitShade: Boolean = true, // true = left half QS + right half notifications in landscape
+    val landscapeColumns: Int = 0,    // 0 = Auto responsive (2x portrait, clamped 6..8), or 6..8 (when split-shade OFF)
     val outerPaddingH: Int = 22,      // dp (matches AxionOS 2.8 breathing room)
     val outerPaddingTop: Int = 108,   // dp (fallback clearance below ShadeHeader on double swipe)
     val autoClearHeader: Boolean = true,
@@ -116,6 +117,7 @@ data class QsConfig(
         put("qqsRowCount", qqsRowCount)
 
         put("columns", columns)
+        put("landscapeSplitShade", landscapeSplitShade)
         put("landscapeColumns", landscapeColumns)
         put("outerPaddingH", outerPaddingH)
         put("outerPaddingTop", outerPaddingTop)
@@ -198,10 +200,10 @@ data class QsConfig(
         return if (decoded.isNotEmpty()) decoded else BentoItem.defaultQqsLayout()
     }
 
-    /** Responsive column count: portrait uses columns (3..5); landscape uses auto 2x (clamped 6..8) or override. */
+    /** Responsive column count: portrait & split-shade landscape use columns (3..5); full-width landscape uses 6..8. */
     fun effectiveColumns(isLandscape: Boolean): Int {
         val base = columns.coerceIn(3, 5)
-        if (!isLandscape) return base
+        if (!isLandscape || landscapeSplitShade) return base
         return if (landscapeColumns in 6..8) landscapeColumns else (base * 2).coerceIn(6, 8)
     }
 
@@ -212,23 +214,20 @@ data class QsConfig(
         else -> isDarkUi(context)
     }
 
-    /** 0..100% transparency intensity -> panel scrim alpha. 100% = fully clear (0), 0% = opaque ceiling. */
+    /** 0..100% transparency intensity -> panel scrim alpha. Honors both panelTintAlpha and intensity cap. */
     fun effectivePanelAlpha(): Int {
         if (!panelTranslucentMode) return panelTintAlpha.coerceIn(0, 255)
         val t = transparencyIntensity.coerceIn(0, 100) / 100f
-        // When user sets transparencyIntensity high (e.g. 85-100%), panel scrim fades down cleanly to 0
-        val cap = ((1f - t) * 210f).toInt().coerceIn(0, 210)
-        return minOf(panelTintAlpha.coerceIn(0, 255), cap).let {
-            if (t >= 0.90f) 0 else if (panelTintAlpha == 0) 0 else cap.coerceAtMost(96)
-        }
+        if (t >= 0.90f || panelTintAlpha <= 0) return 0
+        val cap = ((1f - t) * 210f).toInt().coerceIn(0, 96)
+        return minOf(panelTintAlpha.coerceIn(0, 255), cap)
     }
 
     /** Scales a surface's opacity cleanly from transparencyIntensity (0%=solid 255, 55%=~145, 100%=~58). */
     fun effectiveSurfaceAlpha(baseAlpha: Int): Int {
         if (!panelTranslucentMode) return baseAlpha.coerceIn(40, 255)
         val t = transparencyIntensity.coerceIn(0, 100) / 100f
-        val target = (250f - t * 192f).toInt().coerceIn(54, 255)
-        return target
+        return (250f - t * 192f).toInt().coerceIn(54, 255)
     }
 
     fun resolvePalette(context: android.content.Context): QsPalette =
@@ -263,6 +262,7 @@ data class QsConfig(
                     qqsRowCount = j.optInt("qqsRowCount", d.qqsRowCount).coerceIn(1, 2),
 
                     columns = j.optInt("columns", d.columns).coerceIn(3, 5),
+                    landscapeSplitShade = j.optBoolean("landscapeSplitShade", d.landscapeSplitShade),
                     landscapeColumns = j.optInt("landscapeColumns", d.landscapeColumns).let { if (it == 0) 0 else it.coerceIn(6, 8) },
                     outerPaddingH = j.optInt("outerPaddingH", d.outerPaddingH).coerceIn(4, 36),
                     outerPaddingTop = j.optInt("outerPaddingTop", d.outerPaddingTop).coerceIn(0, 180),

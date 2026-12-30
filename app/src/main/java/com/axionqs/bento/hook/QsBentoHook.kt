@@ -65,6 +65,7 @@ object QsBentoHook {
                         sessionBypass = config.forceBypass
                         bridgeRef?.hapticsEnabled = config.sliderHaptics
                         mainHandler.post {
+                            applyContainerLayoutForOrientation()
                             bentoViewRef?.get()?.updateConfig(config, forceRebuild = true)
                             qqsBarRef?.get()?.updateConfig(config, forceRebuild = true)
                             applyVisibility()
@@ -296,6 +297,7 @@ object QsBentoHook {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         mainHandler.post {
                             runCatching {
+                                applyContainerLayoutForOrientation()
                                 bentoViewRef?.get()?.ensureLayoutBuilt()
                                 bentoViewRef?.get()?.refreshAllStates()
                                 qqsBarRef?.get()?.refreshAll()
@@ -421,6 +423,7 @@ object QsBentoHook {
         qqsBarRef = WeakReference(qqsBar)
         scannedRootForMedia = false
         lastStockMediaHidden = null
+        applyContainerLayoutForOrientation()
         runCatching { bento.ensureLayoutBuilt() }
 
         registerObservers(ctx)
@@ -431,6 +434,40 @@ object QsBentoHook {
             mainHandler.postDelayed({
                 appContextRef?.get()?.let { CrashGuard.markHealthy(it) }
             }, 12_000L)
+        }
+    }
+
+    private fun applyContainerLayoutForOrientation() {
+        val ctx = appContextRef?.get() ?: return
+        val isLand = ctx.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val split = isLand && config.landscapeSplitShade
+        val dmW = ctx.resources.displayMetrics.widthPixels
+        val frameW = rootFrameRef?.get()?.width?.takeIf {
+            it > 0 && if (isLand) it >= (dmW * 0.85f).toInt() else it <= (dmW * 1.15f).toInt()
+        } ?: dmW
+        val targetW = if (split) (frameW * 0.50f).toInt() else FrameLayout.LayoutParams.MATCH_PARENT
+
+        bentoViewRef?.get()?.let { bento ->
+            val lp = (bento.layoutParams as? FrameLayout.LayoutParams)
+                ?: FrameLayout.LayoutParams(targetW, FrameLayout.LayoutParams.MATCH_PARENT)
+            val newGravity = if (split) Gravity.START else Gravity.FILL
+            if (lp.width != targetW || lp.height != FrameLayout.LayoutParams.MATCH_PARENT || lp.gravity != newGravity) {
+                lp.width = targetW
+                lp.height = FrameLayout.LayoutParams.MATCH_PARENT
+                lp.gravity = newGravity
+                bento.layoutParams = lp
+            }
+        }
+        qqsBarRef?.get()?.let { qqs ->
+            val lp = (qqs.layoutParams as? FrameLayout.LayoutParams)
+                ?: FrameLayout.LayoutParams(targetW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+            val newGravity = if (split) (Gravity.START or Gravity.TOP) else Gravity.TOP
+            if (lp.width != targetW || lp.height != FrameLayout.LayoutParams.WRAP_CONTENT || lp.gravity != newGravity) {
+                lp.width = targetW
+                lp.height = FrameLayout.LayoutParams.WRAP_CONTENT
+                lp.gravity = newGravity
+                qqs.layoutParams = lp
+            }
         }
     }
 
@@ -476,6 +513,7 @@ object QsBentoHook {
         val showCompactQqs = active && config.showBentoQqs && !showFullQs && lastPanelExpansion > 0.15f
 
         if (showFullQs) {
+            applyContainerLayoutForOrientation()
             val mappedAlpha = ((lastQsExpansion - 0.06f) / 0.42f).coerceIn(0f, 1f)
             if (bento.visibility != View.VISIBLE) {
                 bento.visibility = View.VISIBLE
@@ -503,6 +541,7 @@ object QsBentoHook {
             setStockMediaHidden(bento.rootView, true)
             startMediaTicker()
         } else if (showCompactQqs && qqs != null) {
+            applyContainerLayoutForOrientation()
             val qqsAlpha = ((lastPanelExpansion - 0.15f) / 0.35f).coerceIn(0f, 1f)
             bento.alpha = 0f
             bento.translationY = 0f

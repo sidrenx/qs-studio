@@ -24,10 +24,11 @@ object SystemUiRegistry {
     // Live QSTileImpl instances keyed by tileSpec
     val tiles = ConcurrentHashMap<String, WeakReference<Any>>()
 
-    // Live native dialog controllers (for Bluetooth/Internet popup sheets)
+    // Live native dialog controllers (for Bluetooth/Internet/Flashlight popup sheets)
     @Volatile var bluetoothDialogVmRef: WeakReference<Any>? = null
     @Volatile var internetDialogMgrRef: WeakReference<Any>? = null
     @Volatile var internetDialogDelegateRef: WeakReference<Any>? = null
+    @Volatile var flashlightDialogDelegateRef: WeakReference<Any>? = null
 
     // Live native statusbar controllers
     @Volatile var bluetoothControllerRef: WeakReference<Any>? = null
@@ -94,7 +95,7 @@ object SystemUiRegistry {
             bluetoothDialogVmRef = WeakReference(obj)
         }
 
-        // 3) Capture native Internet / Wi-Fi popup dialog manager / delegate
+        // 3) Capture native Internet / Wi-Fi / Flashlight popup dialog managers & delegates
         hookConstructors(cl, "com.android.systemui.qs.tiles.dialog.InternetDialogManager") { obj ->
             internetDialogMgrRef = WeakReference(obj)
         }
@@ -103,6 +104,15 @@ object SystemUiRegistry {
         }
         hookConstructors(cl, "com.android.systemui.qs.tiles.dialog.InternetDialogDelegate") { obj ->
             internetDialogDelegateRef = WeakReference(obj)
+        }
+        hookConstructors(cl, "com.android.systemui.qs.tiles.dialog.internet.InternetDialogDelegate") { obj ->
+            internetDialogDelegateRef = WeakReference(obj)
+        }
+        hookConstructors(cl, "com.android.systemui.flashlight.ui.dialog.FlashlightDialogDelegate") { obj ->
+            flashlightDialogDelegateRef = WeakReference(obj)
+        }
+        hookConstructors(cl, "com.android.systemui.qs.tiles.dialog.FlashlightDialogDelegate") { obj ->
+            flashlightDialogDelegateRef = WeakReference(obj)
         }
 
         // 4) Capture native controllers for instant direct toggles
@@ -291,7 +301,7 @@ object SystemUiRegistry {
         if (tiles.isNotEmpty()) {
             append(" [${tiles.keys.sorted().take(24).joinToString(",")}]")
         }
-        append("\nDialogs: btVm=${bluetoothDialogVmRef?.get() != null}, inetMgr=${internetDialogMgrRef?.get() != null}, inetDel=${internetDialogDelegateRef?.get() != null}")
+        append("\nDialogs: btVm=${bluetoothDialogVmRef?.get() != null}, inetMgr=${internetDialogMgrRef?.get() != null}, inetDel=${internetDialogDelegateRef?.get() != null}, flashDel=${flashlightDialogDelegateRef?.get() != null}")
         append("\nControllers: bt=${bluetoothControllerRef?.get() != null}, hs=${hotspotControllerRef?.get() != null}, bat=${batteryControllerRef?.get() != null}, rot=${rotationControllerRef?.get() != null}, loc=${locationControllerRef?.get() != null}, flash=${flashlightControllerRef?.get() != null}")
         append("\nMediaCaptured: ${capturedMedia != null} (${capturedMedia?.title ?: "none"})")
         append("\nHooks: ${hookStatusLog.joinToString(", ")}")

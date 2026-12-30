@@ -634,7 +634,10 @@ class MainActivity : Activity() {
             addSlider(card, "Portrait Columns", config.columns, 3, 5, "") {
                 applyConfig(config.copy(columns = it))
             }
-            addLabel(card, "Landscape Columns", t)
+            addSwitch(card, "Landscape Split-Shade", "Left half: our QS Panel · Right half: PixelOS notifications", config.landscapeSplitShade) {
+                applyConfig(config.copy(landscapeSplitShade = it), immediateSave = true)
+            }
+            addLabel(card, "Landscape Columns (when Split-Shade OFF)", t)
             val landOpts = listOf("Auto", "6 Cols", "7 Cols", "8 Cols")
             val landSel = when (config.landscapeColumns) { 6 -> 1; 7 -> 2; 8 -> 3; else -> 0 }
             addSegmentedRow(card, landOpts, landSel, t) { idx ->

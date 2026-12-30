@@ -505,64 +505,13 @@ class SystemUiBridge(
             }
 
             "wifi" -> {
-                val accent = runCatching { context.getColor(android.R.color.system_accent1_200) }
-                    .getOrDefault(android.graphics.Color.parseColor("#B7DEFA"))
-                val shown = runCatching {
-                    com.axionqs.bento.ui.SystemUiDialogs.showWifiFloatingDialog(
-                        context = context,
-                        wifiManager = wifiManager,
-                        accentColor = accent,
-                        hapticsEnabled = hapticsEnabled,
-                        onOpenWifiSettings = { collapsePanelsAndLaunch(Intent(Settings.ACTION_WIFI_SETTINGS)) },
-                        onStateChanged = { onTileStateChanged?.invoke("wifi") }
-                    )
-                    true
-                }.getOrDefault(false)
-                if (shown) return
-
-                // Fallback: InternetDialogManager with canConfigMobileData=false, canConfigWifi=true
-                val mgrOk = runCatching {
-                    val mgr = SystemUiRegistry.internetDialogMgrRef?.get() ?: return@runCatching false
-                    val m = mgr.javaClass.methods.firstOrNull { it.name == "create" && it.parameterCount >= 3 }
-                        ?: return@runCatching false
-                    val args = arrayOfNulls<Any>(m.parameterCount)
-                    var boolIdx = 0
-                    for (i in m.parameterTypes.indices) {
-                        args[i] = when (m.parameterTypes[i]) {
-                            Boolean::class.javaPrimitiveType -> {
-                                val valBool = (boolIdx != 1)
-                                boolIdx++
-                                valBool
-                            }
-                            else -> null
-                        }
-                    }
-                    m.invoke(mgr, *args)
-                    true
-                }.getOrDefault(false)
-                if (mgrOk) return
-
-                collapsePanelsAndLaunch(Intent(Settings.ACTION_WIFI_SETTINGS))
+                if (openSystemInternetDialog(preferWifiOnly = true)) return
+                if (invokeTileClick("wifi", "click") || invokeTileClick("internet", "click")) return
+                collapsePanelsAndLaunch(Intent("android.settings.panel.action.WIFI"))
             }
 
             "internet", "cell" -> {
-                // Combined Internet / Mobile Network dialog
-                val mgrOk = runCatching {
-                    val mgr = SystemUiRegistry.internetDialogMgrRef?.get() ?: return@runCatching false
-                    val m = mgr.javaClass.methods.firstOrNull { it.name == "create" && it.parameterCount >= 3 }
-                        ?: return@runCatching false
-                    val args = arrayOfNulls<Any>(m.parameterCount)
-                    for (i in m.parameterTypes.indices) {
-                        args[i] = when (m.parameterTypes[i]) {
-                            Boolean::class.javaPrimitiveType -> true
-                            else -> null
-                        }
-                    }
-                    m.invoke(mgr, *args)
-                    true
-                }.getOrDefault(false)
-                if (mgrOk) return
-
+                if (openSystemInternetDialog(preferWifiOnly = false)) return
                 if (invokeTileClick(spec, "click")) return
                 collapsePanelsAndLaunch(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
             }
@@ -571,16 +520,95 @@ class SystemUiBridge(
         }
     }
 
-    private fun invokeTileClick(spec: String, methodName: String): Boolean {
-        val tile = getTile(spec) ?: return false
+    private fun openSystemInternetDialog(preferWifiOnly: Boolean): Boolean {
+        // 1) Captured InternetDialogManager.create(aboveStatusBar, canConfigMobileData, canConfigWifi, expandable/view)
+        val mgrOk = runCatching {
+            val mgr = SystemUiRegistry.internetDialogMgrRef?.get() ?: return@runCatching false
+            val methods = mgr.javaClass.methods.filter { it.name == "create" && it.parameterCount >= 3 }
+            for (m in methods) {
+                val args = arrayOfNulls<Any>(m.parameterCount)
+                var boolIdx = 0
+                for (i in m.parameterTypes.indices) {
+                    args[i] = when (m.parameterTypes[i]) {
+                        Boolean::class.javaPrimitiveType, java.lang.Boolean::class.java -> {
+                            val v = if (preferWifiOnly) (boolIdx != 1) else true
+                            boolIdx++
+                            v
+                        }
+                        else -> null
+                    }
+                }
+                val ok = runCatching { m.invoke(mgr, *args); true }.getOrDefault(false)
+                if (ok) return@runCatching true
+            }
+            false
+        }.getOrDefault(false)
+        if (mgrOk) return true
+
+        // 2) Captured InternetDialogDelegate.createDialog().show() / showDialog(...)
         return runCatching {
-            val m = tile.javaClass.methods.firstOrNull {
-                it.name == methodName && (it.parameterCount == 0 ||
-                    (it.parameterCount == 1 && !it.parameterTypes[0].isPrimitive))
-            } ?: return@runCatching false
-            if (m.parameterCount == 0) m.invoke(tile) else m.invoke(tile, null)
+            val del = SystemUiRegistry.internetDialogDelegateRef?.get() ?: return@runCatching false
+            val showM = del.javaClass.methods.firstOrNull {
+                it.name == "showDialog" && (it.parameterCount == 0 || (it.parameterCount == 1 && !it.parameterTypes[0].isPrimitive))
+            }
+            if (showM != null) {
+                if (showM.parameterCount == 0) showM.invoke(del) else showM.invoke(del, null)
+                return@runCatching true
+            }
+            val createM = del.javaClass.methods.firstOrNull { it.name == "createDialog" && it.parameterCount == 0 }
+            val dlg = createM?.invoke(del) as? android.app.Dialog ?: return@runCatching false
+            dlg.show()
             true
         }.getOrDefault(false)
+    }
+
+    private fun openSystemFlashlightDialog(spec: String): Boolean {
+        // 1) Captured FlashlightDialogDelegate (Android 16/17 native strength dialog)
+        val delOk = runCatching {
+            val del = SystemUiRegistry.flashlightDialogDelegateRef?.get() ?: return@runCatching false
+            val showM = del.javaClass.methods.firstOrNull {
+                it.name == "showDialog" && (it.parameterCount == 0 || (it.parameterCount == 1 && !it.parameterTypes[0].isPrimitive))
+            }
+            if (showM != null) {
+                if (showM.parameterCount == 0) showM.invoke(del) else showM.invoke(del, null)
+                return@runCatching true
+            }
+            val createM = del.javaClass.methods.firstOrNull { it.name == "createDialog" && it.parameterCount == 0 }
+            val dlg = createM?.invoke(del) as? android.app.Dialog ?: return@runCatching false
+            dlg.show()
+            true
+        }.getOrDefault(false)
+        if (delOk) return true
+
+        // 2) Native QSTile secondaryClick / longClick (PixelOS 17 opens real flashlight strength dialog)
+        return invokeTileClick(spec, "secondaryClick") || invokeTileClick(spec, "longClick")
+    }
+
+    private fun invokeTileClick(spec: String, methodName: String): Boolean {
+        val tile = getTile(spec) ?: return false
+        val names = buildList {
+            add(methodName)
+            val cap = methodName.replaceFirstChar { it.uppercase() }
+            add("handle$cap")
+        }
+        for (name in names) {
+            val candidates = (tile.javaClass.methods + tile.javaClass.declaredMethods)
+                .distinctBy { "${it.name}:${it.parameterTypes.joinToString { p -> p.name }}" }
+                .filter {
+                    it.name == name && (it.parameterCount == 0 ||
+                        (it.parameterCount == 1 && !it.parameterTypes[0].isPrimitive))
+                }
+                .sortedBy { it.parameterCount }
+            for (m in candidates) {
+                val ok = runCatching {
+                    m.isAccessible = true
+                    if (m.parameterCount == 0) m.invoke(tile) else m.invoke(tile, null)
+                    true
+                }.getOrDefault(false)
+                if (ok) return true
+            }
+        }
+        return false
     }
 
     fun clickTile(spec: String) {
@@ -720,27 +748,9 @@ class SystemUiBridge(
             return
         }
         if (s == "flashlight" || s == "torch") {
-            val accent = runCatching { context.getColor(android.R.color.system_accent1_200) }
-                .getOrDefault(android.graphics.Color.parseColor("#B7DEFA"))
-            val shown = runCatching {
-                com.axionqs.bento.ui.SystemUiDialogs.showTorchIntensityDialog(
-                    context = context,
-                    cameraManager = cameraManager,
-                    torchCameraId = torchCameraId,
-                    flashlightController = SystemUiRegistry.flashlightControllerRef?.get(),
-                    initialOn = isTorchCurrentlyOn(),
-                    accentColor = accent,
-                    hapticsEnabled = hapticsEnabled,
-                    onStateChanged = { on ->
-                        torchEnabled = on
-                        onTileStateChanged?.invoke("flashlight")
-                    }
-                )
-                true
-            }.getOrDefault(false)
-            if (shown) return
+            if (openSystemFlashlightDialog(spec)) return
         }
-        // Try native QSTile longClick (opens built-in popup dialogs like Flashlight strength, Modes, custom tile prefs!)
+        // Try native QSTile longClick (opens built-in popup dialogs like Modes, custom tile prefs!)
         if (invokeTileClick(spec, "longClick")) return
 
         val intent = when {

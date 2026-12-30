@@ -182,20 +182,24 @@ class BentoQqsBarView(
 
         val pal = currentPalette()
         val isLand = isLandscapeView()
+        val isSplitLand = isLand && config.landscapeSplitShade
         val (insetL, insetR) = horizontalInsets()
-        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(18) else config.outerPaddingH)
+        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(16) else config.outerPaddingH)
         val padL = padH + insetL
-        val padR = padH + insetR
+        val padR = if (isSplitLand) dp(10) else padH + insetR
         val padTop = resolveQqsTopPaddingPx(isLand)
         setPadding(padL, padTop, padR, dp(8))
 
         val gapH = dp(if (isLand) config.gapH.coerceAtMost(12) else config.gapH)
         val gapV = dp(if (isLand) config.gapV.coerceAtMost(10) else config.gapV)
         val cols = config.effectiveColumns(isLand)
-        val usableW = (totalW - padL - padR).coerceAtLeast(dp(220))
+        val effectiveTotalW = if (isSplitLand && totalW > resources.displayMetrics.widthPixels * 0.7f) {
+            (totalW * 0.50f).roundToInt()
+        } else totalW
+        val usableW = (effectiveTotalW - padL - padR).coerceAtLeast(dp(220))
         val cellW = ((usableW - gapH * (cols - 1)) / cols.toFloat()).roundToInt()
-        val rowUnitH = if (isLand) dp(config.pillHeight.coerceAtMost(58)) else dp(config.pillHeight)
-        val extraIconRowH = if (isLand) dp(config.qqsTileHeight.coerceAtMost(54)) else dp(config.qqsTileHeight)
+        val rowUnitH = if (isLand) dp(config.pillHeight.coerceAtMost(if (isSplitLand) 64 else 58)) else dp(config.pillHeight)
+        val extraIconRowH = if (isLand) dp(config.qqsTileHeight.coerceAtMost(56)) else dp(config.qqsTileHeight)
 
         val accent = pal.accent
         val activeIcon = pal.activeIcon
@@ -515,10 +519,11 @@ class BentoQqsBarView(
             }
         }
         val isLand = isLandscapeView()
+        val isSplitLand = isLand && config.landscapeSplitShade
         val (insetL, insetR) = horizontalInsets()
-        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(18) else config.outerPaddingH)
+        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(16) else config.outerPaddingH)
         val padL = padH + insetL
-        val padR = padH + insetR
+        val padR = if (isSplitLand) dp(10) else padH + insetR
         val targetTop = resolveQqsTopPaddingPx(isLand)
         if (paddingTop != targetTop || paddingLeft != padL || paddingRight != padR) {
             setPadding(padL, targetTop, padR, paddingBottom)
