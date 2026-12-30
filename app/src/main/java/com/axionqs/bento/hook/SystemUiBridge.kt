@@ -103,6 +103,30 @@ class SystemUiBridge(
         initTorch()
     }
 
+    private val nativeIconCache = java.util.concurrent.ConcurrentHashMap<String, android.graphics.drawable.Drawable>()
+
+    fun readCustomTileIcon(spec: String): android.graphics.drawable.Drawable? {
+        if (!spec.startsWith("custom(", ignoreCase = true)) return null
+        nativeIconCache[spec]?.let { return it.constantState?.newDrawable(context.resources)?.mutate() ?: it.mutate() }
+        val tile = getTile(spec) ?: return null
+        val loaded = runCatching {
+            val stateObj = tile.javaClass.methods
+                .firstOrNull { it.name == "getState" && it.parameterCount == 0 }
+                ?.invoke(tile) ?: return@runCatching null
+            val iconObj = runCatching { stateObj.javaClass.getField("icon").get(stateObj) }.getOrNull()
+                ?: return@runCatching null
+            val getDrawableM = iconObj.javaClass.methods.firstOrNull {
+                it.name == "getDrawable" && it.parameterCount == 1 && Context::class.java.isAssignableFrom(it.parameterTypes[0])
+            } ?: iconObj.javaClass.methods.firstOrNull {
+                it.name == "getInvisibleDrawable" && it.parameterCount == 1 && Context::class.java.isAssignableFrom(it.parameterTypes[0])
+            } ?: return@runCatching null
+            val d = getDrawableM.invoke(iconObj, context) as? android.graphics.drawable.Drawable
+            d?.mutate()
+        }.getOrNull() ?: return null
+        nativeIconCache[spec] = loaded
+        return loaded.constantState?.newDrawable(context.resources)?.mutate() ?: loaded.mutate()
+    }
+
     fun destroy() {
         torchCallback?.let { cb ->
             runCatching { cameraManager?.unregisterTorchCallback(cb) }
@@ -112,6 +136,7 @@ class SystemUiBridge(
         cachedMediaToken = null
         discoveredTiles.clear()
         tileStateCache.clear()
+        nativeIconCache.clear()
         discoveredViewModel = null
         onTileStateChanged = null
     }

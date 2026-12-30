@@ -714,7 +714,8 @@ class BentoQsView(
         var curBorderColor: Int = Color.TRANSPARENT,
         var curBorderW: Int = -1,
         var curActive: Boolean = false,
-        var stateAnim: android.animation.ValueAnimator? = null
+        var stateAnim: android.animation.ValueAnimator? = null,
+        val nativeIcon: android.graphics.drawable.Drawable? = null
     )
 
     private var lastBuiltWidthPx = -1
@@ -1014,6 +1015,7 @@ class BentoQsView(
         requestApplyInsets()
         ensureLayoutBuilt()
         post {
+            applyPanelBackground()
             updateTopClearance()
             refreshAllStates()
         }
@@ -1056,6 +1058,19 @@ class BentoQsView(
         }
     }
 
+    private fun tryCreateBackgroundBlur(blurRadiusPx: Int): android.graphics.drawable.Drawable? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return null
+        if (!isAttachedToWindow || blurRadiusPx <= 0) return null
+        return runCatching {
+            val mGetRoot = View::class.java.getMethod("getViewRootImpl")
+            val vri = mGetRoot.invoke(this) ?: return@runCatching null
+            val mCreate = vri.javaClass.getMethod("createBackgroundBlurDrawable")
+            val blurD = mCreate.invoke(vri) as? android.graphics.drawable.Drawable ?: return@runCatching null
+            blurD.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).invoke(blurD, blurRadiusPx)
+            blurD
+        }.getOrNull()
+    }
+
     private fun applyPanelBackground() {
         val pal = currentPalette()
         val base = pal.panelBase
@@ -1064,10 +1079,18 @@ class BentoQsView(
             background = null
         } else if (config.panelTranslucentMode) {
             val topA = (alpha * 0.42f).roundToInt().coerceIn(0, 255)
-            background = GradientDrawable(
+            val tint = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(QsConfig.applyAlpha(base, topA), QsConfig.applyAlpha(base, alpha))
             )
+            // Scale subtle frosted blur radius cleanly from transparency intensity (10..100% -> 14..78px)
+            val blurPx = (14 + ((config.transparencyIntensity.coerceIn(0, 100) / 100f) * 64f)).roundToInt()
+            val blur = if (config.transparencyIntensity > 0) tryCreateBackgroundBlur(blurPx) else null
+            background = if (blur != null) {
+                android.graphics.drawable.LayerDrawable(arrayOf(blur, tint))
+            } else {
+                tint
+            }
         } else {
             setBackgroundColor(QsConfig.applyAlpha(base, alpha))
         }
@@ -1783,6 +1806,13 @@ class BentoQsView(
         style: com.axionqs.bento.config.TileStyle? = null
     ): View {
         val iconDrawable = BentoIconDrawable.forContext(context, iconForSpec(spec), primaryText)
+        val nativeIcon = if (spec.startsWith("custom(", ignoreCase = true)) {
+            bridge.readCustomTileIcon(spec)?.apply {
+                setTintMode(android.graphics.PorterDuff.Mode.SRC_IN)
+                setTint(primaryText)
+            }
+        } else null
+        val displayIcon: android.graphics.drawable.Drawable = nativeIcon ?: iconDrawable
         val effRadiusDp = if (style != null && style.radiusDp >= 0) style.radiusDp else config.tileRadius
         val effPillRadiusDp = if (style != null && style.radiusDp >= 0) style.radiusDp else config.pillRadius
         val effShowSingleLabel = when (style?.showLabel ?: -1) {
@@ -1823,7 +1853,7 @@ class BentoQsView(
                     true
                 }
             }
-            val iv = ImageView(context).apply { setImageDrawable(iconDrawable) }
+            val iv = ImageView(context).apply { setImageDrawable(displayIcon) }
             root.addView(iv, LinearLayout.LayoutParams(iconSize, iconSize))
             val labelTv = if (effShowSingleLabel) {
                 TextView(context).apply {
@@ -1835,7 +1865,7 @@ class BentoQsView(
                     setPadding(dp(9), dp(2), dp(9), 0)
                 }.also { root.addView(it, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
             } else null
-            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, null, iv, labelTv, null, iconDrawable, 0, radius, style))
+            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, null, iv, labelTv, null, iconDrawable, 0, radius, style, nativeIcon = nativeIcon))
             return root
         }
 
@@ -1883,7 +1913,7 @@ class BentoQsView(
                     true
                 }
             }
-            val iv = ImageView(context).apply { setImageDrawable(iconDrawable) }
+            val iv = ImageView(context).apply { setImageDrawable(displayIcon) }
             badge.addView(iv, LayoutParams(iconSize, iconSize, Gravity.CENTER))
             root.addView(badge, LinearLayout.LayoutParams(badgeSize, badgeSize))
 
@@ -1908,7 +1938,7 @@ class BentoQsView(
             texts.addView(titleTv)
             texts.addView(subTv)
             root.addView(texts, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, badge, iv, titleTv, subTv, iconDrawable, badgeSize, radius, style))
+            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, badge, iv, titleTv, subTv, iconDrawable, badgeSize, radius, style, nativeIcon = nativeIcon))
             return root
         }
 
@@ -1958,7 +1988,7 @@ class BentoQsView(
                 true
             }
         }
-        val iv = ImageView(context).apply { setImageDrawable(iconDrawable) }
+        val iv = ImageView(context).apply { setImageDrawable(displayIcon) }
         badge.addView(iv, LayoutParams(iconSize, iconSize, Gravity.CENTER))
         root.addView(badge, LinearLayout.LayoutParams(badgeSize, badgeSize))
         root.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
@@ -1981,7 +2011,7 @@ class BentoQsView(
         root.addView(titleTv, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         root.addView(subTv, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, badge, iv, titleTv, subTv, iconDrawable, badgeSize, radius, style))
+        tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, badge, iv, titleTv, subTv, iconDrawable, badgeSize, radius, style, nativeIcon = nativeIcon))
         return root
     }
 
@@ -2352,11 +2382,15 @@ class BentoQsView(
             rootBgD.setColor(rC)
             if (badgeBgD != null) {
                 badgeBgD.setColor(bC)
-                holder.drawable.cutoutColor = bC
+                if (holder.nativeIcon == null) holder.drawable.cutoutColor = bC
             } else {
-                holder.drawable.cutoutColor = rC
+                if (holder.nativeIcon == null) holder.drawable.cutoutColor = rC
             }
-            holder.drawable.iconTint = iC
+            if (holder.nativeIcon != null) {
+                holder.nativeIcon.setTint(iC)
+            } else {
+                holder.drawable.iconTint = iC
+            }
             holder.titleView?.setTextColor(tC)
             holder.iconView.invalidate()
         }

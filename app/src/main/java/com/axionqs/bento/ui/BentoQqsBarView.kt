@@ -56,7 +56,8 @@ class BentoQqsBarView(
         var curBorderColor: Int = Color.TRANSPARENT,
         var curBorderW: Int = -1,
         var curActive: Boolean = false,
-        var stateAnim: android.animation.ValueAnimator? = null
+        var stateAnim: android.animation.ValueAnimator? = null,
+        val nativeIcon: android.graphics.drawable.Drawable? = null
     )
 
     private val holders = mutableListOf<Holder>()
@@ -428,6 +429,13 @@ class BentoQqsBarView(
         style: com.axionqs.bento.config.TileStyle? = null
     ): View {
         val d = BentoIconDrawable.forContext(context, iconForSpec(spec), primaryText)
+        val nativeIcon = if (spec.startsWith("custom(", ignoreCase = true)) {
+            bridge.readCustomTileIcon(spec)?.apply {
+                setTintMode(android.graphics.PorterDuff.Mode.SRC_IN)
+                setTint(primaryText)
+            }
+        } else null
+        val displayIcon: android.graphics.drawable.Drawable = nativeIcon ?: d
         val effShowSingleLabel = (style?.showLabel ?: -1) == 1
         val effShowPillTitle = (style?.showLabel ?: -1) != 0
         val effShowSubtitle = when (style?.showSubtitle ?: -1) {
@@ -459,7 +467,7 @@ class BentoQqsBarView(
                     true
                 }
             }
-            val iv = ImageView(context).apply { setImageDrawable(d) }
+            val iv = ImageView(context).apply { setImageDrawable(displayIcon) }
             btn.addView(iv, LinearLayout.LayoutParams(iconSize, iconSize))
             val labelTv = if (effShowSingleLabel) {
                 TextView(context).apply {
@@ -471,7 +479,7 @@ class BentoQqsBarView(
                     setPadding(dp(6), dp(2), dp(6), 0)
                 }.also { btn.addView(it, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
             } else null
-            holders.add(Holder(spec, false, btn, null, iv, labelTv, null, d, 0, r, style))
+            holders.add(Holder(spec, false, btn, null, iv, labelTv, null, d, 0, r, style, nativeIcon = nativeIcon))
             return btn
         }
 
@@ -519,7 +527,7 @@ class BentoQqsBarView(
                 true
             }
         }
-        val iv = ImageView(context).apply { setImageDrawable(d) }
+        val iv = ImageView(context).apply { setImageDrawable(displayIcon) }
         badge.addView(iv, LayoutParams(iconSize, iconSize, Gravity.CENTER))
         root.addView(badge, LinearLayout.LayoutParams(badgeSize, badgeSize))
 
@@ -549,7 +557,7 @@ class BentoQqsBarView(
             if (isVertical) LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             else LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         )
-        holders.add(Holder(spec, isVertical, root, badge, iv, titleTv, subTv, d, badgeSize, radius, style))
+        holders.add(Holder(spec, isVertical, root, badge, iv, titleTv, subTv, d, badgeSize, radius, style, nativeIcon = nativeIcon))
         return root
     }
 
@@ -698,11 +706,15 @@ class BentoQqsBarView(
             rootBgD.setColor(rC)
             if (badgeBgD != null) {
                 badgeBgD.setColor(bC)
-                h.drawable.cutoutColor = bC
+                if (h.nativeIcon == null) h.drawable.cutoutColor = bC
             } else {
-                h.drawable.cutoutColor = rC
+                if (h.nativeIcon == null) h.drawable.cutoutColor = rC
             }
-            h.drawable.iconTint = iC
+            if (h.nativeIcon != null) {
+                h.nativeIcon.setTint(iC)
+            } else {
+                h.drawable.iconTint = iC
+            }
             h.titleView?.setTextColor(tC)
             h.iconView.invalidate()
         }

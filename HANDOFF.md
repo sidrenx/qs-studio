@@ -28,7 +28,7 @@ Next task:
   - `custom(com.google.android.gms/.nearby.sharing.SharingTileService)` (Quick Share)
 
 ## 3. Current Release State
-- **Latest release:** `v0.6.2-alpha` (`versionCode = 25`)
+- **Latest release:** `v0.6.3-alpha` (`versionCode = 26`)
 - **Repo:** `https://github.com/sidrenx/axion-qs-bento` (private, branch `main`)
 - **What's already shipped:**
   - `v0.1.0`–`v0.1.1`: Core LSPosed module (`QSFragmentCompose` `onCreateView`/`setQsExpansion`/`setExpanded` hooks), `CrashGuard` circuit breaker, `ConfigProvider` + `XSharedPreferences` dual config bridge.
@@ -51,6 +51,7 @@ Next task:
   - `v0.6.0`: **In-shade Bento Edit Mode** with **long-press & drag to move/reorder** directly inside the QS panel (`Full QS` & `Short QS` toggle, floating lifted ghost snapshot, auto page-flip / edge auto-scroll, inline resize & remove bar, `−` remove badges, bottom Add tray for unused tiles & widgets, `"Style…"` jump to `TileEditorActivity`, persistent save via `ConfigProvider.call("saveConfig")` + `ConfigStore.saveFromSystemUi()`).
   - `v0.6.1`: **Real QS feel & 120Hz smoothness** — event-driven `QSTileImpl` hooks (`handleStateChanged` / `fireStateChanged`) with debounced single-tile flush & alias propagation, `tileStateCache`, zero-allocation reusable `GradientDrawable` + smooth `190ms` color/tint/cutout morph animations & `STATE_UNAVAILABLE` dimming on both `BentoQsView` and `BentoQqsBarView`, continuous `scrollX`-driven page dots (`QsHorizontalPager.onScrollProgress`), `lastContainerKey` cache in `applyContainerLayoutForOrientation()`, and smart `mediaTickRunnable` pausing automatically when media is paused.
   - `v0.6.2`: **Lockscreen Security Gating + Android 17 Drag-to-Resize Handles + Smooth Drag Reflow** — `ActivityStarter` capture & `KeyguardManager` gating on Edit Mode, Settings, Customizer, TileEditor, Running Services, More menu, and sensitive tiles/dialogs (with auto-exit if locked while editing); replaced `1×1`/`2×1`/`2×2` chip buttons with right/bottom pill drag-to-resize handles on the selected tile; added smooth `190ms` slide-out-of-the-way reflow animations (`captureEditPositions` / `rebuildWithReflow`) on reorder, resize, and remove.
+  - `v0.6.3`: **Real 3rd-Party Tile Icons + Live Frosted Blur** — cached `QSTile.State.icon` loader (`SystemUiBridge.readCustomTileIcon`) rendering real icons for `custom(...)` tiles (Dolby Atmos, Quick Share, Network Mode, Song Search, etc.) with smooth animated tinting in both `BentoQsView` and `BentoQqsBarView`, plus Android 12+ `BackgroundBlurDrawable` frosted blur layered under translucent tint in `BentoQsView.applyPanelBackground()` (graceful fallback on unsupported ROMs).
 - **Planned next phases:**
   - Phase 2 (`v0.6.0-alpha`): Bluetooth Fast Pair `productImage` + L/R/Case battery + `2×2` multi-device pager, multi-session media carousel, `2×2` Stacked Tiles.
   - Phase 3 (`v0.7.0-alpha`): Cross-ROM `QsHostAdapter` (`ComposeQsHostAdapter`, `LegacyQsHostAdapter`, `SceneContainerHostAdapter`, optional overlay fallback).
