@@ -71,12 +71,15 @@ class SystemUiBridge(
     private var torchEnabled = false
     private var torchCameraId: String? = null
     private var torchCallback: CameraManager.TorchCallback? = null
+    @Volatile var torchMaxLevel: Int = 1
+        private set
     private var lastNonZeroVolume = 5
 
     private val discoveredTiles = HashMap<String, java.lang.ref.WeakReference<Any>>()
     private var discoveredViewModel: Any? = null
     private var graphScannedOnce = false
     private var lastMediaDebug = "uninitialized"
+    @Volatile var lastDialogDebug: String = "none"
     var hapticsEnabled: Boolean = true
     var onTileStateChanged: ((String) -> Unit)? = null
     var diagnosticSummary: String = "Scanning..."
@@ -143,6 +146,11 @@ class SystemUiBridge(
                 val facing = chars.get(CameraCharacteristics.LENS_FACING)
                 if (hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK) {
                     torchCameraId = id
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        torchMaxLevel = runCatching {
+                            chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                        }.getOrDefault(1)
+                    }
                     break
                 }
             }
@@ -495,93 +503,188 @@ class SystemUiBridge(
                     val m = vm.javaClass.methods.firstOrNull { it.name == "showDialog" && it.parameterCount <= 1 }
                         ?: return@runCatching false
                     if (m.parameterCount == 0) m.invoke(vm) else m.invoke(vm, null)
+                    lastDialogDebug = "bt->vm.${m.name}"
                     true
                 }.getOrDefault(false)
                 if (vmOk) return
 
                 // 2) Try live Bluetooth QSTile click (on PixelOS 17 Compose QS, BT tile click opens the dialog!)
-                if (invokeTileClick(spec, "click")) return
+                if (invokeTileClick(spec, "click")) {
+                    lastDialogDebug = "bt->tile.click"
+                    return
+                }
+                lastDialogDebug = "bt->settings"
                 collapsePanelsAndLaunch(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             }
 
-            "wifi" -> {
-                if (openSystemInternetDialog(preferWifiOnly = true)) return
-                if (invokeTileClick("wifi", "click") || invokeTileClick("internet", "click")) return
-                collapsePanelsAndLaunch(Intent("android.settings.panel.action.WIFI"))
+            "wifi", "internet", "cell" -> {
+                // Always open full native Internet popup (includes BOTH Mobile Data + Wi-Fi!)
+                if (openSystemInternetDialog()) return
+                if (invokeTileClick("internet", "click") || invokeTileClick("wifi", "click")) {
+                    lastDialogDebug = "$spec->tile.click"
+                    return
+                }
+                lastDialogDebug = "$spec->panel.INTERNET_CONNECTIVITY"
+                collapsePanelsAndLaunch(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
             }
 
-            "internet", "cell" -> {
-                if (openSystemInternetDialog(preferWifiOnly = false)) return
-                if (invokeTileClick(spec, "click")) return
-                collapsePanelsAndLaunch(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+            "flashlight", "torch" -> {
+                if (!openSystemFlashlightDialog(spec)) {
+                    clickTile(spec)
+                }
             }
 
             else -> clickTile(spec)
         }
     }
 
-    private fun openSystemInternetDialog(preferWifiOnly: Boolean): Boolean {
-        // 1) Captured InternetDialogManager.create(aboveStatusBar, canConfigMobileData, canConfigWifi, expandable/view)
+    private fun buildSafeArgs(m: java.lang.reflect.Method, boolValue: Boolean = true): Array<Any?> {
+        return Array(m.parameterCount) { i ->
+            when (m.parameterTypes[i]) {
+                Boolean::class.javaPrimitiveType, java.lang.Boolean::class.java -> boolValue
+                Int::class.javaPrimitiveType, java.lang.Integer::class.java -> 0
+                Long::class.javaPrimitiveType, java.lang.Long::class.java -> 0L
+                Float::class.javaPrimitiveType, java.lang.Float::class.java -> 0f
+                Double::class.javaPrimitiveType, java.lang.Double::class.java -> 0.0
+                Short::class.javaPrimitiveType, java.lang.Short::class.java -> 0.toShort()
+                Byte::class.javaPrimitiveType, java.lang.Byte::class.java -> 0.toByte()
+                Char::class.javaPrimitiveType, java.lang.Character::class.java -> ' '
+                else -> null
+            }
+        }
+    }
+
+    private fun tryShowDialogOnObject(target: Any?, label: String): Boolean {
+        target ?: return false
+        val methods = (target.javaClass.methods + target.javaClass.declaredMethods)
+            .distinctBy { "${it.name}:${it.parameterTypes.joinToString { p -> p.name }}" }
+        // Try showDialog / show / open methods first
+        val showCandidates = methods.filter {
+            (it.name == "showDialog" || it.name == "show" || it.name == "createAndShow") &&
+                it.parameterCount <= 4
+        }.sortedBy { it.parameterCount }
+        for (m in showCandidates) {
+            val ok = runCatching {
+                m.isAccessible = true
+                m.invoke(target, *buildSafeArgs(m, true))
+                lastDialogDebug = "$label.${m.name}(x${m.parameterCount})"
+                true
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        // Fallback: createDialog(...).show()
+        val createCandidates = methods.filter {
+            it.name == "createDialog" && it.parameterCount <= 2
+        }.sortedBy { it.parameterCount }
+        for (m in createCandidates) {
+            val ok = runCatching {
+                m.isAccessible = true
+                val dlg = m.invoke(target, *buildSafeArgs(m, true)) as? android.app.Dialog ?: return@runCatching false
+                dlg.show()
+                lastDialogDebug = "$label.${m.name}().show"
+                true
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
+    }
+
+    private fun openSystemInternetDialog(): Boolean {
+        // 1) Captured InternetDialogManager.create(aboveStatusBar, canConfigMobileData=true, canConfigWifi=true, ...)
         val mgrOk = runCatching {
             val mgr = SystemUiRegistry.internetDialogMgrRef?.get() ?: return@runCatching false
-            val methods = mgr.javaClass.methods.filter { it.name == "create" && it.parameterCount >= 3 }
+            val methods = (mgr.javaClass.methods + mgr.javaClass.declaredMethods)
+                .distinctBy { "${it.name}:${it.parameterTypes.joinToString { p -> p.name }}" }
+                .filter { it.name == "create" && it.parameterCount >= 3 }
+                .sortedBy { it.parameterCount }
             for (m in methods) {
-                val args = arrayOfNulls<Any>(m.parameterCount)
-                var boolIdx = 0
-                for (i in m.parameterTypes.indices) {
-                    args[i] = when (m.parameterTypes[i]) {
-                        Boolean::class.javaPrimitiveType, java.lang.Boolean::class.java -> {
-                            val v = if (preferWifiOnly) (boolIdx != 1) else true
-                            boolIdx++
-                            v
-                        }
-                        else -> null
-                    }
-                }
-                val ok = runCatching { m.invoke(mgr, *args); true }.getOrDefault(false)
+                val ok = runCatching {
+                    m.isAccessible = true
+                    m.invoke(mgr, *buildSafeArgs(m, true))
+                    lastDialogDebug = "inetMgr.create(x${m.parameterCount})"
+                    true
+                }.getOrDefault(false)
                 if (ok) return@runCatching true
             }
             false
         }.getOrDefault(false)
         if (mgrOk) return true
 
-        // 2) Captured InternetDialogDelegate.createDialog().show() / showDialog(...)
-        return runCatching {
-            val del = SystemUiRegistry.internetDialogDelegateRef?.get() ?: return@runCatching false
-            val showM = del.javaClass.methods.firstOrNull {
-                it.name == "showDialog" && (it.parameterCount == 0 || (it.parameterCount == 1 && !it.parameterTypes[0].isPrimitive))
-            }
-            if (showM != null) {
-                if (showM.parameterCount == 0) showM.invoke(del) else showM.invoke(del, null)
-                return@runCatching true
-            }
-            val createM = del.javaClass.methods.firstOrNull { it.name == "createDialog" && it.parameterCount == 0 }
-            val dlg = createM?.invoke(del) as? android.app.Dialog ?: return@runCatching false
-            dlg.show()
-            true
-        }.getOrDefault(false)
+        // 2) Captured InternetDialogDelegate / Legacy / DetailsViewModel
+        if (tryShowDialogOnObject(SystemUiRegistry.internetDialogDelegateRef?.get(), "inetDel")) return true
+        if (tryShowDialogOnObject(SystemUiRegistry.internetDialogDelegateLegacyRef?.get(), "inetLeg")) return true
+        if (tryShowDialogOnObject(SystemUiRegistry.internetDetailsVmRef?.get(), "inetVm")) return true
+
+        // 3) Scan live "internet" / "wifi" tile fields for embedded dialog manager/delegate
+        val tile = getTile("internet") ?: getTile("wifi")
+        if (tile != null) {
+            val scanned = runCatching {
+                var fCls: Class<*>? = tile.javaClass
+                while (fCls != null && fCls != Any::class.java) {
+                    for (f in fCls.declaredFields) {
+                        val fn = f.name.lowercase()
+                        if (fn.contains("dialog") || fn.contains("internetdetails")) {
+                            f.isAccessible = true
+                            val obj = f.get(tile) ?: continue
+                            if (tryShowDialogOnObject(obj, "tile.${f.name}")) return@runCatching true
+                            val cm = (obj.javaClass.methods + obj.javaClass.declaredMethods)
+                                .firstOrNull { it.name == "create" && it.parameterCount >= 3 }
+                            if (cm != null && runCatching { cm.isAccessible = true; cm.invoke(obj, *buildSafeArgs(cm, true)); true }.getOrDefault(false)) {
+                                lastDialogDebug = "tile.${f.name}.create"
+                                return@runCatching true
+                            }
+                        }
+                    }
+                    fCls = fCls.superclass
+                }
+                false
+            }.getOrDefault(false)
+            if (scanned) return true
+        }
+        return false
     }
 
     private fun openSystemFlashlightDialog(spec: String): Boolean {
-        // 1) Captured FlashlightDialogDelegate (Android 16/17 native strength dialog)
-        val delOk = runCatching {
-            val del = SystemUiRegistry.flashlightDialogDelegateRef?.get() ?: return@runCatching false
-            val showM = del.javaClass.methods.firstOrNull {
-                it.name == "showDialog" && (it.parameterCount == 0 || (it.parameterCount == 1 && !it.parameterTypes[0].isPrimitive))
-            }
-            if (showM != null) {
-                if (showM.parameterCount == 0) showM.invoke(del) else showM.invoke(del, null)
-                return@runCatching true
-            }
-            val createM = del.javaClass.methods.firstOrNull { it.name == "createDialog" && it.parameterCount == 0 }
-            val dlg = createM?.invoke(del) as? android.app.Dialog ?: return@runCatching false
-            dlg.show()
-            true
-        }.getOrDefault(false)
-        if (delOk) return true
+        // 1) Captured FlashlightDialogDelegate / ViewModel (Android 16/17 native strength dialog)
+        if (tryShowDialogOnObject(SystemUiRegistry.flashlightDialogDelegateRef?.get(), "flashDel")) return true
 
-        // 2) Native QSTile secondaryClick / longClick (PixelOS 17 opens real flashlight strength dialog)
-        return invokeTileClick(spec, "secondaryClick") || invokeTileClick(spec, "longClick")
+        // 2) Scan live Flashlight tile fields for any embedded dialog delegate / strength dialog
+        val tile = getTile(spec) ?: getTile("flashlight")
+        if (tile != null) {
+            val scanned = runCatching {
+                var fCls: Class<*>? = tile.javaClass
+                while (fCls != null && fCls != Any::class.java) {
+                    for (f in fCls.declaredFields) {
+                        val fn = f.name.lowercase()
+                        if (fn.contains("dialog") || fn.contains("strength")) {
+                            f.isAccessible = true
+                            val obj = f.get(tile) ?: continue
+                            if (tryShowDialogOnObject(obj, "flashTile.${f.name}")) return@runCatching true
+                        }
+                    }
+                    fCls = fCls.superclass
+                }
+                false
+            }.getOrDefault(false)
+            if (scanned) return true
+        }
+
+        // 3) Native QSTile secondaryClick / longClick (PixelOS 17 opens real flashlight strength dialog)
+        if (invokeTileClick(spec, "secondaryClick")) {
+            lastDialogDebug = "flash->secondaryClick"
+            return true
+        }
+        if (invokeTileClick(spec, "longClick")) {
+            lastDialogDebug = "flash->longClick"
+            return true
+        }
+        // Record available methods/fields for Diagnostics if native dialog wasn't found
+        val tileInfo = tile?.let {
+            val ms = it.javaClass.declaredMethods.map { m -> m.name }.distinct().take(12).joinToString(",")
+            "${it.javaClass.simpleName}[$ms]"
+        } ?: "nullTile"
+        lastDialogDebug = "flash->none(maxLvl=$torchMaxLevel,$tileInfo)"
+        return false
     }
 
     private fun invokeTileClick(spec: String, methodName: String): Boolean {

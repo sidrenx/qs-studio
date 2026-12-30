@@ -94,7 +94,10 @@ class RingerSliderView(context: Context) : View(context) {
     private var animPos = 2f
     private var animator: ValueAnimator? = null
     private var downX = 0f
+    private var downY = 0f
     private var dragging = false
+    private var axisRejected = false
+    var accidentalTouchGuard: Boolean = true
 
     fun setModeImmediate(index: Int) {
         val clamped = index.coerceIn(0, 2)
@@ -169,16 +172,37 @@ class RingerSliderView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
+                downY = event.y
                 dragging = false
-                isUserDragging = true
-                animate().cancel()
-                animate().scaleX(0.96f).scaleY(0.96f).setDuration(80L).start()
-                if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
-                parent?.requestDisallowInterceptTouchEvent(true)
+                axisRejected = false
+                isUserDragging = false
+                if (!accidentalTouchGuard) {
+                    isUserDragging = true
+                    animate().cancel()
+                    animate().scaleX(0.96f).scaleY(0.96f).setDuration(80L).start()
+                    if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!dragging && abs(event.x - downX) > touchSlop) dragging = true
+                if (axisRejected) return false
+                val dx = abs(event.x - downX)
+                val dy = abs(event.y - downY)
+                if (!dragging) {
+                    if (accidentalTouchGuard && dy > touchSlop * 1.1f && dy > dx * 1.1f) {
+                        axisRejected = true
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                        return false
+                    }
+                    if (dx > touchSlop * 1.15f && dx > dy * 1.25f) {
+                        dragging = true
+                        isUserDragging = true
+                        animate().cancel()
+                        animate().scaleX(0.96f).scaleY(0.96f).setDuration(80L).start()
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                }
                 if (dragging) {
                     val norm = ((event.x - outerPad) / (width - outerPad * 2f).coerceAtLeast(1f)).coerceIn(0f, 1f)
                     animator?.cancel()
@@ -190,15 +214,18 @@ class RingerSliderView(context: Context) : View(context) {
             MotionEvent.ACTION_UP -> {
                 animate().cancel()
                 animate().scaleX(1f).scaleY(1f).setDuration(190L).start()
-                val idx = ((event.x / width.toFloat().coerceAtLeast(1f)) * 3f).toInt().coerceIn(0, 2)
-                val changed = idx != ringerModeIndex
-                ringerModeIndex = idx
-                animateTo(idx.toFloat())
-                if (changed || !dragging) {
-                    if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
-                    onModeSelected?.invoke(idx)
+                if (!axisRejected) {
+                    val idx = ((event.x / width.toFloat().coerceAtLeast(1f)) * 3f).toInt().coerceIn(0, 2)
+                    val changed = idx != ringerModeIndex
+                    ringerModeIndex = idx
+                    animateTo(idx.toFloat())
+                    if (changed || !dragging) {
+                        if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                        onModeSelected?.invoke(idx)
+                    }
                 }
                 dragging = false
+                axisRejected = false
                 isUserDragging = false
                 parent?.requestDisallowInterceptTouchEvent(false)
                 return true
@@ -208,6 +235,7 @@ class RingerSliderView(context: Context) : View(context) {
                 animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
                 animateTo(ringerModeIndex.toFloat())
                 dragging = false
+                axisRejected = false
                 isUserDragging = false
                 parent?.requestDisallowInterceptTouchEvent(false)
                 return true

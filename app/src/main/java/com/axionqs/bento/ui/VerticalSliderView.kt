@@ -72,6 +72,7 @@ class VerticalSliderView(
         }
 
     var hapticsEnabled: Boolean = true
+    var accidentalTouchGuard: Boolean = true
     var showPercentOnLarge: Boolean = false
     var sliderStyle: Int = 0 // 0=Capsule (Platform), 1=M3 Expressive (Axion 2.8)
         set(value) {
@@ -103,6 +104,7 @@ class VerticalSliderView(
     private var downX = 0f
     private var downY = 0f
     private var dragging = false
+    private var axisRejected = false
     private var lastHapticStep = -1
 
     private val isHorizontal: Boolean get() = width > height * 1.25f
@@ -291,16 +293,43 @@ class VerticalSliderView(
                 downX = event.x
                 downY = event.y
                 dragging = false
-                isUserDragging = true
-                animate().cancel()
-                animate().scaleX(0.97f).scaleY(0.985f).setDuration(70L).start()
-                if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
-                parent?.requestDisallowInterceptTouchEvent(true)
+                axisRejected = false
+                isUserDragging = false
+                if (!accidentalTouchGuard) {
+                    isUserDragging = true
+                    animate().cancel()
+                    animate().scaleX(0.97f).scaleY(0.985f).setDuration(70L).start()
+                    if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                val delta = if (isHorizontal) abs(event.x - downX) else abs(event.y - downY)
-                if (!dragging && delta > touchSlop) dragging = true
+                if (axisRejected) return false
+                val dx = abs(event.x - downX)
+                val dy = abs(event.y - downY)
+                if (!dragging) {
+                    if (accidentalTouchGuard) {
+                        val along = if (isHorizontal) dx else dy
+                        val perp = if (isHorizontal) dy else dx
+                        if (perp > touchSlop * 1.05f && perp > along * 1.1f) {
+                            axisRejected = true
+                            parent?.requestDisallowInterceptTouchEvent(false)
+                            return false
+                        }
+                        if (along > touchSlop * 1.2f && along > perp * 1.25f) {
+                            dragging = true
+                            isUserDragging = true
+                            animate().cancel()
+                            animate().scaleX(0.97f).scaleY(0.985f).setDuration(70L).start()
+                            if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                    } else if ((if (isHorizontal) dx else dy) > touchSlop) {
+                        dragging = true
+                        isUserDragging = true
+                    }
+                }
                 if (dragging) updateFromTouch(event.x, event.y, true)
                 return true
             }
@@ -310,7 +339,7 @@ class VerticalSliderView(
                 if (dragging) {
                     updateFromTouch(event.x, event.y, true)
                     onProgressCommit?.invoke(progress)
-                } else {
+                } else if (!axisRejected) {
                     val onIconZone = if (isHorizontal) {
                         event.x <= height.coerceAtMost((width * 0.30f).toInt())
                     } else {
@@ -320,12 +349,13 @@ class VerticalSliderView(
                     if (onIconZone && onIconTap != null) {
                         onIconTap?.invoke()
                         if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
-                    } else {
+                    } else if (!accidentalTouchGuard) {
                         updateFromTouch(event.x, event.y, true)
                         onProgressCommit?.invoke(progress)
                     }
                 }
                 dragging = false
+                axisRejected = false
                 isUserDragging = false
                 lastHapticStep = -1
                 parent?.requestDisallowInterceptTouchEvent(false)
@@ -335,6 +365,7 @@ class VerticalSliderView(
                 animate().cancel()
                 animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
                 dragging = false
+                axisRejected = false
                 isUserDragging = false
                 lastHapticStep = -1
                 parent?.requestDisallowInterceptTouchEvent(false)

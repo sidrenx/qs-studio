@@ -506,6 +506,20 @@ class MainActivity : Activity() {
                                 mediaShowSeekBar = config.mediaShowSeekBar,
                                 mediaTrimLetterbox = config.mediaTrimLetterbox,
                                 mediaPopupOnLongPress = config.mediaPopupOnLongPress,
+                                mediaPlayBtnIconSize = config.mediaPlayBtnIconSize,
+                                mediaPlayBtnWidth = config.mediaPlayBtnWidth,
+                                mediaPlayBtnHeight = config.mediaPlayBtnHeight,
+                                mediaPlayBtnRadius = config.mediaPlayBtnRadius,
+                                mediaPlayBtnBorderWidth = config.mediaPlayBtnBorderWidth,
+                                mediaPlayBtnBorderAlpha = config.mediaPlayBtnBorderAlpha,
+                                mediaPlayBtnBorderColor = config.mediaPlayBtnBorderColor,
+                                mediaPlayBtnPos = config.mediaPlayBtnPos,
+                                mediaPlayBtnOffsetX = config.mediaPlayBtnOffsetX,
+                                mediaPlayBtnOffsetY = config.mediaPlayBtnOffsetY,
+                                qsRowsPerPage = config.qsRowsPerPage,
+                                qsHorizontalPaging = config.qsHorizontalPaging,
+                                accidentalTouchGuard = config.accidentalTouchGuard,
+                                landscapeSplitShade = config.landscapeSplitShade,
                                 sliderHaptics = config.sliderHaptics,
                                 qsLayoutJson = config.qsLayoutJson,
                                 qqsLayoutJson = config.qqsLayoutJson
@@ -602,6 +616,57 @@ class MainActivity : Activity() {
             }
         }
 
+        addSection("Media Play/Pause Button") { card ->
+            addLabel(card, "Position (Style 0)", t)
+            val posScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                setPadding(0, dp(4), 0, dp(6))
+            }
+            val posRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val posBtns = mutableListOf<Button>()
+            QsConfig.mediaPlayBtnPosNames.forEachIndexed { idx, name ->
+                val b = makeChipButton(name, if (idx == config.mediaPlayBtnPos) t.accent else t.bgElevated, if (idx == config.mediaPlayBtnPos) t.accentInk else t.textPrimary) {
+                    applyConfig(config.copy(mediaPlayBtnPos = idx), immediateSave = true)
+                    posBtns.forEachIndexed { i, ob ->
+                        val s = i == idx
+                        ob.background = rounded(if (s) t.accent else t.bgElevated, 999)
+                        ob.setTextColor(if (s) t.accentInk else t.textPrimary)
+                    }
+                }
+                posBtns.add(b)
+                posRow.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply { marginEnd = dp(6) })
+            }
+            posScroll.addView(posRow)
+            card.addView(posScroll)
+            addSlider(card, "Icon Size", config.mediaPlayBtnIconSize, 10, 28, "dp") {
+                applyConfig(config.copy(mediaPlayBtnIconSize = it))
+            }
+            addSlider(card, "Background Width", config.mediaPlayBtnWidth, 24, 64, "dp") {
+                applyConfig(config.copy(mediaPlayBtnWidth = it))
+            }
+            addSlider(card, "Background Height", config.mediaPlayBtnHeight, 22, 56, "dp") {
+                applyConfig(config.copy(mediaPlayBtnHeight = it))
+            }
+            addSlider(card, "Corner Radius (28+ = Pill)", config.mediaPlayBtnRadius.coerceAtMost(32), 0, 32, "dp", circleAt = 28) {
+                applyConfig(config.copy(mediaPlayBtnRadius = if (it >= 28) 999 else it))
+            }
+            addSlider(card, "Border Width", config.mediaPlayBtnBorderWidth, 0, 4, "dp") {
+                applyConfig(config.copy(mediaPlayBtnBorderWidth = it))
+            }
+            addSlider(card, "Border Opacity", config.mediaPlayBtnBorderAlpha, 0, 255, "") {
+                applyConfig(config.copy(mediaPlayBtnBorderAlpha = it))
+            }
+            addHexRow(card, "Border Color", config.mediaPlayBtnBorderColor, t) {
+                applyConfig(config.copy(mediaPlayBtnBorderColor = it))
+            }
+            addSlider(card, "Horizontal Offset (X)", config.mediaPlayBtnOffsetX, -60, 60, "dp") {
+                applyConfig(config.copy(mediaPlayBtnOffsetX = it))
+            }
+            addSlider(card, "Vertical Offset (Y)", config.mediaPlayBtnOffsetY, -60, 60, "dp") {
+                applyConfig(config.copy(mediaPlayBtnOffsetY = it))
+            }
+        }
+
         addSection("Sliders & Motion") { card ->
             addSwitch(card, "Show Vertical Sliders", "Volume & brightness capsules", config.showVerticalSliders) {
                 applyConfig(config.copy(showVerticalSliders = it))
@@ -631,10 +696,16 @@ class MainActivity : Activity() {
     private fun buildLayoutTab() {
         val t = ui()
         addSection("Grid & Landscape") { card ->
-            addSlider(card, "Portrait Columns", config.columns, 3, 5, "") {
+            addSwitch(card, "Horizontal Paged Full QS", "Fixed grid page in portrait (no vertical scroll) — swipe left/right", config.qsHorizontalPaging) {
+                applyConfig(config.copy(qsHorizontalPaging = it), immediateSave = true)
+            }
+            addSlider(card, "Rows per Page (max 7)", config.qsRowsPerPage, 3, 7, "") {
+                applyConfig(config.copy(qsRowsPerPage = it))
+            }
+            addSlider(card, "Columns (4–5)", config.columns.coerceIn(4, 5), 4, 5, "") {
                 applyConfig(config.copy(columns = it))
             }
-            addSwitch(card, "Landscape Split-Shade", "Left half: our QS Panel · Right half: PixelOS notifications", config.landscapeSplitShade) {
+            addSwitch(card, "Landscape Split-Shade (Native)", "Uses PixelOS split shade: QS left · Notifications right (restart SystemUI if toggled)", config.landscapeSplitShade) {
                 applyConfig(config.copy(landscapeSplitShade = it), immediateSave = true)
             }
             addLabel(card, "Landscape Columns (when Split-Shade OFF)", t)
@@ -662,7 +733,7 @@ class MainActivity : Activity() {
             addSlider(card, "Vertical Gap", config.gapV, 4, 24, "dp") {
                 applyConfig(config.copy(gapV = it))
             }
-            addSlider(card, "Default Icon Tile Rows", config.maxIconTileRows, 1, 6, "") {
+            addSlider(card, "Icon Tile Rows (when paging OFF)", config.maxIconTileRows, 1, 6, "") {
                 applyConfig(config.copy(maxIconTileRows = it))
             }
         }
@@ -759,6 +830,9 @@ class MainActivity : Activity() {
         }
 
         addSection("Safety & Diagnostics") { card ->
+            addSwitch(card, "Accidental Touch Guard", "Axis-lock sliders & ignore stray taps/post-swipe clicks", config.accidentalTouchGuard) {
+                applyConfig(config.copy(accidentalTouchGuard = it), immediateSave = true)
+            }
             addSwitch(card, "Crash-Loop Watchdog", "Auto-disable after 3 SystemUI restarts in 30s", config.crashGuardEnabled) {
                 applyConfig(config.copy(crashGuardEnabled = it))
             }
@@ -777,6 +851,9 @@ class MainActivity : Activity() {
                 showDiagnosticsDialog()
             }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(6) })
             card.addView(row)
+            card.addView(makeChipButton("Restart SystemUI (Apply Split-Shade)", t.bgElevated, t.textPrimary) {
+                restartSystemUi()
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply { topMargin = dp(8) })
         }
 
         addSection("Backup & System") { card ->

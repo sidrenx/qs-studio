@@ -28,7 +28,7 @@ Next task:
   - `custom(com.google.android.gms/.nearby.sharing.SharingTileService)` (Quick Share)
 
 ## 3. Current Release State
-- **Latest release:** `v0.4.4-alpha` (`versionCode = 18`)
+- **Latest release:** `v0.5.0-alpha` (`versionCode = 19`)
 - **Repo:** `https://github.com/sidrenx/axion-qs-bento` (private, branch `main`)
 - **What's already shipped:**
   - `v0.1.0`–`v0.1.1`: Core LSPosed module (`QSFragmentCompose` `onCreateView`/`setQsExpansion`/`setExpanded` hooks), `CrashGuard` circuit breaker, `ConfigProvider` + `XSharedPreferences` dual config bridge.
@@ -43,35 +43,41 @@ Next task:
   - `v0.4.1` (`commit f51e3f3`): Pinned header slot fixing `ShadeHeader` scroll overlap, eager Full QS cold-mount + post-update sync, translucent backdrop mode, curve-aware expressive slider thumb inset, tightened Style 0 media header.
   - `v0.4.2` (`commit 29863a4`): Landscape column system, unified Dark/Light `QsPalette`, `transparencyIntensity` (0–100%), and tabbed `MainActivity` redesign with `Port`/`Land` preview.
   - `v0.4.3`: Hotfix from real-device screenshots (Short QS portrait width check, removed 1dp tile/pill borders, unlocked `BentoGridPacker` columns `3..10`, square landscape `1×1` circles).
-  - `v0.4.4`:
-    - **Landscape Split-Shade (`landscapeSplitShade = true` default):** left 50% hosts Bento QS / QQS Bar (`Gravity.START`, compact center-seam padding, stale pre-rotation width guard, matching `BentoPreviewView` mock notification half); right 50% stays empty so touches pass straight through to PixelOS notifications.
-    - **Native SystemUI dialogs for Wi-Fi/Internet & Torch:** removed custom generated Wi-Fi & Torch popups (~615 lines pruned from `SystemUiDialogs.kt`), hooked `InternetDialogDelegate` & `FlashlightDialogDelegate`, and delegated via `InternetDialogManager.create(...)` / `FlashlightDialogDelegate` / live `QSTileImpl` clicks with Settings panel fallback.
-    - **Bug fixes:** fixed `QsConfig.effectivePanelAlpha()` ignoring `panelTintAlpha`, and hardened `SystemUiBridge.invokeTileClick()` to try all matching `methods + declaredMethods` overloads including `handle*` fallbacks.
+  - `v0.4.4`: Landscape split-shade initial layout & native dialog pruning (`InternetDialogDelegate`, `FlashlightDialogDelegate`), `effectivePanelAlpha()` fix, overloaded `invokeTileClick()`.
+  - `v0.5.0`:
+    - **Native Android Split-Shade:** hooks `config_use_split_notification_shade`, `SplitShadeStateControllerImpl`, and `LargeScreenUtils.shouldUseSplitNotificationShade` (landscape-only) so real PixelOS notifications sit on the right half; detects `alreadySplitBySystem` to avoid double-halving; adds **Restart SystemUI (Apply Split-Shade)** button.
+    - **Native Combined Internet & Torch Dialogs:** Wi-Fi/Internet/Cell all open native full Internet dialog (`canConfigMobileData = true, canConfigWifi = true`) with `InternetDialogDelegateLegacy` / `InternetDetailsViewModel` / `InternetTileUserActionInteractor` support and `buildSafeArgs()` primitive safety; Torch delegates strictly to native flashlight dialog/interactor and logs `torchMaxLevel` + `lastDialogDebug` in Diagnostics.
+    - **Horizontal Paged Portrait Full QS (`QsHorizontalPager.kt`):** default 7×4 screenshot-matched Page 1 layout with smooth snapping horizontal swipe + dot indicator (no vertical scroll when paging ON); supports max `7×5`, min `<7×4` (`qsRowsPerPage` `3..7`, `columns` `4..5`).
+    - **Accidental Touch Guard:** axis-locked sliders (`VerticalSliderView`, `RingerSliderView`, `WavySeekBar`), disabled accidental tap-to-jump on slider body, and post-open / post-swipe tap guard.
+    - **Customizable Media Play/Pause Button:** sleeker `34×28dp` / `16dp` icon default + full settings for icon size, width, height, radius, border width/opacity/color, position (`0..5`), and X/Y offsets.
+    - **Smooth QQS ↔ QS Cross-Fade:** overlapping smoothstep glide/scale + pre-warming + transient `LAYER_TYPE_HARDWARE`.
+    - **Full Per-Tile Customization (`TileStyle`):** label, visibility, subtitle, radius, icon/badge/text sizes, active/inactive colors, opacity, border width/color, and preferred page editable per tile in `TileEditorActivity` and previewed across `BentoQsView`, `BentoQqsBarView`, and `BentoPreviewView`.
 - **Planned next phases:**
-  - Phase 2 (`v0.5.0-alpha`): Bluetooth Fast Pair `productImage` + L/R/Case battery + `2×2` multi-device pager, multi-session media carousel, `2×2` Stacked Tiles.
-  - Phase 3 (`v0.6.0-alpha`): Cross-ROM `QsHostAdapter` (`ComposeQsHostAdapter`, `LegacyQsHostAdapter`, `SceneContainerHostAdapter`, optional overlay fallback).
+  - Phase 2 (`v0.6.0-alpha`): Bluetooth Fast Pair `productImage` + L/R/Case battery + `2×2` multi-device pager, multi-session media carousel, `2×2` Stacked Tiles.
+  - Phase 3 (`v0.7.0-alpha`): Cross-ROM `QsHostAdapter` (`ComposeQsHostAdapter`, `LegacyQsHostAdapter`, `SceneContainerHostAdapter`, optional overlay fallback).
 
 ## 4. Key Files
 | File | Responsibility |
 | --- | --- |
 | `app/src/main/java/com/axionqs/bento/config/QsConfig.kt` | All customization fields, glass tint resolver, JSON serialization, presets |
-| `app/src/main/java/com/axionqs/bento/config/BentoLayout.kt` | `BentoItem`, built-in controls, `canonicalKey()`, `friendlyName()`, `BentoGridPacker` |
-| `app/src/main/java/com/axionqs/bento/hook/QsBentoHook.kt` | `QSFragmentCompose` hooks, split-shade layout, expansion visibility, QQS collapse |
-| `app/src/main/java/com/axionqs/bento/hook/SystemUiRegistry.kt` | Constructor/method hooks capturing live `QSTileImpl`, controllers, dialog delegates, `MediaData` |
-| `app/src/main/java/com/axionqs/bento/hook/SystemUiBridge.kt` | Hardware toggles, Ringer/Mute/Auto-Brightness, native Torch & Wi-Fi/BT dialogs, media |
-| `app/src/main/java/com/axionqs/bento/ui/BentoQsView.kt` | Full expanded QS panel (scroll-safe `ScrollView`, dynamic row heights) |
-| `app/src/main/java/com/axionqs/bento/ui/BentoQqsBarView.kt` | Single-swipe QQS strip |
-| `app/src/main/java/com/axionqs/bento/ui/RingerSliderView.kt` | Pure-Canvas Axion 2.8 3-way Ringer Mode pill slider (Silent/Vibrate/Ring) |
-| `app/src/main/java/com/axionqs/bento/ui/MediaCardView.kt` | 2×2 / 4×2 Media Player (6 styles incl. `Pixel Squiggly` wavy seek bar) |
+| `app/src/main/java/com/axionqs/bento/config/BentoLayout.kt` | `TileStyle`, `BentoItem`, built-in controls, `canonicalKey()`, `friendlyName()`, `BentoGridPacker` (`pack` + `packPaged`) |
+| `app/src/main/java/com/axionqs/bento/hook/QsBentoHook.kt` | `QSFragmentCompose` hooks, native split-shade hooks, smooth QQS↔QS cross-fade, QQS collapse |
+| `app/src/main/java/com/axionqs/bento/hook/SystemUiRegistry.kt` | Constructor/method hooks capturing live `QSTileImpl`, controllers, dialog delegates, `SplitShadeStateControllerImpl`, `MediaData` |
+| `app/src/main/java/com/axionqs/bento/hook/SystemUiBridge.kt` | Hardware toggles, Ringer/Mute/Auto-Brightness, native Internet/Torch/BT dialogs, `torchMaxLevel`, `lastDialogDebug`, media |
+| `app/src/main/java/com/axionqs/bento/ui/QsHorizontalPager.kt` | Pure-framework snapping horizontal pager with axis lock & swipe guard |
+| `app/src/main/java/com/axionqs/bento/ui/BentoQsView.kt` | Full expanded QS panel (paged portrait / scrolling landscape, `TileStyle`, touch guard) |
+| `app/src/main/java/com/axionqs/bento/ui/BentoQqsBarView.kt` | Single-swipe QQS strip (`TileStyle`, Play/Pause customization) |
+| `app/src/main/java/com/axionqs/bento/ui/RingerSliderView.kt` | Pure-Canvas Axion 2.8 3-way Ringer Mode pill slider (Silent/Vibrate/Ring, axis-locked) |
+| `app/src/main/java/com/axionqs/bento/ui/MediaCardView.kt` | 2×2 / 4×2 Media Player (6 styles incl. `Pixel Squiggly`, customizable Play/Pause button) |
 | `app/src/main/java/com/axionqs/bento/ui/CompactMediaView.kt` | 1×1, 2×1, 1×2, 4×1 compact media player |
 | `app/src/main/java/com/axionqs/bento/ui/MediaArtUtils.kt` | Auto-crop black letterbox bars, soft backdrop, `generationId`-keyed LRU cache |
 | `app/src/main/java/com/axionqs/bento/ui/SystemUiDialogs.kt` | Axion 2.9 blurred Expanded Media Popup |
 | `app/src/main/java/com/axionqs/bento/ui/BentoIcons.kt` | Pure Canvas vector icon set |
 | `app/src/main/java/com/axionqs/bento/ui/BentoMotion.kt` | Axion 2.8 area-aware press animations & `VibrationEffect` haptics |
-| `app/src/main/java/com/axionqs/bento/ui/VerticalSliderView.kt` | Adaptive Capsule & M3 Expressive vertical/horizontal sliders |
-| `app/src/main/java/com/axionqs/bento/ui/BentoPreviewView.kt` | Full unclipped WYSIWYG preview matching `BentoGridPacker` |
-| `app/src/main/java/com/axionqs/bento/ui/MainActivity.kt` | Companion settings UI, live preview, presets, JSON backup, diagnostics |
-| `app/src/main/java/com/axionqs/bento/ui/TileEditorActivity.kt` | Custom tile/widget editor with 4-way move, resize, `2×2` split helpers, catalog |
+| `app/src/main/java/com/axionqs/bento/ui/VerticalSliderView.kt` | Adaptive Capsule & M3 Expressive sliders (axis-locked, no stray tap-to-jump) |
+| `app/src/main/java/com/axionqs/bento/ui/BentoPreviewView.kt` | Full unclipped WYSIWYG preview matching `BentoGridPacker` (`packPaged`, `TileStyle`, Play/Pause) |
+| `app/src/main/java/com/axionqs/bento/ui/MainActivity.kt` | Companion settings UI, live preview, presets, JSON backup, diagnostics, Restart SystemUI |
+| `app/src/main/java/com/axionqs/bento/ui/TileEditorActivity.kt` | Custom tile/widget editor with `Cols`/`Rows` bar, page dividers, `TileStyle` dialog, 4-way move, resize, `2×2` split helpers |
 
 ## 5. Architecture & Constraints
 - **Zero AndroidX / Compose / AppCompat dependencies** — pure Android Framework + Canvas UI so `SystemUI` never hits classloader conflicts.

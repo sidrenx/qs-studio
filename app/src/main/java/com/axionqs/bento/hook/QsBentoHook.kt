@@ -50,9 +50,25 @@ object QsBentoHook {
     private var loggedFirstExpansion = false
     private var loggedMinHeight = false
     private var loggedTopPadding = false
+    private var loggedSplitShade = false
     private var lastStockMediaHidden: Boolean? = null
+    private var splitShadeResId: Int = 0
+    private var splitShadeHooksInstalled = false
+    private var bentoWasShown = false
+    private var qqsWasShown = false
     private var keyguardManager: android.app.KeyguardManager? = null
     private val savedMediaViewStates = java.util.WeakHashMap<View, Pair<Int, Float>>()
+
+    private fun isSplitShadeActiveFor(res: android.content.res.Resources?): Boolean {
+        if (!config.enabled || !config.landscapeSplitShade || CrashGuard.safeModeActive || config.forceBypass) return false
+        val r = res ?: appContextRef?.get()?.resources ?: return false
+        return r.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    }
+
+    private fun smoothStep(t: Float): Float {
+        val c = t.coerceIn(0f, 1f)
+        return c * c * (3f - 2f * c)
+    }
 
     private val configReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -102,6 +118,8 @@ object QsBentoHook {
     }
 
     fun install(lpparam: XC_LoadPackage.LoadPackageParam) {
+        installSplitShadeHooks(lpparam.classLoader)
+
         val qsClass = runCatching {
             XposedHelpers.findClass(QS_FRAGMENT_COMPOSE, lpparam.classLoader)
         }.getOrElse {
@@ -445,12 +463,18 @@ object QsBentoHook {
         val frameW = rootFrameRef?.get()?.width?.takeIf {
             it > 0 && if (isLand) it >= (dmW * 0.85f).toInt() else it <= (dmW * 1.15f).toInt()
         } ?: dmW
-        val targetW = if (split) (frameW * 0.50f).toInt() else FrameLayout.LayoutParams.MATCH_PARENT
+        val targetW = if (split) {
+            // Check if SystemUI native split-shade ALREADY narrowed the QS container to ~50% width!
+            val alreadySplitBySystem = rootFrameRef?.get()?.width?.let { it in 1 until (dmW * 0.72f).toInt() } == true
+            if (alreadySplitBySystem) FrameLayout.LayoutParams.MATCH_PARENT else (frameW * 0.50f).toInt()
+        } else {
+            FrameLayout.LayoutParams.MATCH_PARENT
+        }
 
         bentoViewRef?.get()?.let { bento ->
             val lp = (bento.layoutParams as? FrameLayout.LayoutParams)
                 ?: FrameLayout.LayoutParams(targetW, FrameLayout.LayoutParams.MATCH_PARENT)
-            val newGravity = if (split) Gravity.START else Gravity.FILL
+            val newGravity = if (split && targetW != FrameLayout.LayoutParams.MATCH_PARENT) Gravity.START else Gravity.FILL
             if (lp.width != targetW || lp.height != FrameLayout.LayoutParams.MATCH_PARENT || lp.gravity != newGravity) {
                 lp.width = targetW
                 lp.height = FrameLayout.LayoutParams.MATCH_PARENT
@@ -461,12 +485,69 @@ object QsBentoHook {
         qqsBarRef?.get()?.let { qqs ->
             val lp = (qqs.layoutParams as? FrameLayout.LayoutParams)
                 ?: FrameLayout.LayoutParams(targetW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP)
-            val newGravity = if (split) (Gravity.START or Gravity.TOP) else Gravity.TOP
+            val newGravity = if (split && targetW != FrameLayout.LayoutParams.MATCH_PARENT) (Gravity.START or Gravity.TOP) else Gravity.TOP
             if (lp.width != targetW || lp.height != FrameLayout.LayoutParams.WRAP_CONTENT || lp.gravity != newGravity) {
                 lp.width = targetW
                 lp.height = FrameLayout.LayoutParams.WRAP_CONTENT
                 lp.gravity = newGravity
                 qqs.layoutParams = lp
+            }
+        }
+    }
+
+    private fun installSplitShadeHooks(cl: ClassLoader) {
+        if (splitShadeHooksInstalled) return
+        splitShadeHooksInstalled = true
+
+        // 1) Hook Resources.getBoolean for SystemUI's config_use_split_notification_shade
+        runCatching {
+            val resClass = android.content.res.Resources::class.java
+            val m = resClass.getDeclaredMethod("getBoolean", Int::class.javaPrimitiveType)
+            XposedBridge.hookMethod(m, object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val id = param.args.firstOrNull() as? Int ?: return
+                    val res = param.thisObject as? android.content.res.Resources ?: return
+                    if (splitShadeResId == 0) {
+                        val pkg = runCatching { res.getResourcePackageName(id) }.getOrNull()
+                        if (pkg == "com.android.systemui") {
+                            val name = runCatching { res.getResourceEntryName(id) }.getOrNull()
+                            if (name == "config_use_split_notification_shade") {
+                                splitShadeResId = id
+                                XposedBridge.log("[AxionQsBento] Found config_use_split_notification_shade=0x${id.toString(16)}")
+                            }
+                        }
+                    }
+                    if (id == splitShadeResId && splitShadeResId != 0 && isSplitShadeActiveFor(res)) {
+                        if (!loggedSplitShade) {
+                            loggedSplitShade = true
+                            XposedBridge.log("[AxionQsBento] Enabling native SystemUI landscape split shade")
+                        }
+                        param.result = true
+                    }
+                }
+            })
+        }.onFailure {
+            XposedBridge.log("[AxionQsBento] split-shade res hook skipped: ${it.message}")
+        }
+
+        // 2) Hook SplitShadeStateControllerImpl & LargeScreenUtils shouldUseSplitNotificationShade
+        listOf(
+            "com.android.systemui.statusbar.policy.SplitShadeStateControllerImpl",
+            "com.android.systemui.util.LargeScreenUtils"
+        ).forEach { clsName ->
+            runCatching {
+                val cls = XposedHelpers.findClass(clsName, cl)
+                val unhooks = XposedBridge.hookAllMethods(cls, "shouldUseSplitNotificationShade", object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val res = param.args.firstOrNull { it is android.content.res.Resources } as? android.content.res.Resources
+                        if (isSplitShadeActiveFor(res)) {
+                            param.result = true
+                        }
+                    }
+                })
+                if (unhooks.isNotEmpty()) {
+                    XposedBridge.log("[AxionQsBento] Hooked ${cls.simpleName}.shouldUseSplitNotificationShade x${unhooks.size}")
+                }
             }
         }
     }
@@ -509,29 +590,90 @@ object QsBentoHook {
         }
 
         val active = config.enabled && !CrashGuard.safeModeActive && !editModeBypass && !sessionBypass
-        val showFullQs = active && lastQsExpansion > 0.06f
-        val showCompactQqs = active && config.showBentoQqs && !showFullQs && lastPanelExpansion > 0.15f
+        val d = bento.resources.displayMetrics.density
+        val qsExp = lastQsExpansion.coerceIn(0f, 1f)
+        val panelExp = lastPanelExpansion.coerceIn(0f, 1f)
 
-        if (showFullQs) {
+        // Pre-warm Bento Full QS silently once shade begins pulling so transition has ZERO frame drop
+        if (active && panelExp > 0.04f && bento.isLayoutEmpty()) {
             applyContainerLayoutForOrientation()
-            val mappedAlpha = ((lastQsExpansion - 0.06f) / 0.42f).coerceIn(0f, 1f)
-            if (bento.visibility != View.VISIBLE) {
-                bento.visibility = View.VISIBLE
-                bento.bringToFront()
-                bento.ensureLayoutBuilt()
-                bento.requestLayout()
-                bento.refreshAllStates()
-            } else if (bento.isLayoutEmpty()) {
-                bento.ensureLayoutBuilt()
-                bento.requestLayout()
-                bento.refreshAllStates()
-            }
-            bento.alpha = mappedAlpha
-            bento.translationY = (1f - mappedAlpha) * (-10f * bento.resources.displayMetrics.density)
+            bento.ensureLayoutBuilt()
+        }
 
+        val transitioning = active && ((qsExp > 0.01f && qsExp < 0.99f) || (panelExp > 0.01f && panelExp < 0.99f && qsExp <= 0.01f))
+        val targetLayer = if (transitioning) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
+
+        // Overlapping smooth cross-fade curves:
+        //   QQS glides up & fades out cleanly over qsExp 0.00 -> 0.24
+        //   Full QS glides down into place & fades in smoothly over qsExp 0.04 -> 0.44
+        val qqsEnter = smoothStep((panelExp - 0.10f) / 0.28f)
+        val qqsExit = smoothStep(qsExp / 0.24f)
+        val qqsAlpha = if (active && config.showBentoQqs && qqs != null) {
+            (qqsEnter * (1f - qqsExit)).coerceIn(0f, 1f)
+        } else 0f
+
+        val bentoAlpha = if (active && qsExp > 0.04f) {
+            smoothStep((qsExp - 0.04f) / 0.40f)
+        } else 0f
+
+        val anyCustomVisible = active && (bentoAlpha > 0.01f || qqsAlpha > 0.01f)
+
+        if (anyCustomVisible) {
+            applyContainerLayoutForOrientation()
+
+            // Full QS (Bento)
+            if (bentoAlpha > 0.01f) {
+                if (bento.layerType != targetLayer) bento.setLayerType(targetLayer, null)
+                if (bento.visibility != View.VISIBLE) {
+                    bento.visibility = View.VISIBLE
+                    if (!bentoWasShown) {
+                        bentoWasShown = true
+                        bento.notifyPanelOpened()
+                        bento.refreshAllStates()
+                    }
+                }
+                if (qsExp > 0.06f) bento.bringToFront()
+                bento.alpha = bentoAlpha
+                bento.translationY = (1f - bentoAlpha) * (-14f * d)
+                val bScale = 0.985f + 0.015f * bentoAlpha
+                bento.scaleX = bScale
+                bento.scaleY = bScale
+            } else {
+                bentoWasShown = false
+                if (bento.layerType != View.LAYER_TYPE_NONE) bento.setLayerType(View.LAYER_TYPE_NONE, null)
+                bento.alpha = 0f
+                bento.translationY = 0f
+                bento.scaleX = 1f
+                bento.scaleY = 1f
+                if (bento.visibility != View.GONE) bento.visibility = View.GONE
+            }
+
+            // Short QS (QQS)
             if (qqs != null) {
-                qqs.alpha = 0f
-                if (qqs.visibility != View.GONE) qqs.visibility = View.GONE
+                if (qqsAlpha > 0.01f) {
+                    if (qqs.layerType != targetLayer) qqs.setLayerType(targetLayer, null)
+                    if (qqs.visibility != View.VISIBLE) {
+                        qqs.visibility = View.VISIBLE
+                        if (!qqsWasShown) {
+                            qqsWasShown = true
+                            qqs.refreshAll()
+                        }
+                    }
+                    if (qsExp <= 0.06f) qqs.bringToFront()
+                    qqs.alpha = qqsAlpha
+                    qqs.translationY = (-12f * d) * qqsExit
+                    val qScale = 1f - 0.025f * qqsExit
+                    qqs.scaleX = qScale
+                    qqs.scaleY = qScale
+                } else {
+                    qqsWasShown = false
+                    if (qqs.layerType != View.LAYER_TYPE_NONE) qqs.setLayerType(View.LAYER_TYPE_NONE, null)
+                    qqs.alpha = 0f
+                    qqs.translationY = 0f
+                    qqs.scaleX = 1f
+                    qqs.scaleY = 1f
+                    if (qqs.visibility != View.GONE) qqs.visibility = View.GONE
+                }
             }
 
             if (stock != null) {
@@ -540,32 +682,21 @@ object QsBentoHook {
             }
             setStockMediaHidden(bento.rootView, true)
             startMediaTicker()
-        } else if (showCompactQqs && qqs != null) {
-            applyContainerLayoutForOrientation()
-            val qqsAlpha = ((lastPanelExpansion - 0.15f) / 0.35f).coerceIn(0f, 1f)
-            bento.alpha = 0f
-            bento.translationY = 0f
-            if (bento.visibility != View.GONE) bento.visibility = View.GONE
-
-            if (qqs.visibility != View.VISIBLE) {
-                qqs.visibility = View.VISIBLE
-                qqs.bringToFront()
-                qqs.refreshAll()
-            }
-            qqs.alpha = qqsAlpha
-
-            if (stock != null) {
-                stock.alpha = 0f
-                if (stock.visibility != View.INVISIBLE) stock.visibility = View.INVISIBLE
-            }
-            setStockMediaHidden(qqs.rootView, true)
-            startMediaTicker()
         } else {
+            bentoWasShown = false
+            qqsWasShown = false
+            if (bento.layerType != View.LAYER_TYPE_NONE) bento.setLayerType(View.LAYER_TYPE_NONE, null)
             bento.alpha = 0f
             bento.translationY = 0f
+            bento.scaleX = 1f
+            bento.scaleY = 1f
             if (bento.visibility != View.GONE) bento.visibility = View.GONE
             if (qqs != null) {
+                if (qqs.layerType != View.LAYER_TYPE_NONE) qqs.setLayerType(View.LAYER_TYPE_NONE, null)
                 qqs.alpha = 0f
+                qqs.translationY = 0f
+                qqs.scaleX = 1f
+                qqs.scaleY = 1f
                 if (qqs.visibility != View.GONE) qqs.visibility = View.GONE
             }
             if (stock != null) {
@@ -705,13 +836,17 @@ object QsBentoHook {
         val bento = bentoViewRef?.get()
         val qqs = qqsBarRef?.get()
         val isLand = ctx.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val frameW = rootFrameRef?.get()?.width ?: -1
+        val dmW = ctx.resources.displayMetrics.widthPixels
         val diag = buildString {
             append("Status: $status\n")
             append("SafeMode: ${CrashGuard.safeModeActive}\n")
             append("Enabled: ${config.enabled} Bypass(cfg/sess/edit)=${config.forceBypass}/$sessionBypass/$editModeBypass\n")
-            append("Orient: ${if (isLand) "LANDSCAPE" else "PORTRAIT"} Cols: ${config.effectiveColumns(isLand)} Theme: mode=${config.themeMode} dark=${config.isDarkResolved(ctx)}\n")
-            append("BlurOn: ${QsConfig.isWindowBlurEnabled(ctx)} Translucent: ${config.panelTranslucentMode} Intensity: ${config.transparencyIntensity}% Alpha: ${config.panelTintAlpha} (eff=${config.effectivePanelAlpha()})\n")
+            append("Orient: ${if (isLand) "LANDSCAPE" else "PORTRAIT"} Cols: ${config.effectiveColumns(isLand)} Rows/Pg: ${config.qsRowsPerPage} Paged: ${config.qsHorizontalPaging}\n")
+            append("SplitShade: cfg=${config.landscapeSplitShade} resId=0x${splitShadeResId.toString(16)} frameW=${frameW}/${dmW}\n")
+            append("Theme: mode=${config.themeMode} dark=${config.isDarkResolved(ctx)} BlurOn: ${QsConfig.isWindowBlurEnabled(ctx)} Intensity: ${config.transparencyIntensity}% Alpha: ${config.panelTintAlpha} (eff=${config.effectivePanelAlpha()})\n")
             append("QsExp: $lastQsExpansion PanelExp: $lastPanelExpansion\n")
+            append("TorchMaxLvl: ${bridgeRef?.torchMaxLevel ?: -1} LastDlg: ${bridgeRef?.lastDialogDebug ?: "none"}\n")
             append("Bento: mounted=${bento != null} size=${bento?.width ?: -1}x${bento?.height ?: -1} vis=${bento?.visibility ?: -1} items=${bento?.contentItemCount() ?: -1} err=${bento?.lastBuildError ?: "none"}\n")
             append("Qqs: mounted=${qqs != null} size=${qqs?.width ?: -1}x${qqs?.height ?: -1} vis=${qqs?.visibility ?: -1}\n")
             bridgeRef?.diagnosticSummary?.let { append("\n").append(it) }

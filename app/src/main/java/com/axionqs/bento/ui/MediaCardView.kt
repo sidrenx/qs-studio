@@ -136,6 +136,36 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             durationView.setTextColor(value)
         }
 
+    // Customizable Play/Pause button (smaller sleeker defaults)
+    var playBtnIconSizePx: Int = dpI(16f)
+    var playBtnWidthPx: Int = dpI(34f)
+    var playBtnHeightPx: Int = dpI(28f)
+    var playBtnRadiusPx: Float = dp(9f)
+    var playBtnBorderWidthPx: Int = 0
+    var playBtnBorderColor: Int = Color.argb(160, 255, 255, 255)
+    var playBtnPos: Int = 0
+    var playBtnOffsetXPx: Int = 0
+    var playBtnOffsetYPx: Int = dpI(4f)
+    var accidentalTouchGuard: Boolean = true
+        set(value) {
+            field = value
+            seekBarView.accidentalTouchGuard = value
+        }
+
+    fun applyPlayBtnConfig(cfg: com.axionqs.bento.config.QsConfig) {
+        playBtnIconSizePx = dpI(cfg.mediaPlayBtnIconSize.toFloat())
+        playBtnWidthPx = dpI(cfg.mediaPlayBtnWidth.toFloat())
+        playBtnHeightPx = dpI(cfg.mediaPlayBtnHeight.toFloat())
+        playBtnRadiusPx = dp(cfg.mediaPlayBtnRadius.toFloat())
+        playBtnBorderWidthPx = if (cfg.mediaPlayBtnBorderWidth > 0) dpI(cfg.mediaPlayBtnBorderWidth.toFloat()).coerceAtLeast(1) else 0
+        val bCol = com.axionqs.bento.config.QsConfig.parseColorSafe(cfg.mediaPlayBtnBorderColor, Color.WHITE)
+        playBtnBorderColor = com.axionqs.bento.config.QsConfig.applyAlpha(bCol, cfg.mediaPlayBtnBorderAlpha)
+        playBtnPos = cfg.mediaPlayBtnPos
+        playBtnOffsetXPx = dpI(cfg.mediaPlayBtnOffsetX.toFloat())
+        playBtnOffsetYPx = dpI(cfg.mediaPlayBtnOffsetY.toFloat())
+        rebuildStructure()
+    }
+
     var onPrevClick: (() -> Unit)? = null
     var onPlayPauseClick: (() -> Unit)? = null
     var onNextClick: (() -> Unit)? = null
@@ -337,14 +367,27 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 })
                 outer.addView(topRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP))
 
-                // Floating right-center vibrant squircle Play/Pause pill (compact outer box, crisp 20dp inner icon)
-                outer.addView(
-                    playBtn,
-                    LayoutParams(dpI(40f), dpI(34f), Gravity.END or Gravity.CENTER_VERTICAL).apply {
-                        rightMargin = dpI(14f)
-                        topMargin = dpI(6f)
+                // Floating customizable Play/Pause pill (smaller sleeker defaults)
+                val pbGrav = when (playBtnPos) {
+                    1 -> Gravity.CENTER
+                    2 -> Gravity.START or Gravity.CENTER_VERTICAL
+                    3 -> Gravity.END or Gravity.BOTTOM
+                    4 -> Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
+                    5 -> Gravity.END or Gravity.TOP
+                    else -> Gravity.END or Gravity.CENTER_VERTICAL
+                }
+                val pbLp = LayoutParams(playBtnWidthPx.coerceAtLeast(dpI(22f)), playBtnHeightPx.coerceAtLeast(dpI(20f)), pbGrav).apply {
+                    when (playBtnPos) {
+                        0 -> rightMargin = dpI(12f)
+                        2 -> leftMargin = dpI(12f)
+                        3 -> { rightMargin = dpI(12f); bottomMargin = dpI(38f) }
+                        4 -> bottomMargin = dpI(38f)
+                        5 -> { rightMargin = dpI(34f); topMargin = dpI(10f) }
                     }
-                )
+                }
+                playBtn.translationX = playBtnOffsetXPx.toFloat()
+                playBtn.translationY = playBtnOffsetYPx.toFloat()
+                outer.addView(playBtn, pbLp)
 
                 // Bottom row: Prev | Animated Wavy Seek Bar | Next
                 val bottomRow = LinearLayout(context).apply {
@@ -536,7 +579,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 setupStandardSeekRow()
                 outputBtn.background = floatingChipBg()
                 controlsRow.addView(prevBtn, LinearLayout.LayoutParams(0, btnH, 1f))
-                controlsRow.addView(playBtn, LinearLayout.LayoutParams(dpI(50f), dpI(30f)).apply {
+                controlsRow.addView(playBtn, LinearLayout.LayoutParams(playBtnWidthPx.coerceAtLeast(dpI(24f)), playBtnHeightPx.coerceAtLeast(dpI(22f))).apply {
                     marginStart = dpI(6f); marginEnd = dpI(6f)
                 })
                 controlsRow.addView(nextBtn, LinearLayout.LayoutParams(0, btnH, 1f))
@@ -578,6 +621,10 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 rootFrame.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             }
         }
+        if (mediaStyle != 0) {
+            playBtn.translationX = 0f
+            playBtn.translationY = 0f
+        }
         updatePlayButtonAppearance()
         updateSeekVisibility()
     }
@@ -594,33 +641,39 @@ class MediaCardView(context: Context) : FrameLayout(context) {
 
     private fun updatePlayButtonAppearance() {
         val icon = if (isPlaying) BentoIcon.PAUSE else BentoIcon.PLAY
+        val maxR = minOf(playBtnWidthPx, playBtnHeightPx) / 2f
+        val padH = ((playBtnWidthPx - playBtnIconSizePx) / 2).coerceAtLeast(dpI(2f))
+        val padV = ((playBtnHeightPx - playBtnIconSizePx) / 2).coerceAtLeast(dpI(2f))
         when (mediaStyle) {
             0 -> {
-                // Vibrant artwork-matched squircle pill (tighter outer rectangle, crisp 20dp inner icon!)
                 val pillColor = processedArt?.vibrantColor ?: Color.parseColor("#C95035")
                 playBtn.background = GradientDrawable().apply {
                     setColor(pillColor)
-                    cornerRadius = dp(11f)
+                    cornerRadius = playBtnRadiusPx.coerceIn(0f, maxR)
+                    if (playBtnBorderWidthPx > 0) setStroke(playBtnBorderWidthPx, playBtnBorderColor)
                 }
-                playBtn.elevation = dp(4f)
-                val p = dpI(7f)
-                playBtn.setPadding(p, p, p, p)
+                playBtn.elevation = dp(3f)
+                playBtn.setPadding(padH, padV, padH, padV)
                 playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, Color.WHITE))
             }
             5 -> {
                 playBtn.background = GradientDrawable().apply {
                     setColor(accentColor)
-                    cornerRadius = 999f
+                    cornerRadius = playBtnRadiusPx.coerceIn(0f, maxR)
+                    if (playBtnBorderWidthPx > 0) setStroke(playBtnBorderWidthPx, playBtnBorderColor)
                 }
                 playBtn.elevation = 0f
-                val p = dpI(6f)
-                playBtn.setPadding(p, p, p, p)
+                playBtn.setPadding(padH, padV, padH, padV)
                 playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, activeIconColor))
             }
             else -> {
-                playBtn.background = null
+                playBtn.background = if (playBtnBorderWidthPx > 0) GradientDrawable().apply {
+                    setColor(Color.TRANSPARENT)
+                    cornerRadius = playBtnRadiusPx.coerceIn(0f, maxR)
+                    setStroke(playBtnBorderWidthPx, playBtnBorderColor)
+                } else null
                 playBtn.elevation = 0f
-                val p = dpI(4.5f)
+                val p = ((dpI(28f) - playBtnIconSizePx) / 2).coerceAtLeast(dpI(2f))
                 playBtn.setPadding(p, p, p, p)
                 playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, primaryTextColor))
             }
@@ -986,7 +1039,9 @@ class MediaCardView(context: Context) : FrameLayout(context) {
      */
     private class WavySeekBar(context: Context) : View(context) {
         private val d = context.resources.displayMetrics.density
+        private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat()
         var hapticsEnabled: Boolean = true
+        var accidentalTouchGuard: Boolean = true
         var progress: Float = 0f
             set(value) {
                 val c = value.coerceIn(0f, 1f)
@@ -1020,6 +1075,9 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         var isDragging = false
             private set
         var onSeekRelease: ((Float) -> Unit)? = null
+        private var downX = 0f
+        private var downY = 0f
+        private var axisRejected = false
 
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = trackColor
@@ -1099,26 +1157,51 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         override fun onTouchEvent(event: MotionEvent): Boolean {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    isDragging = true
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
-                    progress = touchToProgress(event.x)
+                    downX = event.x
+                    downY = event.y
+                    axisRejected = false
+                    isDragging = false
+                    if (!accidentalTouchGuard) {
+                        isDragging = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                        progress = touchToProgress(event.x)
+                    }
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    progress = touchToProgress(event.x)
+                    if (axisRejected) return false
+                    if (!isDragging) {
+                        val dx = kotlin.math.abs(event.x - downX)
+                        val dy = kotlin.math.abs(event.y - downY)
+                        if (dy > touchSlop && dy > dx * 1.1f) {
+                            axisRejected = true
+                            parent?.requestDisallowInterceptTouchEvent(false)
+                            return false
+                        }
+                        if (dx > touchSlop * 1.1f && dx > dy * 1.2f) {
+                            isDragging = true
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                            if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                        }
+                    }
+                    if (isDragging) progress = touchToProgress(event.x)
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
+                    if (isDragging) {
+                        val p = touchToProgress(event.x)
+                        progress = p
+                        onSeekRelease?.invoke(p)
+                    }
                     isDragging = false
-                    val p = touchToProgress(event.x)
-                    progress = p
-                    onSeekRelease?.invoke(p)
+                    axisRejected = false
                     parent?.requestDisallowInterceptTouchEvent(false)
                     return true
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     isDragging = false
+                    axisRejected = false
                     parent?.requestDisallowInterceptTouchEvent(false)
                     return true
                 }

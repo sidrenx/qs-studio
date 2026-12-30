@@ -44,7 +44,8 @@ class BentoQqsBarView(
         val subtitleView: TextView?,
         val drawable: BentoIconDrawable,
         val badgeSizePx: Int,
-        val cornerRadiusPx: Float
+        val cornerRadiusPx: Float,
+        val style: com.axionqs.bento.config.TileStyle? = null
     )
 
     private val holders = mutableListOf<Holder>()
@@ -235,6 +236,7 @@ class BentoQqsBarView(
             val left = p.col * (cellW + gapH)
             val top = if (p.row < packed.totalRows) rowTops[p.row] else 0
             val item = p.item
+            val st = item.style
 
             val view: View = when {
                 item.isMedia -> {
@@ -246,20 +248,26 @@ class BentoQqsBarView(
                         if (config.mediaPopupOnLongPress) openExpandedMediaPopup(accent, activeIcon)
                         else bridge.openMediaApp()
                     }
+                    val effRadius = dpF(if (st != null && st.radiusDp >= 0) st.radiusDp else if (p.colSpan == 1 && p.rowSpan == 1) config.tileRadius else config.mediaRadius)
+                    val effSurface = if (st?.inactiveBgHex?.isNotEmpty() == true) {
+                        QsConfig.parseColorSafe(st.inactiveBgHex, mediaSurface)
+                    } else mediaSurface
                     if (p.colSpan >= 2 && p.rowSpan >= 2) {
                         MediaCardView(context).apply {
-                            cornerRadiusPx = dpF(config.mediaRadius)
-                            surfaceColor = mediaSurface
+                            cornerRadiusPx = effRadius
+                            surfaceColor = effSurface
                             cardPaddingPx = dp(config.mediaPadding)
-                            accentColor = accent
-                            activeIconColor = activeIcon
+                            accentColor = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
+                            activeIconColor = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
                             mediaStyle = config.mediaStyle
                             artDimPercent = config.mediaArtDim
                             showSeekBar = config.mediaShowSeekBar
                             trimLetterbox = config.mediaTrimLetterbox
                             hapticsEnabled = config.sliderHaptics
+                            accidentalTouchGuard = config.accidentalTouchGuard
                             this.primaryTextColor = primaryText
                             this.secondaryTextColor = secondaryText
+                            applyPlayBtnConfig(config)
                             onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
                             onPlayPauseClick = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) }
                             onNextClick = { bridge.mediaNext(); postDelayed({ refreshMedia() }, 200) }
@@ -270,8 +278,8 @@ class BentoQqsBarView(
                         }.also { mediaCards.add(it) }
                     } else {
                         CompactMediaView(context, p.colSpan, p.rowSpan).apply {
-                            cornerRadiusPx = dpF(config.mediaRadius)
-                            surfaceColor = mediaSurface
+                            cornerRadiusPx = effRadius
+                            surfaceColor = effSurface
                             trimLetterbox = config.mediaTrimLetterbox
                             artDimPercent = config.mediaArtDim
                             hapticsEnabled = config.sliderHaptics
@@ -287,14 +295,15 @@ class BentoQqsBarView(
                 item.isSlider -> {
                     val isVol = item.isVolume
                     VerticalSliderView(context, if (isVol) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS).apply {
-                        cornerRadiusPx = dpF(config.sliderRadius)
+                        cornerRadiusPx = dpF(if (st != null && st.radiusDp >= 0) st.radiusDp else config.sliderRadius)
                         sliderStyle = config.sliderStyle
-                        trackColor = sliderTrack
-                        fillColor = accent
-                        iconColorOnFill = activeIcon
-                        iconColorOnTrack = primaryText
-                        iconSizePx = dpF(config.sliderIconSize)
+                        trackColor = if (st?.inactiveBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveBgHex, sliderTrack) else sliderTrack
+                        fillColor = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
+                        iconColorOnFill = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
+                        iconColorOnTrack = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, primaryText) else primaryText
+                        iconSizePx = dpF(if (st != null && st.iconSizeDp > 0) st.iconSizeDp else config.sliderIconSize)
                         hapticsEnabled = config.sliderHaptics
+                        accidentalTouchGuard = config.accidentalTouchGuard
                         showPercentOnLarge = p.colSpan >= 4 || (p.colSpan >= 2 && p.rowSpan >= 2)
                         progress = if (isVol) bridge.getVolumeProgress() else bridge.getBrightnessProgress()
                         onProgressChange = { prog, fromUser ->
@@ -313,12 +322,13 @@ class BentoQqsBarView(
                 }
                 item.isRinger -> {
                     RingerSliderView(context).apply {
-                        surfaceColor = inactiveSurface
-                        activeColor = accent
-                        activeIconColor = activeIcon
-                        inactiveIconColor = primaryText
-                        cornerRadiusPx = dpF(config.pillRadius)
+                        surfaceColor = if (st?.inactiveBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveBgHex, inactiveSurface) else inactiveSurface
+                        activeColor = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
+                        activeIconColor = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
+                        inactiveIconColor = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, primaryText) else primaryText
+                        cornerRadiusPx = dpF(if (st != null && st.radiusDp >= 0) st.radiusDp else config.pillRadius)
                         hapticsEnabled = config.sliderHaptics
+                        accidentalTouchGuard = config.accidentalTouchGuard
                         setModeImmediate(bridge.getRingerModeIndex())
                         zenMuted = bridge.isZenMuted()
                         onModeSelected = { idx ->
@@ -329,8 +339,8 @@ class BentoQqsBarView(
                 }
                 item.isAutoBrightness || item.isVolumeMute -> {
                     val isAuto = item.isAutoBrightness
-                    val r = dpF(config.tileRadius).coerceAtMost(minOf(boxW, boxH) / 2f)
-                    val iconSize = dp(config.tileIconSize).coerceAtMost(minOf(boxW, boxH) - dp(12))
+                    val r = dpF(if (st != null && st.radiusDp >= 0) st.radiusDp else config.tileRadius).coerceAtMost(minOf(boxW, boxH) / 2f)
+                    val iconSize = dp(if (st != null && st.iconSizeDp > 0) st.iconSizeDp else config.tileIconSize).coerceAtMost(minOf(boxW, boxH) - dp(12))
                     val d = BentoIconDrawable.forContext(context, if (isAuto) BentoIcon.AUTO_BRIGHTNESS else BentoIcon.VOLUME_MUTE, primaryText)
                     FrameLayout(context).apply {
                         background = makeRipple(inactiveSurface, r)
@@ -344,7 +354,7 @@ class BentoQqsBarView(
                         addView(ImageView(context).apply { setImageDrawable(d) }, LayoutParams(iconSize, iconSize, Gravity.CENTER))
                     }.also { if (isAuto) autoBrightControls.add(it to d) else volMuteControls.add(it to d) }
                 }
-                else -> buildTile(item.id, p.colSpan, p.rowSpan, boxW, boxH, accent, activeIcon, inactiveSurface, primaryText, secondaryText)
+                else -> buildTile(item.id, p.colSpan, p.rowSpan, boxW, boxH, accent, activeIcon, inactiveSurface, primaryText, secondaryText, st)
             }
 
             gridBox.addView(view, LayoutParams(boxW, boxH).apply {
@@ -367,13 +377,26 @@ class BentoQqsBarView(
         activeIcon: Int,
         inactiveSurface: Int,
         primaryText: Int,
-        secondaryText: Int
+        secondaryText: Int,
+        style: com.axionqs.bento.config.TileStyle? = null
     ): View {
         val d = BentoIconDrawable.forContext(context, iconForSpec(spec), primaryText)
+        val effShowSingleLabel = (style?.showLabel ?: -1) == 1
+        val effShowPillTitle = (style?.showLabel ?: -1) != 0
+        val effShowSubtitle = when (style?.showSubtitle ?: -1) {
+            1 -> true
+            0 -> false
+            else -> config.pillShowSubtitle
+        }
+        val effTitleSp = if (style != null && style.titleSizeSp > 0) style.titleSizeSp.toFloat() else config.pillTitleSize.toFloat()
+        val effSubSp = if (style != null && style.subtitleSizeSp > 0) style.subtitleSizeSp.toFloat() else config.pillSubtitleSize.toFloat()
+
         if (colSpan == 1 && rowSpan == 1) {
-            val r = dpF(config.tileRadius).coerceAtMost(minOf(wPx, hPx) / 2f)
-            val iconSize = dp(config.tileIconSize).coerceAtMost(minOf(wPx, hPx) - dp(12))
-            val btn = FrameLayout(context).apply {
+            val r = dpF(if (style != null && style.radiusDp >= 0) style.radiusDp else config.tileRadius).coerceAtMost(minOf(wPx, hPx) / 2f)
+            val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else config.tileIconSize).coerceAtMost(minOf(wPx, hPx) - dp(12))
+            val btn = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
                 background = makeRipple(inactiveSurface, r)
                 BentoMotion.attachAxionPress(this, 0.90f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 setOnClickListener {
@@ -390,14 +413,28 @@ class BentoQqsBarView(
                 }
             }
             val iv = ImageView(context).apply { setImageDrawable(d) }
-            btn.addView(iv, LayoutParams(iconSize, iconSize, Gravity.CENTER))
-            holders.add(Holder(spec, false, btn, null, iv, null, null, d, 0, r))
+            btn.addView(iv, LinearLayout.LayoutParams(iconSize, iconSize))
+            val labelTv = if (effShowSingleLabel) {
+                TextView(context).apply {
+                    setTextColor(primaryText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (style != null && style.titleSizeSp > 0) style.titleSizeSp.toFloat() else 8.5f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER
+                    setPadding(dp(6), dp(2), dp(6), 0)
+                }.also { btn.addView(it, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
+            } else null
+            holders.add(Holder(spec, false, btn, null, iv, labelTv, null, d, 0, r, style))
             return btn
         }
 
-        val radius = dpF(if (rowSpan >= 2 && colSpan >= 2) config.mediaRadius else config.pillRadius).coerceAtMost(minOf(wPx, hPx) / 2f)
-        val badgeSize = dp(config.pillBadgeSize).coerceAtMost(minOf(wPx, hPx) - dp(12))
-        val iconSize = dp(config.pillIconSize).coerceAtMost(badgeSize - dp(8))
+        val radius = dpF(
+            if (style != null && style.radiusDp >= 0) style.radiusDp
+            else if (rowSpan >= 2 && colSpan >= 2) config.mediaRadius
+            else config.pillRadius
+        ).coerceAtMost(minOf(wPx, hPx) / 2f)
+        val badgeSize = dp(if (style != null && style.badgeSizeDp > 0) style.badgeSizeDp else config.pillBadgeSize).coerceAtMost(minOf(wPx, hPx) - dp(12))
+        val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else config.pillIconSize).coerceAtMost(badgeSize - dp(8))
         val isVertical = rowSpan >= 2 && colSpan == 1
 
         val root = LinearLayout(context).apply {
@@ -445,17 +482,18 @@ class BentoQqsBarView(
         }
         val titleTv = TextView(context).apply {
             setTextColor(primaryText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, config.pillTitleSize.toFloat())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, effTitleSp)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             gravity = if (isVertical) Gravity.CENTER else Gravity.START
+            visibility = if (effShowPillTitle) View.VISIBLE else View.GONE
         }
         val subTv = TextView(context).apply {
             setTextColor(secondaryText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, config.pillSubtitleSize.toFloat())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, effSubSp)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            visibility = if (config.pillShowSubtitle && !isVertical) View.VISIBLE else View.GONE
+            visibility = if (effShowSubtitle && !isVertical) View.VISIBLE else View.GONE
         }
         texts.addView(titleTv)
         texts.addView(subTv)
@@ -464,7 +502,7 @@ class BentoQqsBarView(
             if (isVertical) LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             else LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         )
-        holders.add(Holder(spec, isVertical, root, badge, iv, titleTv, subTv, d, badgeSize, radius))
+        holders.add(Holder(spec, isVertical, root, badge, iv, titleTv, subTv, d, badgeSize, radius, style))
         return root
     }
 
@@ -536,26 +574,47 @@ class BentoQqsBarView(
 
         holders.forEach { h ->
             val state: TileUiState = bridge.readTileState(h.spec)
+            val st = h.style
+            val effAccent = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
+            val effActiveIcon = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
+            val baseInactive = if (st?.inactiveBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveBgHex, inactiveSurface) else inactiveSurface
+            val effInactive = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseInactive, st.bgAlpha) else baseInactive
+            val effActiveBg = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(effAccent, st.bgAlpha) else effAccent
+            val effPrimary = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, primaryText) else primaryText
+            val effLabel = if (st?.customLabel?.isNotEmpty() == true) st.customLabel else state.label
+            val borderW = if (st != null && st.borderWidthDp > 0) dp(st.borderWidthDp).coerceAtLeast(1) else 0
+            val borderCol = if (borderW > 0) {
+                if (st?.borderHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
+                else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
+            } else Color.TRANSPARENT
+            val effShowSub = when (st?.showSubtitle ?: -1) {
+                1 -> true
+                0 -> false
+                else -> config.pillShowSubtitle
+            }
+
             if (h.badge != null) {
-                h.root.background = makeRipple(inactiveSurface, h.cornerRadiusPx, pal.glassStroke, pal.ripple)
-                val badgeBg = if (state.active) accent else pal.inactiveBadge
-                h.badge.background = makeRipple(badgeBg, h.badgeSizePx / 2f, Color.TRANSPARENT, pal.ripple)
-                h.drawable.iconTint = if (state.active) activeIcon else primaryText
-                h.drawable.cutoutColor = if (state.active) accent else pal.cutoutInactive
-                h.titleView?.text = state.label
-                h.titleView?.setTextColor(primaryText)
+                h.root.background = makeRipple(effInactive, h.cornerRadiusPx, borderCol, pal.ripple, borderW)
+                val badgeBg = if (state.active) effActiveBg else pal.inactiveBadge
+                h.badge.background = makeRipple(badgeBg, h.badgeSizePx / 2f, Color.TRANSPARENT, pal.ripple, 0)
+                h.drawable.iconTint = if (state.active) effActiveIcon else effPrimary
+                h.drawable.cutoutColor = if (state.active) effActiveBg else pal.cutoutInactive
+                h.titleView?.text = effLabel
+                h.titleView?.setTextColor(effPrimary)
                 h.subtitleView?.setTextColor(pal.secondaryText)
-                if (!h.isVertical && config.pillShowSubtitle && state.subtitle.isNotBlank()) {
+                if (!h.isVertical && effShowSub && state.subtitle.isNotBlank()) {
                     h.subtitleView?.text = state.subtitle
                     h.subtitleView?.visibility = View.VISIBLE
                 } else {
                     h.subtitleView?.visibility = View.GONE
                 }
             } else {
-                val bgColor = if (state.active) accent else inactiveSurface
-                h.root.background = makeRipple(bgColor, h.cornerRadiusPx, if (state.active) Color.TRANSPARENT else pal.glassStroke, pal.ripple)
-                h.drawable.iconTint = if (state.active) activeIcon else primaryText
+                val bgColor = if (state.active) effActiveBg else effInactive
+                h.root.background = makeRipple(bgColor, h.cornerRadiusPx, borderCol, pal.ripple, borderW)
+                h.drawable.iconTint = if (state.active) effActiveIcon else effPrimary
                 h.drawable.cutoutColor = bgColor
+                h.titleView?.text = effLabel
+                h.titleView?.setTextColor(if (state.active) effActiveIcon else effPrimary)
             }
             h.iconView.invalidate()
         }
@@ -566,7 +625,7 @@ class BentoQqsBarView(
         autoBrightControls.forEach { (v, dr) ->
             val r = dpF(config.tileRadius).coerceAtMost(minOf(v.width.takeIf { it > 0 } ?: dp(68), v.height.takeIf { it > 0 } ?: dp(68)) / 2f)
             val bg = if (autoOn) accent else inactiveSurface
-            v.background = makeRipple(bg, r, if (autoOn) Color.TRANSPARENT else pal.glassStroke, pal.ripple)
+            v.background = makeRipple(bg, r, Color.TRANSPARENT, pal.ripple, 0)
             dr.iconTint = if (autoOn) activeIcon else primaryText
             dr.cutoutColor = bg
             dr.invalidateSelf()
@@ -575,7 +634,7 @@ class BentoQqsBarView(
         volMuteControls.forEach { (v, dr) ->
             val r = dpF(config.tileRadius).coerceAtMost(minOf(v.width.takeIf { it > 0 } ?: dp(68), v.height.takeIf { it > 0 } ?: dp(68)) / 2f)
             val bg = if (muted) accent else inactiveSurface
-            v.background = makeRipple(bg, r, if (muted) Color.TRANSPARENT else pal.glassStroke, pal.ripple)
+            v.background = makeRipple(bg, r, Color.TRANSPARENT, pal.ripple, 0)
             dr.iconTint = if (muted) activeIcon else primaryText
             dr.cutoutColor = bg
             dr.invalidateSelf()
@@ -601,13 +660,14 @@ class BentoQqsBarView(
         color: Int,
         cornerRadius: Float,
         strokeColor: Int = Color.TRANSPARENT,
-        rippleColor: Int = Color.argb(65, 255, 255, 255)
+        rippleColor: Int = Color.argb(65, 255, 255, 255),
+        strokeWidthPx: Int = 0
     ): RippleDrawable {
         val content = GradientDrawable().apply {
             setColor(color)
             this.cornerRadius = cornerRadius
-            if (strokeColor != Color.TRANSPARENT) {
-                setStroke(dp(1).coerceAtLeast(1), strokeColor)
+            if (strokeColor != Color.TRANSPARENT && strokeWidthPx > 0) {
+                setStroke(strokeWidthPx, strokeColor)
             }
         }
         val mask = GradientDrawable().apply { setColor(Color.WHITE); this.cornerRadius = cornerRadius }

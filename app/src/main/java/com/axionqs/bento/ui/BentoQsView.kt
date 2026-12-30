@@ -44,6 +44,50 @@ class BentoQsView(
     private fun dp(v: Int): Int = (v * density).roundToInt()
     private fun dpF(v: Int): Float = v * density
 
+    private val pager = QsHorizontalPager(context).apply {
+        clipChildren = true
+        clipToPadding = true
+        onPageChanged = { page -> updatePageDots(page) }
+    }
+    private val dotsRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+    }
+    private val pageDotViews = mutableListOf<View>()
+    private var lastPanelOpenMs = 0L
+    private var usingPagedMode = false
+
+    fun notifyPanelOpened() {
+        lastPanelOpenMs = android.os.SystemClock.uptimeMillis()
+    }
+
+    private fun isTouchGuarded(): Boolean {
+        if (!config.accidentalTouchGuard) return false
+        val now = android.os.SystemClock.uptimeMillis()
+        return (now - lastPanelOpenMs) < 160L || (usingPagedMode && pager.isRecentSwipe(160L))
+    }
+
+    private fun updatePageDots(activeIdx: Int) {
+        if (pageDotViews.isEmpty()) return
+        val pal = currentPalette()
+        val inactiveColor = if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
+        pageDotViews.forEachIndexed { idx, v ->
+            val sel = idx == activeIdx
+            val w = if (sel) dp(18) else dp(6)
+            val lp = (v.layoutParams as? LinearLayout.LayoutParams) ?: LinearLayout.LayoutParams(w, dp(6))
+            if (lp.width != w) {
+                lp.width = w
+                lp.height = dp(6)
+                v.layoutParams = lp
+            }
+            v.background = GradientDrawable().apply {
+                setColor(if (sel) pal.accent else inactiveColor)
+                cornerRadius = 999f
+            }
+        }
+    }
+
     private val scrollView = object : ScrollView(context) {
         private var startY = 0f
         private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
@@ -121,7 +165,8 @@ class BentoQsView(
         val subtitleView: TextView?,
         val drawable: BentoIconDrawable,
         val badgeSizePx: Int,
-        val cornerRadiusPx: Float
+        val cornerRadiusPx: Float,
+        val style: com.axionqs.bento.config.TileStyle? = null
     )
 
     private var lastBuiltWidthPx = -1
@@ -157,6 +202,8 @@ class BentoQsView(
         clipToPadding = true
         scrollView.addView(rootColumn, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         outerColumn.addView(headerSlot, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        outerColumn.addView(pager, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        outerColumn.addView(dotsRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         outerColumn.addView(scrollView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(outerColumn, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         setOnApplyWindowInsetsListener { _, insets ->
@@ -178,7 +225,7 @@ class BentoQsView(
             autoBrightControls.size + volMuteControls.size
 
     fun isLayoutEmpty(): Boolean =
-        rootColumn.childCount == 0 || contentItemCount() == 0
+        (pager.childCount == 0 && rootColumn.childCount == 0) || contentItemCount() == 0
 
     fun ensureLayoutBuilt() {
         val curOrient = resources.configuration.orientation
@@ -306,6 +353,9 @@ class BentoQsView(
     private fun rebuildLayout(totalWidthPx: Int) {
         headerSlot.removeAllViews()
         rootColumn.removeAllViews()
+        pager.removeAllViews()
+        dotsRow.removeAllViews()
+        pageDotViews.clear()
         tileHolders.clear()
         mediaCards.clear()
         compactMedias.clear()
@@ -331,10 +381,9 @@ class BentoQsView(
             rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
         }.getOrDefault(0)
         val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(if (isLand) 18 else 24))
-        rootColumn.setPadding(padL, contentTopPad, padR, safeBot)
 
         val gapH = dp(if (isLand) config.gapH.coerceAtMost(12) else config.gapH)
-        val gapV = dp(if (isLand) config.gapV.coerceAtMost(12) else config.gapV)
+        val baseGapV = dp(if (isLand) config.gapV.coerceAtMost(12) else config.gapV)
         val cols = config.effectiveColumns(isLand)
         val effectiveTotalW = if (isSplitLand && totalWidthPx > resources.displayMetrics.widthPixels * 0.7f) {
             (totalWidthPx * 0.50f).roundToInt()
@@ -344,15 +393,14 @@ class BentoQsView(
         val maxLandCell = dp(if (isSplitLand) 88 else 74)
         val effectiveCellSize = if (isLand) cellW.coerceAtMost(maxLandCell) else cellW
         val rawTileW = (effectiveCellSize * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
-        val rowUnitH = if (isLand) {
+        val baseRowUnitH = if (isLand) {
             minOf(if (config.tileSquareLock) rawTileW else dp(config.tileHeight), dp(if (isSplitLand) 74 else 64))
         } else {
             if (config.tileSquareLock) rawTileW else dp(config.tileHeight)
         }
-        val tileW = if (isLand && config.tileSquareLock) minOf(rawTileW, rowUnitH) else rawTileW
-        val pillH = if (isLand) dp(config.pillHeight.coerceAtMost(if (isSplitLand) 68 else 62)) else dp(config.pillHeight)
-        val mediaH = if (isLand) dp(config.mediaHeight.coerceAtMost(if (isSplitLand) 148 else 136)) else dp(config.mediaHeight)
-        val sliderH = if (isLand) dp(config.sliderHeight.coerceAtMost(if (isSplitLand) 148 else 136)) else dp(config.sliderHeight)
+        val basePillH = if (isLand) dp(config.pillHeight.coerceAtMost(if (isSplitLand) 68 else 62)) else dp(config.pillHeight)
+        val baseMediaH = if (isLand) dp(config.mediaHeight.coerceAtMost(if (isSplitLand) 148 else 136)) else dp(config.mediaHeight)
+        val baseSliderH = if (isLand) dp(config.sliderHeight.coerceAtMost(if (isSplitLand) 148 else 136)) else dp(config.sliderHeight)
 
         val accent = pal.accent
         val activeIcon = pal.activeIcon
@@ -362,10 +410,12 @@ class BentoQsView(
         val primaryText = pal.primaryText
         val secondaryText = pal.secondaryText
 
-        // ---- 1) Pinned Header Row (stays cleanly below ShadeHeader while grid scrolls underneath) ----
+        // ---- 1) Pinned Header Row (stays cleanly below ShadeHeader) ----
+        var headerEstH = 0
         if (config.showHeader) {
             headerSlot.visibility = View.VISIBLE
-            headerSlot.setPadding(padL, 0, padR, dp(if (isLand) 6 else config.headerBottomGap.coerceAtMost(8)))
+            val headerBotPad = dp(if (isLand) 6 else config.headerBottomGap.coerceAtMost(8))
+            headerSlot.setPadding(padL, 0, padR, headerBotPad)
             val header = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -381,16 +431,17 @@ class BentoQsView(
             val btnSize = dp(if (isLand) config.headerBtnSize.coerceAtMost(34) else config.headerBtnSize)
             val btnRadius = dpF(config.headerBtnRadius)
             val btnGap = dp(8)
+            headerEstH = btnSize + headerBotPad + contentTopPad
 
             header.addView(
                 makeHeaderButton(BentoIcon.EDIT, btnSize, btnRadius, inactiveSurface, primaryText) {
-                    onRequestEditMode()
+                    if (!isTouchGuarded()) onRequestEditMode()
                 },
                 LinearLayout.LayoutParams(btnSize, btnSize).apply { marginEnd = btnGap }
             )
             header.addView(
                 makeHeaderButton(BentoIcon.SETTINGS, btnSize, btnRadius, inactiveSurface, primaryText) {
-                    bridge.openSettings()
+                    if (!isTouchGuarded()) bridge.openSettings()
                 }.apply {
                     setOnLongClickListener { bridge.openCustomizerApp(); true }
                 },
@@ -398,7 +449,7 @@ class BentoQsView(
             )
             header.addView(
                 makeHeaderButton(BentoIcon.MORE, btnSize, btnRadius, inactiveSurface, primaryText) { v ->
-                    showMoreMenu(v)
+                    if (!isTouchGuarded()) showMoreMenu(v)
                 },
                 LinearLayout.LayoutParams(btnSize, btnSize)
             )
@@ -409,11 +460,11 @@ class BentoQsView(
         } else {
             headerSlot.visibility = View.GONE
             headerSlot.setPadding(0, 0, 0, 0)
+            headerEstH = contentTopPad
         }
 
-        // ---- 2) Dynamic 2D Bento Grid ----
+        // ---- 2) Dynamic 2D Bento Grid (Horizontal Paged in Portrait vs Vertical Scroll in Landscape/Legacy) ----
         val availableSpecs = bridge.getTileOrderFromSystem(config.tileOrder)
-        val isCustomLayout = config.qsLayoutJson.isNotBlank()
         val filteredLayout = config.resolvedFullLayout(availableSpecs).filter { item ->
             when {
                 item.isMedia -> config.showMediaCard
@@ -422,233 +473,334 @@ class BentoQsView(
             }
         }
         val rawLayout = if (filteredLayout.isNotEmpty()) filteredLayout else BentoItem.defaultFullLayout(availableSpecs)
-        val packedRaw = BentoGridPacker.pack(rawLayout, cols)
-        val layoutItems = if (!isCustomLayout) {
-            // Respect maxIconTileRows for the default layout without truncating custom TileEditor layouts
-            val widgets = rawLayout.filter { it.isWidget }
-            val tiles = rawLayout.filter { !it.isWidget }
-            val maxExtra = (config.maxIconTileRows * cols + 4).coerceAtLeast(cols)
-            widgets + tiles.take(maxExtra)
-        } else {
-            rawLayout
-        }
-        val packed = if (!isCustomLayout && layoutItems.size != rawLayout.size) {
-            BentoGridPacker.pack(layoutItems, cols)
-        } else {
-            packedRaw
-        }
 
-        val gridCanvas = FrameLayout(context)
-        val rowHeights = IntArray(packed.totalRows) { r ->
-            val overlapping = packed.placements.filter { it.row <= r && r < it.row + it.rowSpan }
-            val hasCircle = overlapping.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 }
-            val hasPill = overlapping.any { (!it.item.isWidget || it.item.isRinger) && it.colSpan >= 2 && it.rowSpan == 1 }
-            val hasMedia2x2 = overlapping.any { it.item.isMedia && it.rowSpan >= 2 }
-            val hasSlider1x2 = overlapping.any { it.item.isSlider && it.rowSpan >= 2 }
-            when {
-                hasPill && !hasCircle -> pillH
-                hasMedia2x2 && !hasCircle && !hasPill -> ((mediaH - gapV) / 2).coerceAtLeast(dp(52))
-                hasSlider1x2 && !hasCircle && !hasPill && !hasMedia2x2 -> ((sliderH - gapV) / 2).coerceAtLeast(dp(52))
-                else -> rowUnitH
-            }
-        }
-        val rowTops = IntArray(packed.totalRows)
-        var cursorY = 0
-        for (r in 0 until packed.totalRows) {
-            rowTops[r] = cursorY
-            cursorY += rowHeights[r] + if (r < packed.totalRows - 1) gapV else 0
-        }
-        val gridHeightPx = cursorY
+        usingPagedMode = !isLand && config.qsHorizontalPaging
 
-        packed.placements.forEach { p ->
-            val boxW = p.colSpan * cellW + (p.colSpan - 1) * gapH
-            var boxH = (p.rowSpan - 1) * gapV
-            for (rr in p.row until (p.row + p.rowSpan).coerceAtMost(packed.totalRows)) {
-                boxH += rowHeights[rr]
-            }
-            val left = p.col * (cellW + gapH)
-            val top = if (p.row < packed.totalRows) rowTops[p.row] else 0
-
-            val item = p.item
-            val view: View
-            val lp: LayoutParams
-
-            when {
-                item.isMedia -> {
-                    val tapAction: () -> Unit = {
-                        if (config.mediaPopupOnLongPress) bridge.openMediaApp()
-                        else openExpandedMediaPopup(accent, activeIcon)
-                    }
-                    val longAction: () -> Unit = {
-                        if (config.mediaPopupOnLongPress) openExpandedMediaPopup(accent, activeIcon)
-                        else bridge.openMediaApp()
-                    }
-                    if (p.colSpan >= 2 && p.rowSpan >= 2) {
-                        val mc = MediaCardView(context).apply {
-                            cornerRadiusPx = dpF(config.mediaRadius)
-                            surfaceColor = mediaSurface
-                            cardPaddingPx = dp(config.mediaPadding)
-                            accentColor = accent
-                            activeIconColor = activeIcon
-                            mediaStyle = config.mediaStyle
-                            artDimPercent = config.mediaArtDim
-                            showSeekBar = config.mediaShowSeekBar
-                            trimLetterbox = config.mediaTrimLetterbox
-                            hapticsEnabled = config.sliderHaptics
-                            this.primaryTextColor = primaryText
-                            this.secondaryTextColor = secondaryText
-                            onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
-                            onPlayPauseClick = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) }
-                            onNextClick = { bridge.mediaNext(); postDelayed({ refreshMedia() }, 200) }
-                            onSeekTo = { pos -> bridge.seekMedia(pos); postDelayed({ refreshMedia() }, 180) }
-                            onOutputClick = { bridge.openMediaOutput() }
-                            onCardClick = tapAction
-                            onCardLongClick = longAction
-                        }
-                        mediaCards.add(mc)
-                        view = mc
-                    } else {
-                        val cm = CompactMediaView(context, p.colSpan, p.rowSpan).apply {
-                            cornerRadiusPx = dpF(if (p.colSpan == 1 && p.rowSpan == 1) config.tileRadius else config.mediaRadius)
-                            surfaceColor = mediaSurface
-                            trimLetterbox = config.mediaTrimLetterbox
-                            artDimPercent = config.mediaArtDim
-                            hapticsEnabled = config.sliderHaptics
-                            this.primaryTextColor = primaryText
-                            onPrevClick = { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) }
-                            onPlayPauseClick = { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) }
-                            onNextClick = { bridge.mediaNext(); postDelayed({ refreshMedia() }, 200) }
-                            onCardClick = tapAction
-                            onCardLongClick = longAction
-                        }
-                        compactMedias.add(cm)
-                        view = cm
-                    }
-                    lp = LayoutParams(boxW, boxH).apply { leftMargin = left; topMargin = top }
+        fun buildGridPage(
+            packed: com.axionqs.bento.config.PackedBentoGrid,
+            rowUnitH: Int,
+            pillH: Int,
+            mediaH: Int,
+            sliderH: Int,
+            gapV: Int,
+            tileW: Int
+        ): Pair<FrameLayout, Int> {
+            val gridCanvas = FrameLayout(context)
+            val rowHeights = IntArray(packed.totalRows) { r ->
+                val overlapping = packed.placements.filter { it.row <= r && r < it.row + it.rowSpan }
+                val hasCircle = overlapping.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 }
+                val hasPill = overlapping.any { (!it.item.isWidget || it.item.isRinger) && it.colSpan >= 2 && it.rowSpan == 1 }
+                val hasMedia2x2 = overlapping.any { it.item.isMedia && it.rowSpan >= 2 }
+                val hasSlider1x2 = overlapping.any { it.item.isSlider && it.rowSpan >= 2 }
+                when {
+                    hasPill && !hasCircle -> pillH
+                    hasMedia2x2 && !hasCircle && !hasPill -> ((mediaH - gapV) / 2).coerceAtLeast(dp(44))
+                    hasSlider1x2 && !hasCircle && !hasPill && !hasMedia2x2 -> ((sliderH - gapV) / 2).coerceAtLeast(dp(44))
+                    else -> rowUnitH
                 }
+            }
+            val rowTops = IntArray(packed.totalRows)
+            var cursorY = 0
+            for (r in 0 until packed.totalRows) {
+                rowTops[r] = cursorY
+                cursorY += rowHeights[r] + if (r < packed.totalRows - 1) gapV else 0
+            }
+            val gridHeightPx = cursorY
 
-                item.isSlider -> {
-                    val isVol = item.isVolume
-                    val sl = VerticalSliderView(context, if (isVol) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS).apply {
-                        cornerRadiusPx = dpF(config.sliderRadius)
-                        sliderStyle = config.sliderStyle
-                        trackColor = sliderTrack
-                        fillColor = accent
-                        iconColorOnFill = activeIcon
-                        iconColorOnTrack = primaryText
-                        iconSizePx = dpF(config.sliderIconSize)
-                        hapticsEnabled = config.sliderHaptics
-                        showPercentOnLarge = (p.colSpan >= 2 && p.rowSpan >= 2) || p.colSpan >= 4
-                        progress = if (isVol) bridge.getVolumeProgress() else bridge.getBrightnessProgress()
-                        onProgressChange = { prog, fromUser ->
-                            if (fromUser) {
-                                if (isVol) bridge.setVolumeProgress(prog) else bridge.setBrightnessProgress(prog)
+            packed.placements.forEach { p ->
+                val boxW = p.colSpan * cellW + (p.colSpan - 1) * gapH
+                var boxH = (p.rowSpan - 1) * gapV
+                for (rr in p.row until (p.row + p.rowSpan).coerceAtMost(packed.totalRows)) {
+                    boxH += rowHeights[rr]
+                }
+                val left = p.col * (cellW + gapH)
+                val top = if (p.row < packed.totalRows) rowTops[p.row] else 0
+
+                val item = p.item
+                val st = item.style
+                val view: View
+                val lp: LayoutParams
+
+                when {
+                    item.isMedia -> {
+                        val tapAction: () -> Unit = {
+                            if (!isTouchGuarded()) {
+                                if (config.mediaPopupOnLongPress) bridge.openMediaApp()
+                                else openExpandedMediaPopup(accent, activeIcon)
                             }
                         }
-                        onProgressCommit = { prog ->
-                            if (!isVol) bridge.setBrightnessProgress(prog, forceWrite = true)
-                        }
-                        onIconTap = {
-                            if (isVol) {
-                                bridge.toggleVolumeMute()
-                                postDelayed({ refreshSliders() }, 60)
-                            } else {
-                                bridge.toggleAutoBrightness()
-                                postDelayed({ refreshControls() }, 60)
+                        val longAction: () -> Unit = {
+                            if (!isTouchGuarded()) {
+                                if (config.mediaPopupOnLongPress) openExpandedMediaPopup(accent, activeIcon)
+                                else bridge.openMediaApp()
                             }
                         }
+                        val effRadius = dpF(if (st != null && st.radiusDp >= 0) st.radiusDp else if (p.colSpan == 1 && p.rowSpan == 1) config.tileRadius else config.mediaRadius)
+                        val effSurface = if (st?.inactiveBgHex?.isNotEmpty() == true) {
+                            QsConfig.parseColorSafe(st.inactiveBgHex, mediaSurface)
+                        } else mediaSurface
+                        if (p.colSpan >= 2 && p.rowSpan >= 2) {
+                            val mc = MediaCardView(context).apply {
+                                cornerRadiusPx = effRadius
+                                surfaceColor = effSurface
+                                cardPaddingPx = dp(config.mediaPadding)
+                                accentColor = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
+                                activeIconColor = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
+                                mediaStyle = config.mediaStyle
+                                artDimPercent = config.mediaArtDim
+                                showSeekBar = config.mediaShowSeekBar
+                                trimLetterbox = config.mediaTrimLetterbox
+                                hapticsEnabled = config.sliderHaptics
+                                accidentalTouchGuard = config.accidentalTouchGuard
+                                this.primaryTextColor = primaryText
+                                this.secondaryTextColor = secondaryText
+                                applyPlayBtnConfig(config)
+                                onPrevClick = { if (!isTouchGuarded()) { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) } }
+                                onPlayPauseClick = { if (!isTouchGuarded()) { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) } }
+                                onNextClick = { if (!isTouchGuarded()) { bridge.mediaNext(); postDelayed({ refreshMedia() }, 200) } }
+                                onSeekTo = { pos -> bridge.seekMedia(pos); postDelayed({ refreshMedia() }, 180) }
+                                onOutputClick = { if (!isTouchGuarded()) bridge.openMediaOutput() }
+                                onCardClick = tapAction
+                                onCardLongClick = longAction
+                            }
+                            mediaCards.add(mc)
+                            view = mc
+                        } else {
+                            val cm = CompactMediaView(context, p.colSpan, p.rowSpan).apply {
+                                cornerRadiusPx = effRadius
+                                surfaceColor = effSurface
+                                trimLetterbox = config.mediaTrimLetterbox
+                                artDimPercent = config.mediaArtDim
+                                hapticsEnabled = config.sliderHaptics
+                                this.primaryTextColor = primaryText
+                                onPrevClick = { if (!isTouchGuarded()) { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 200) } }
+                                onPlayPauseClick = { if (!isTouchGuarded()) { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 200) } }
+                                onNextClick = { if (!isTouchGuarded()) { bridge.mediaNext(); postDelayed({ refreshMedia() }, 200) } }
+                                onCardClick = tapAction
+                                onCardLongClick = longAction
+                            }
+                            compactMedias.add(cm)
+                            view = cm
+                        }
+                        lp = LayoutParams(boxW, boxH).apply { leftMargin = left; topMargin = top }
                     }
-                    if (isVol) volumeSliders.add(sl) else brightnessSliders.add(sl)
-                    val isTallSingle = p.colSpan == 1 && p.rowSpan >= 2
-                    val sliderBaseW = if (isLand) minOf(cellW, dp(88)) else cellW
-                    val actualW = if (isTallSingle) (sliderBaseW * (config.sliderWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(36)) else boxW
-                    val offsetX = if (isTallSingle) (boxW - actualW) / 2 else 0
-                    view = sl
-                    lp = LayoutParams(actualW, boxH).apply {
-                        leftMargin = left + offsetX
-                        topMargin = top
-                    }
-                }
 
-                item.isRinger -> {
-                    val rs = RingerSliderView(context).apply {
-                        surfaceColor = inactiveSurface
-                        activeColor = accent
-                        activeIconColor = activeIcon
-                        inactiveIconColor = primaryText
-                        cornerRadiusPx = dpF(config.pillRadius)
-                        hapticsEnabled = config.sliderHaptics
-                        setModeImmediate(bridge.getRingerModeIndex())
-                        zenMuted = bridge.isZenMuted()
-                        onModeSelected = { idx ->
-                            bridge.setRingerModeIndex(idx)
-                            postDelayed({ refreshControls() }, 120)
+                    item.isSlider -> {
+                        val isVol = item.isVolume
+                        val sl = VerticalSliderView(context, if (isVol) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS).apply {
+                            cornerRadiusPx = dpF(if (st != null && st.radiusDp >= 0) st.radiusDp else config.sliderRadius)
+                            sliderStyle = config.sliderStyle
+                            trackColor = if (st?.inactiveBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveBgHex, sliderTrack) else sliderTrack
+                            fillColor = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
+                            iconColorOnFill = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
+                            iconColorOnTrack = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, primaryText) else primaryText
+                            iconSizePx = dpF(if (st != null && st.iconSizeDp > 0) st.iconSizeDp else config.sliderIconSize)
+                            hapticsEnabled = config.sliderHaptics
+                            accidentalTouchGuard = config.accidentalTouchGuard
+                            showPercentOnLarge = (p.colSpan >= 2 && p.rowSpan >= 2) || p.colSpan >= 4
+                            progress = if (isVol) bridge.getVolumeProgress() else bridge.getBrightnessProgress()
+                            onProgressChange = { prog, fromUser ->
+                                if (fromUser) {
+                                    if (isVol) bridge.setVolumeProgress(prog) else bridge.setBrightnessProgress(prog)
+                                }
+                            }
+                            onProgressCommit = { prog ->
+                                if (!isVol) bridge.setBrightnessProgress(prog, forceWrite = true)
+                            }
+                            onIconTap = {
+                                if (!isTouchGuarded()) {
+                                    if (isVol) {
+                                        bridge.toggleVolumeMute()
+                                        postDelayed({ refreshSliders() }, 60)
+                                    } else {
+                                        bridge.toggleAutoBrightness()
+                                        postDelayed({ refreshControls() }, 60)
+                                    }
+                                }
+                            }
+                        }
+                        if (isVol) volumeSliders.add(sl) else brightnessSliders.add(sl)
+                        val isTallSingle = p.colSpan == 1 && p.rowSpan >= 2
+                        val sliderBaseW = if (isLand) minOf(cellW, dp(88)) else cellW
+                        val actualW = if (isTallSingle) (sliderBaseW * (config.sliderWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(36)) else boxW
+                        val offsetX = if (isTallSingle) (boxW - actualW) / 2 else 0
+                        view = sl
+                        lp = LayoutParams(actualW, boxH).apply {
+                            leftMargin = left + offsetX
+                            topMargin = top
                         }
                     }
-                    ringerSliders.add(rs)
-                    view = rs
-                    lp = LayoutParams(boxW, boxH).apply { leftMargin = left; topMargin = top }
-                }
 
-                item.isAutoBrightness || item.isVolumeMute -> {
-                    val isAuto = item.isAutoBrightness
-                    val isSingleCircle = p.colSpan == 1 && p.rowSpan == 1
-                    val actualW = if (isSingleCircle) tileW else boxW
-                    val actualH = if (isSingleCircle && config.tileSquareLock) tileW else boxH
-                    val offX = (boxW - actualW) / 2
-                    val offY = (boxH - actualH) / 2
-                    val radius = dpF(config.tileRadius).coerceAtMost(minOf(actualW, actualH) / 2f)
-                    val iconSize = dp(config.tileIconSize).coerceAtMost(minOf(actualW, actualH) - dp(12))
-                    val drawable = BentoIconDrawable.forContext(
-                        context,
-                        if (isAuto) BentoIcon.AUTO_BRIGHTNESS else BentoIcon.VOLUME_MUTE,
-                        primaryText
-                    )
-                    val btn = FrameLayout(context).apply {
-                        background = makeRipple(inactiveSurface, radius)
-                        BentoMotion.attachAxionPress(this, 0.90f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
-                        setOnClickListener {
-                            BentoMotion.pulsePop(this)
-                            if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
-                            if (isAuto) bridge.toggleAutoBrightness() else bridge.toggleVolumeMute()
-                            postDelayed({ refreshControls(); refreshSliders() }, 90)
+                    item.isRinger -> {
+                        val rs = RingerSliderView(context).apply {
+                            surfaceColor = if (st?.inactiveBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveBgHex, inactiveSurface) else inactiveSurface
+                            activeColor = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
+                            activeIconColor = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
+                            inactiveIconColor = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, primaryText) else primaryText
+                            cornerRadiusPx = dpF(if (st != null && st.radiusDp >= 0) st.radiusDp else config.pillRadius)
+                            hapticsEnabled = config.sliderHaptics
+                            accidentalTouchGuard = config.accidentalTouchGuard
+                            setModeImmediate(bridge.getRingerModeIndex())
+                            zenMuted = bridge.isZenMuted()
+                            onModeSelected = { idx ->
+                                if (!isTouchGuarded()) {
+                                    bridge.setRingerModeIndex(idx)
+                                    postDelayed({ refreshControls() }, 120)
+                                }
+                            }
+                        }
+                        ringerSliders.add(rs)
+                        view = rs
+                        lp = LayoutParams(boxW, boxH).apply { leftMargin = left; topMargin = top }
+                    }
+
+                    item.isAutoBrightness || item.isVolumeMute -> {
+                        val isAuto = item.isAutoBrightness
+                        val isSingleCircle = p.colSpan == 1 && p.rowSpan == 1
+                        val actualW = if (isSingleCircle) tileW else boxW
+                        val actualH = if (isSingleCircle && config.tileSquareLock) tileW else boxH
+                        val offX = (boxW - actualW) / 2
+                        val offY = (boxH - actualH) / 2
+                        val radius = dpF(if (st != null && st.radiusDp >= 0) st.radiusDp else config.tileRadius).coerceAtMost(minOf(actualW, actualH) / 2f)
+                        val iconSize = dp(if (st != null && st.iconSizeDp > 0) st.iconSizeDp else config.tileIconSize).coerceAtMost(minOf(actualW, actualH) - dp(12))
+                        val drawable = BentoIconDrawable.forContext(
+                            context,
+                            if (isAuto) BentoIcon.AUTO_BRIGHTNESS else BentoIcon.VOLUME_MUTE,
+                            primaryText
+                        )
+                        val btn = FrameLayout(context).apply {
+                            background = makeRipple(inactiveSurface, radius)
+                            BentoMotion.attachAxionPress(this, 0.90f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+                            setOnClickListener {
+                                if (isTouchGuarded()) return@setOnClickListener
+                                BentoMotion.pulsePop(this)
+                                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                                if (isAuto) bridge.toggleAutoBrightness() else bridge.toggleVolumeMute()
+                                postDelayed({ refreshControls(); refreshSliders() }, 90)
+                            }
+                        }
+                        btn.addView(ImageView(context).apply { setImageDrawable(drawable) }, LayoutParams(iconSize, iconSize, Gravity.CENTER))
+                        if (isAuto) autoBrightControls.add(btn to drawable) else volMuteControls.add(btn to drawable)
+                        view = btn
+                        lp = LayoutParams(actualW, actualH).apply { leftMargin = left + offX; topMargin = top + offY }
+                    }
+
+                    else -> {
+                        val isSingleCircle = p.colSpan == 1 && p.rowSpan == 1
+                        val actualW = if (isSingleCircle) tileW else boxW
+                        val actualH = if (isSingleCircle && config.tileSquareLock) tileW else boxH
+                        val offX = (boxW - actualW) / 2
+                        val offY = (boxH - actualH) / 2
+                        view = buildTileView(
+                            spec = item.id,
+                            colSpan = p.colSpan,
+                            rowSpan = p.rowSpan,
+                            wPx = actualW,
+                            hPx = actualH,
+                            accent = accent,
+                            activeIconColor = activeIcon,
+                            inactiveSurface = inactiveSurface,
+                            primaryText = primaryText,
+                            secondaryText = secondaryText,
+                            style = st
+                        )
+                        lp = LayoutParams(actualW, actualH).apply {
+                            leftMargin = left + offX
+                            topMargin = top + offY
                         }
                     }
-                    btn.addView(ImageView(context).apply { setImageDrawable(drawable) }, LayoutParams(iconSize, iconSize, Gravity.CENTER))
-                    if (isAuto) autoBrightControls.add(btn to drawable) else volMuteControls.add(btn to drawable)
-                    view = btn
-                    lp = LayoutParams(actualW, actualH).apply { leftMargin = left + offX; topMargin = top + offY }
                 }
 
-                else -> {
-                    val isSingleCircle = p.colSpan == 1 && p.rowSpan == 1
-                    val actualW = if (isSingleCircle) tileW else boxW
-                    val actualH = if (isSingleCircle && config.tileSquareLock) tileW else boxH
-                    val offX = (boxW - actualW) / 2
-                    val offY = (boxH - actualH) / 2
-                    view = buildTileView(
-                        spec = item.id,
-                        colSpan = p.colSpan,
-                        rowSpan = p.rowSpan,
-                        wPx = actualW,
-                        hPx = actualH,
-                        accent = accent,
-                        activeIconColor = activeIcon,
-                        inactiveSurface = inactiveSurface,
-                        primaryText = primaryText,
-                        secondaryText = secondaryText
-                    )
-                    lp = LayoutParams(actualW, actualH).apply {
-                        leftMargin = left + offX
-                        topMargin = top + offY
-                    }
-                }
+                gridCanvas.addView(view, lp)
             }
-
-            gridCanvas.addView(view, lp)
+            return gridCanvas to gridHeightPx
         }
 
-        rootColumn.addView(gridCanvas, LinearLayout.LayoutParams(usableW, gridHeightPx))
+        if (usingPagedMode) {
+            scrollView.visibility = View.GONE
+            pager.visibility = View.VISIBLE
+            val rowsPerPage = config.qsRowsPerPage.coerceIn(3, 7)
+            val pages = BentoGridPacker.packPaged(rawLayout, cols, rowsPerPage)
+            val showDots = pages.size > 1
+            val dotsH = if (showDots) dp(24) else dp(6)
+            val screenH = if (height > dp(320)) height else resources.displayMetrics.heightPixels
+            val availH = (screenH - padTop - headerEstH - dotsH - safeBot).coerceAtLeast(dp(240))
+
+            // Compute natural height of the tallest page; auto-scale proportionally so all rows fit cleanly
+            fun pageNatH(pg: com.axionqs.bento.config.PackedBentoGrid): Int {
+                var sum = 0
+                for (r in 0 until pg.totalRows) {
+                    val ov = pg.placements.filter { it.row <= r && r < it.row + it.rowSpan }
+                    val hasC = ov.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 }
+                    val hasP = ov.any { (!it.item.isWidget || it.item.isRinger) && it.colSpan >= 2 && it.rowSpan == 1 }
+                    val hasM = ov.any { it.item.isMedia && it.rowSpan >= 2 }
+                    val hasS = ov.any { it.item.isSlider && it.rowSpan >= 2 }
+                    sum += when {
+                        hasP && !hasC -> basePillH
+                        hasM && !hasC && !hasP -> ((baseMediaH - baseGapV) / 2).coerceAtLeast(dp(44))
+                        hasS && !hasC && !hasP && !hasM -> ((baseSliderH - baseGapV) / 2).coerceAtLeast(dp(44))
+                        else -> baseRowUnitH
+                    }
+                    if (r < pg.totalRows - 1) sum += baseGapV
+                }
+                return sum
+            }
+            val maxNatH = pages.maxOfOrNull { pageNatH(it) } ?: 0
+            val fitScale = if (maxNatH > availH && maxNatH > 0) (availH.toFloat() / maxNatH.toFloat()).coerceIn(0.68f, 1f) else 1f
+            val rowUnitH = (baseRowUnitH * fitScale).roundToInt()
+            val pillH = (basePillH * fitScale).roundToInt()
+            val mediaH = (baseMediaH * fitScale).roundToInt()
+            val sliderH = (baseSliderH * fitScale).roundToInt()
+            val gapV = (baseGapV * fitScale).roundToInt()
+            val tileW = if (config.tileSquareLock) minOf(rawTileW, rowUnitH) else rawTileW
+
+            val pageViews = pages.map { pg ->
+                val (grid, gridH) = buildGridPage(pg, rowUnitH, pillH, mediaH, sliderH, gapV, tileW)
+                FrameLayout(context).apply {
+                    setPadding(padL, contentTopPad, padR, 0)
+                    addView(grid, LayoutParams(usableW, gridH))
+                }
+            }
+            val prevPg = pager.currentPage.coerceIn(0, (pageViews.size - 1).coerceAtLeast(0))
+            pager.setPages(pageViews, prevPg)
+
+            if (showDots) {
+                dotsRow.visibility = View.VISIBLE
+                dotsRow.setPadding(0, dp(8), 0, safeBot)
+                pages.indices.forEach { idx ->
+                    val dot = View(context).apply {
+                        setOnClickListener { pager.setCurrentPage(idx, smooth = true) }
+                    }
+                    pageDotViews.add(dot)
+                    dotsRow.addView(dot, LinearLayout.LayoutParams(dp(6), dp(6)).apply {
+                        if (idx > 0) marginStart = dp(6)
+                    })
+                }
+                updatePageDots(prevPg)
+            } else {
+                dotsRow.visibility = View.GONE
+                dotsRow.setPadding(0, 0, 0, safeBot)
+                pager.setPadding(0, 0, 0, safeBot)
+            }
+            if (showDots) pager.setPadding(0, 0, 0, 0)
+        } else {
+            pager.visibility = View.GONE
+            dotsRow.visibility = View.GONE
+            scrollView.visibility = View.VISIBLE
+            rootColumn.setPadding(padL, contentTopPad, padR, safeBot)
+            val isCustomLayout = config.qsLayoutJson.isNotBlank()
+            val layoutItems = if (!isCustomLayout && !isLand) {
+                val widgets = rawLayout.filter { it.isWidget }
+                val tiles = rawLayout.filter { !it.isWidget }
+                val maxExtra = (config.maxIconTileRows * cols + 4).coerceAtLeast(cols)
+                widgets + tiles.take(maxExtra)
+            } else rawLayout
+            val packed = BentoGridPacker.pack(layoutItems, cols)
+            val tileW = if (isLand && config.tileSquareLock) minOf(rawTileW, baseRowUnitH) else rawTileW
+            val (grid, gridH) = buildGridPage(packed, baseRowUnitH, basePillH, baseMediaH, baseSliderH, baseGapV, tileW)
+            rootColumn.addView(grid, LinearLayout.LayoutParams(usableW, gridH))
+        }
+
         refreshAllStates()
     }
 
@@ -662,20 +814,37 @@ class BentoQsView(
         activeIconColor: Int,
         inactiveSurface: Int,
         primaryText: Int,
-        secondaryText: Int
+        secondaryText: Int,
+        style: com.axionqs.bento.config.TileStyle? = null
     ): View {
         val iconDrawable = BentoIconDrawable.forContext(context, iconForSpec(spec), primaryText)
+        val effRadiusDp = if (style != null && style.radiusDp >= 0) style.radiusDp else config.tileRadius
+        val effPillRadiusDp = if (style != null && style.radiusDp >= 0) style.radiusDp else config.pillRadius
+        val effShowSingleLabel = when (style?.showLabel ?: -1) {
+            1 -> true
+            0 -> false
+            else -> config.tileShowLabel
+        }
+        val effShowPillTitle = (style?.showLabel ?: -1) != 0
+        val effShowSubtitle = when (style?.showSubtitle ?: -1) {
+            1 -> true
+            0 -> false
+            else -> config.pillShowSubtitle
+        }
+        val effTitleSp = if (style != null && style.titleSizeSp > 0) style.titleSizeSp.toFloat() else config.pillTitleSize.toFloat()
+        val effSubSp = if (style != null && style.subtitleSizeSp > 0) style.subtitleSizeSp.toFloat() else config.pillSubtitleSize.toFloat()
 
         // 1x1 circle / squircle icon tile
         if (colSpan == 1 && rowSpan == 1) {
-            val radius = dpF(config.tileRadius).coerceAtMost(minOf(wPx, hPx) / 2f)
-            val iconSize = dp(config.tileIconSize).coerceAtMost(minOf(wPx, hPx) - dp(12))
+            val radius = dpF(effRadiusDp).coerceAtMost(minOf(wPx, hPx) / 2f)
+            val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else config.tileIconSize).coerceAtMost(minOf(wPx, hPx) - dp(12))
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 background = makeRipple(inactiveSurface, radius)
                 BentoMotion.attachAxionPress(this, 0.90f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 setOnClickListener {
+                    if (isTouchGuarded()) return@setOnClickListener
                     BentoMotion.pulsePop(this)
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
                     bridge.clickTile(spec)
@@ -683,6 +852,7 @@ class BentoQsView(
                     postDelayed({ refreshTile(spec) }, 520)
                 }
                 setOnLongClickListener {
+                    if (isTouchGuarded()) return@setOnLongClickListener true
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
                     bridge.longClickTile(spec)
                     true
@@ -690,25 +860,25 @@ class BentoQsView(
             }
             val iv = ImageView(context).apply { setImageDrawable(iconDrawable) }
             root.addView(iv, LinearLayout.LayoutParams(iconSize, iconSize))
-            val labelTv = if (config.tileShowLabel) {
+            val labelTv = if (effShowSingleLabel) {
                 TextView(context).apply {
                     setTextColor(primaryText)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (style != null && style.titleSizeSp > 0) style.titleSizeSp.toFloat() else 8.5f)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER
                     setPadding(dp(9), dp(2), dp(9), 0)
                 }.also { root.addView(it, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
             } else null
-            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, null, iv, labelTv, null, iconDrawable, 0, radius))
+            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, null, iv, labelTv, null, iconDrawable, 0, radius, style))
             return root
         }
 
         // 2x1 / 4x1 horizontal pill tile with split-click icon badge
         if (rowSpan == 1 && colSpan >= 2) {
-            val radius = dpF(config.pillRadius).coerceAtMost(minOf(wPx, hPx) / 2f)
-            val badgeSize = dp(config.pillBadgeSize).coerceAtMost(hPx - dp(12))
-            val iconSize = dp(config.pillIconSize).coerceAtMost(badgeSize - dp(8))
+            val radius = dpF(effPillRadiusDp).coerceAtMost(minOf(wPx, hPx) / 2f)
+            val badgeSize = dp(if (style != null && style.badgeSizeDp > 0) style.badgeSizeDp else config.pillBadgeSize).coerceAtMost(hPx - dp(12))
+            val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else config.pillIconSize).coerceAtMost(badgeSize - dp(8))
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -717,12 +887,14 @@ class BentoQsView(
                 background = makeRipple(inactiveSurface, radius)
                 BentoMotion.attachAxionPress(this, 0.95f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 setOnClickListener {
+                    if (isTouchGuarded()) return@setOnClickListener
                     BentoMotion.pulsePop(this)
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
                     bridge.openTileDialog(spec)
                     postDelayed({ refreshTile(spec) }, 260)
                 }
                 setOnLongClickListener {
+                    if (isTouchGuarded()) return@setOnLongClickListener true
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
                     bridge.longClickTile(spec)
                     true
@@ -732,6 +904,7 @@ class BentoQsView(
                 background = makeRipple(accent, badgeSize / 2f)
                 BentoMotion.attachAxionPress(this, 0.86f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 setOnClickListener {
+                    if (isTouchGuarded()) return@setOnClickListener
                     BentoMotion.pulsePop(this)
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
                     bridge.toggleTileDirect(spec)
@@ -739,6 +912,7 @@ class BentoQsView(
                     postDelayed({ refreshTile(spec) }, 560)
                 }
                 setOnLongClickListener {
+                    if (isTouchGuarded()) return@setOnLongClickListener true
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
                     bridge.longClickTile(spec)
                     true
@@ -754,29 +928,30 @@ class BentoQsView(
             }
             val titleTv = TextView(context).apply {
                 setTextColor(primaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, config.pillTitleSize.toFloat())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, effTitleSp)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
+                visibility = if (effShowPillTitle) View.VISIBLE else View.GONE
             }
             val subTv = TextView(context).apply {
                 setTextColor(secondaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, config.pillSubtitleSize.toFloat())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, effSubSp)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                visibility = if (config.pillShowSubtitle) View.VISIBLE else View.GONE
+                visibility = if (effShowSubtitle) View.VISIBLE else View.GONE
             }
             texts.addView(titleTv)
             texts.addView(subTv)
             root.addView(texts, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, badge, iv, titleTv, subTv, iconDrawable, badgeSize, radius))
+            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, badge, iv, titleTv, subTv, iconDrawable, badgeSize, radius, style))
             return root
         }
 
         // 1x2 vertical pill OR 2x2 large Bento control card
         val isBigCard = colSpan >= 2 && rowSpan >= 2
-        val radius = dpF(if (isBigCard) config.mediaRadius else config.pillRadius).coerceAtMost(minOf(wPx, hPx) / 2f)
-        val badgeSize = dp(if (isBigCard) 50 else 44).coerceAtMost(minOf(wPx, hPx) - dp(16))
-        val iconSize = (badgeSize * 0.48f).roundToInt()
+        val radius = dpF(if (style != null && style.radiusDp >= 0) style.radiusDp else if (isBigCard) config.mediaRadius else config.pillRadius).coerceAtMost(minOf(wPx, hPx) / 2f)
+        val badgeSize = dp(if (style != null && style.badgeSizeDp > 0) style.badgeSizeDp else if (isBigCard) 50 else 44).coerceAtMost(minOf(wPx, hPx) - dp(16))
+        val iconSize = if (style != null && style.iconSizeDp > 0) dp(style.iconSizeDp).coerceAtMost(badgeSize - dp(6)) else (badgeSize * 0.48f).roundToInt()
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -786,6 +961,7 @@ class BentoQsView(
             background = makeRipple(inactiveSurface, radius)
             BentoMotion.attachAxionPress(this, 0.94f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
             setOnClickListener {
+                if (isTouchGuarded()) return@setOnClickListener
                 BentoMotion.pulsePop(this)
                 if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
                 bridge.openTileDialog(spec)
@@ -793,6 +969,7 @@ class BentoQsView(
                 postDelayed({ refreshTile(spec) }, 560)
             }
             setOnLongClickListener {
+                if (isTouchGuarded()) return@setOnLongClickListener true
                 if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
                 bridge.longClickTile(spec)
                 true
@@ -802,6 +979,7 @@ class BentoQsView(
             background = makeRipple(accent, badgeSize / 2f)
             BentoMotion.attachAxionPress(this, 0.86f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
             setOnClickListener {
+                if (isTouchGuarded()) return@setOnClickListener
                 BentoMotion.pulsePop(this)
                 if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
                 bridge.toggleTileDirect(spec)
@@ -809,6 +987,7 @@ class BentoQsView(
                 postDelayed({ refreshTile(spec) }, 560)
             }
             setOnLongClickListener {
+                if (isTouchGuarded()) return@setOnLongClickListener true
                 if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
                 bridge.longClickTile(spec)
                 true
@@ -821,22 +1000,23 @@ class BentoQsView(
 
         val titleTv = TextView(context).apply {
             setTextColor(primaryText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isBigCard) 15f else 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (style != null && style.titleSizeSp > 0) style.titleSizeSp.toFloat() else if (isBigCard) 15f else 11f)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             gravity = if (isBigCard) Gravity.START else Gravity.CENTER
+            visibility = if (effShowPillTitle) View.VISIBLE else View.GONE
         }
         val subTv = TextView(context).apply {
             setTextColor(secondaryText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, effSubSp)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            visibility = if (isBigCard && config.pillShowSubtitle) View.VISIBLE else View.GONE
+            visibility = if (isBigCard && effShowSubtitle) View.VISIBLE else View.GONE
         }
         root.addView(titleTv, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         root.addView(subTv, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, badge, iv, titleTv, subTv, iconDrawable, badgeSize, radius))
+        tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, badge, iv, titleTv, subTv, iconDrawable, badgeSize, radius, style))
         return root
     }
 
@@ -1021,32 +1201,46 @@ class BentoQsView(
 
     private fun applyTileState(holder: TileHolder, state: TileUiState) {
         val pal = currentPalette()
-        val accent = pal.accent
-        val activeIcon = pal.activeIcon
-        val inactiveSurface = pal.inactiveSurface
-        val primaryText = pal.primaryText
+        val st = holder.style
+        val accent = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, pal.accent) else pal.accent
+        val activeIcon = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, pal.activeIcon) else pal.activeIcon
+        val baseInactive = if (st?.inactiveBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveBgHex, pal.inactiveSurface) else pal.inactiveSurface
+        val inactiveSurface = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseInactive, st.bgAlpha) else baseInactive
+        val effActiveBg = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(accent, st.bgAlpha) else accent
+        val primaryText = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, pal.primaryText) else pal.primaryText
+        val effLabel = if (st?.customLabel?.isNotEmpty() == true) st.customLabel else state.label
+        val borderW = if (st != null && st.borderWidthDp > 0) dp(st.borderWidthDp).coerceAtLeast(1) else 0
+        val borderCol = if (borderW > 0) {
+            if (st?.borderHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
+            else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
+        } else Color.TRANSPARENT
+        val effShowSub = when (st?.showSubtitle ?: -1) {
+            1 -> true
+            0 -> false
+            else -> config.pillShowSubtitle
+        }
 
         if (holder.badge != null) {
-            holder.root.background = makeRipple(inactiveSurface, holder.cornerRadiusPx, pal.glassStroke, pal.ripple)
-            val badgeBg = if (state.active) accent else pal.inactiveBadge
-            holder.badge.background = makeRipple(badgeBg, holder.badgeSizePx / 2f, Color.TRANSPARENT, pal.ripple)
+            holder.root.background = makeRipple(inactiveSurface, holder.cornerRadiusPx, borderCol, pal.ripple, borderW)
+            val badgeBg = if (state.active) effActiveBg else pal.inactiveBadge
+            holder.badge.background = makeRipple(badgeBg, holder.badgeSizePx / 2f, Color.TRANSPARENT, pal.ripple, 0)
             holder.drawable.iconTint = if (state.active) activeIcon else primaryText
-            holder.drawable.cutoutColor = if (state.active) accent else pal.cutoutInactive
-            holder.titleView?.text = state.label
+            holder.drawable.cutoutColor = if (state.active) effActiveBg else pal.cutoutInactive
+            holder.titleView?.text = effLabel
             holder.titleView?.setTextColor(primaryText)
             holder.subtitleView?.setTextColor(pal.secondaryText)
-            if (config.pillShowSubtitle && state.subtitle.isNotBlank() && (holder.rowSpan == 1 || holder.colSpan >= 2)) {
+            if (effShowSub && state.subtitle.isNotBlank() && (holder.rowSpan == 1 || holder.colSpan >= 2)) {
                 holder.subtitleView?.text = state.subtitle
                 holder.subtitleView?.visibility = View.VISIBLE
             } else {
                 holder.subtitleView?.visibility = View.GONE
             }
         } else {
-            val bgColor = if (state.active) accent else inactiveSurface
-            holder.root.background = makeRipple(bgColor, holder.cornerRadiusPx, if (state.active) Color.TRANSPARENT else pal.glassStroke, pal.ripple)
+            val bgColor = if (state.active) effActiveBg else inactiveSurface
+            holder.root.background = makeRipple(bgColor, holder.cornerRadiusPx, borderCol, pal.ripple, borderW)
             holder.drawable.iconTint = if (state.active) activeIcon else primaryText
             holder.drawable.cutoutColor = bgColor
-            holder.titleView?.text = state.label
+            holder.titleView?.text = effLabel
             holder.titleView?.setTextColor(if (state.active) activeIcon else primaryText)
         }
         holder.iconView.invalidate()
@@ -1073,13 +1267,14 @@ class BentoQsView(
         color: Int,
         cornerRadius: Float,
         strokeColor: Int = Color.TRANSPARENT,
-        rippleColor: Int = Color.argb(65, 255, 255, 255)
+        rippleColor: Int = Color.argb(65, 255, 255, 255),
+        strokeWidthPx: Int = 0
     ): RippleDrawable {
         val content = GradientDrawable().apply {
             setColor(color)
             this.cornerRadius = cornerRadius
-            if (strokeColor != Color.TRANSPARENT) {
-                setStroke(dp(1).coerceAtLeast(1), strokeColor)
+            if (strokeColor != Color.TRANSPARENT && strokeWidthPx > 0) {
+                setStroke(strokeWidthPx, strokeColor)
             }
         }
         val mask = GradientDrawable().apply { setColor(Color.WHITE); this.cornerRadius = cornerRadius }

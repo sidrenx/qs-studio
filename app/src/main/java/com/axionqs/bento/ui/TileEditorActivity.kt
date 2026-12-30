@@ -14,11 +14,13 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import com.axionqs.bento.config.BentoGridPacker
@@ -26,6 +28,7 @@ import com.axionqs.bento.config.BentoItem
 import com.axionqs.bento.config.ConfigStore
 import com.axionqs.bento.config.PackedBentoItem
 import com.axionqs.bento.config.QsConfig
+import com.axionqs.bento.config.TileStyle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -34,6 +37,8 @@ import kotlin.math.roundToInt
  * Supports:
  *  - Independent layouts for Full QS (2-Swipe) and Short QS (1-Swipe)
  *  - True 1:1 WYSIWYG block previews (Media art+bar, capsule Sliders, split Pills, Circles)
+ *  - Grid sizing (max 7x5, min <7x4) and visual page breaks when Horizontal Paging is enabled
+ *  - Full per-tile customization via TileStyle (label, sizes, radius, colors, opacity, border, page)
  *  - 4-way spatial moving (Up / Down / Left / Right) using 2D BentoGridPacker coordinates
  *  - Resizing across 1x1, 2x1, 1x2, 2x2 (plus 4x1 & 4x2 for Media/Sliders) & W-/W+/H-/H+
  *  - 2x2 quick split helpers: 2x(2x1), 2x(1x2), or 4x(1x1)
@@ -51,6 +56,7 @@ class TileEditorActivity : Activity() {
 
     private lateinit var gridCanvas: FrameLayout
     private lateinit var gridWrapper: FrameLayout
+    private lateinit var gridSizeBar: LinearLayout
     private lateinit var inspectorCard: LinearLayout
     private lateinit var catalogContainer: LinearLayout
     private lateinit var tabFullBtn: Button
@@ -214,6 +220,17 @@ class TileEditorActivity : Activity() {
         tabsRow.addView(tabQqsBtn, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(6) })
         root.addView(tabsRow)
 
+        val sizeBarScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(dp(14), 0, dp(14), dp(8))
+        }
+        gridSizeBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        sizeBarScroll.addView(gridSizeBar)
+        root.addView(sizeBarScroll)
+
         // Scrollable Body: Grid Canvas + Catalog
         val scroll = ScrollView(this)
         val body = LinearLayout(this).apply {
@@ -346,9 +363,67 @@ class TileEditorActivity : Activity() {
     }
 
     private fun renderAll() {
+        renderGridSizeBar()
         renderGrid()
         renderInspector()
         renderCatalog()
+    }
+
+    private fun renderGridSizeBar() {
+        if (!::gridSizeBar.isInitialized) return
+        gridSizeBar.removeAllViews()
+        gridSizeBar.addView(TextView(this).apply {
+            text = "Cols:"
+            setTextColor(Color.parseColor("#8FA3AD"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(0, 0, dp(6), 0)
+        })
+        listOf(4, 5).forEach { c ->
+            val sel = config.columns == c
+            gridSizeBar.addView(makePill(
+                "$c",
+                if (sel) "#B7DEFA" else "#162026",
+                if (sel) "#0E1A22" else "#C9D8E0"
+            ) {
+                config = config.copy(columns = c)
+                markDirty()
+                renderGridSizeBar()
+                renderGrid()
+                renderInspector()
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)).apply { marginEnd = dp(5) })
+        }
+        if (!editingQqs) {
+            gridSizeBar.addView(TextView(this).apply {
+                text = "  Rows/Pg:"
+                setTextColor(Color.parseColor("#8FA3AD"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(4), 0, dp(6), 0)
+            })
+            (3..7).forEach { r ->
+                val sel = config.qsRowsPerPage == r
+                gridSizeBar.addView(makePill(
+                    "$r",
+                    if (sel) "#B7DEFA" else "#162026",
+                    if (sel) "#0E1A22" else "#C9D8E0"
+                ) {
+                    config = config.copy(qsRowsPerPage = r)
+                    markDirty()
+                    renderGridSizeBar()
+                    renderGrid()
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)).apply { marginEnd = dp(5) })
+            }
+            val pagingSel = config.qsHorizontalPaging
+            gridSizeBar.addView(makePill(
+                if (pagingSel) "Paged ON" else "Scroll",
+                if (pagingSel) "#1D3C4A" else "#162026",
+                if (pagingSel) "#B7DEFA" else "#9BAEB8"
+            ) {
+                config = config.copy(qsHorizontalPaging = !config.qsHorizontalPaging)
+                markDirty()
+                renderGridSizeBar()
+                renderGrid()
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)).apply { marginStart = dp(4) })
+        }
     }
 
     private fun resolveAccentInt(): Int {
@@ -378,10 +453,24 @@ class TileEditorActivity : Activity() {
             (cellW * 0.90f).roundToInt().coerceAtLeast(dp(56))
         }
 
-        val packed = BentoGridPacker.pack(activeList, cols)
-        val totalH = if (packed.totalRows > 0) {
-            packed.totalRows * cellH + (packed.totalRows - 1) * gap
-        } else dp(80)
+        val showPaged = !editingQqs && config.qsHorizontalPaging
+        val pages = if (showPaged) {
+            BentoGridPacker.packPaged(activeList, cols, config.qsRowsPerPage.coerceIn(3, 7))
+        } else {
+            listOf(BentoGridPacker.pack(activeList, cols))
+        }
+
+        val pageHeaderH = if (showPaged) dp(22) else 0
+        val pageGap = if (showPaged) dp(16) else 0
+        var totalH = 0
+        val pageOffsets = IntArray(pages.size)
+        pages.forEachIndexed { pgIdx, pg ->
+            if (pgIdx > 0) totalH += pageGap
+            pageOffsets[pgIdx] = totalH + pageHeaderH
+            val pgH = if (pg.totalRows > 0) pg.totalRows * cellH + (pg.totalRows - 1) * gap else dp(60)
+            totalH += pageHeaderH + pgH
+        }
+        if (totalH <= 0) totalH = dp(80)
 
         gridCanvas.layoutParams = FrameLayout.LayoutParams(innerW, totalH)
 
@@ -391,107 +480,138 @@ class TileEditorActivity : Activity() {
         val secondaryText = Color.parseColor("#9CB1BC")
         val trackColor = QsConfig.parseColorSafe(config.sliderTrackColor, Color.parseColor("#10171B"))
 
-        packed.placements.forEach { p ->
-            val wPx = p.colSpan * cellW + (p.colSpan - 1) * gap
-            val hPx = p.rowSpan * cellH + (p.rowSpan - 1) * gap
-            val left = p.col * (cellW + gap)
-            val top = p.row * (cellH + gap)
-            val isSel = p.index == selectedIndex
+        pages.forEachIndexed { pgIdx, packed ->
+            val offsetY = pageOffsets[pgIdx]
+            if (showPaged) {
+                val hdrY = offsetY - pageHeaderH
+                if (pgIdx > 0) {
+                    gridCanvas.addView(View(this).apply {
+                        setBackgroundColor(Color.parseColor("#2A4250"))
+                    }, FrameLayout.LayoutParams(innerW, dp(1)).apply { topMargin = hdrY - dp(8) })
+                }
+                gridCanvas.addView(TextView(this).apply {
+                    text = "Page ${pgIdx + 1}  ·  ${packed.totalRows}/${config.qsRowsPerPage} rows (${cols} cols)"
+                    setTextColor(Color.parseColor("#8FB3C7"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                }, FrameLayout.LayoutParams(innerW, pageHeaderH).apply { topMargin = hdrY })
+            }
 
-            val radius = when {
-                p.item.isMedia && p.colSpan >= 2 && p.rowSpan >= 2 -> dpF(22)
-                p.colSpan >= 2 && p.rowSpan >= 2 -> dpF(22)
-                else -> minOf(wPx, hPx) / 2f
-            }.coerceAtMost(minOf(wPx, hPx) / 2f)
+            packed.placements.forEach { p ->
+                val wPx = p.colSpan * cellW + (p.colSpan - 1) * gap
+                val hPx = p.rowSpan * cellH + (p.rowSpan - 1) * gap
+                val left = p.col * (cellW + gap)
+                val top = offsetY + p.row * (cellH + gap)
+                val isSel = p.index == selectedIndex
+                val st = p.item.style
 
-            val card = FrameLayout(this).apply {
-                background = GradientDrawable().apply {
-                    setColor(
-                        when {
-                            p.item.isSlider -> trackColor
-                            p.item.isMedia -> Color.parseColor("#22343D")
-                            p.item.id.lowercase() in setOf("wifi", "internet", "bt", "bluetooth") -> Color.parseColor("#1B2830")
-                            else -> Color.parseColor("#1B252B")
+                val radius = when {
+                    st != null && st.radiusDp >= 0 -> dpF(st.radiusDp)
+                    p.item.isMedia && p.colSpan >= 2 && p.rowSpan >= 2 -> dpF(22)
+                    p.colSpan >= 2 && p.rowSpan >= 2 -> dpF(22)
+                    else -> minOf(wPx, hPx) / 2f
+                }.coerceAtMost(minOf(wPx, hPx) / 2f)
+
+                val baseBg = when {
+                    st?.inactiveBgHex?.isNotEmpty() == true -> QsConfig.parseColorSafe(st.inactiveBgHex, Color.parseColor("#1B252B"))
+                    p.item.isSlider -> trackColor
+                    p.item.isMedia -> Color.parseColor("#22343D")
+                    p.item.id.lowercase() in setOf("wifi", "internet", "bt", "bluetooth") -> Color.parseColor("#1B2830")
+                    else -> Color.parseColor("#1B252B")
+                }
+                val effBg = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseBg, st.bgAlpha) else baseBg
+                val effAccent = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
+                val effActiveIcon = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
+                val effPrimary = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, primaryText) else primaryText
+
+                val card = FrameLayout(this).apply {
+                    background = GradientDrawable().apply {
+                        setColor(effBg)
+                        cornerRadius = radius
+                        if (isSel) {
+                            setStroke(dp(2), accent)
+                        } else if (st != null && st.borderWidthDp > 0) {
+                            val bCol = if (st.borderHex.isNotEmpty()) QsConfig.parseColorSafe(st.borderHex, Color.argb(120, 255, 255, 255))
+                            else Color.argb(120, 255, 255, 255)
+                            setStroke(dp(st.borderWidthDp).coerceAtLeast(1), bCol)
                         }
-                    )
-                    cornerRadius = radius
-                    if (isSel) setStroke(dp(2), accent)
-                }
-                setOnClickListener {
-                    selectedIndex = if (selectedIndex == p.index) -1 else p.index
-                    renderGrid()
-                    renderInspector()
-                }
-            }
-
-            when {
-                p.item.isMedia -> populateEditorMedia(card, p, wPx, hPx, accent, primaryText, secondaryText, isSel)
-                p.item.isSlider -> populateEditorSlider(card, p, wPx, hPx, accent, activeIcon, primaryText, isSel)
-                p.item.isRinger -> {
-                    val row = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        setPadding(dp(6), dp(6), dp(6), dp(6))
                     }
-                    listOf(BentoIcon.SILENT, BentoIcon.VIBRATE, BentoIcon.SOUND).forEachIndexed { idx, bi ->
-                        val slot = FrameLayout(this).apply {
-                            if (idx == 2) background = GradientDrawable().apply { setColor(accent); cornerRadius = 999f }
+                    setOnClickListener {
+                        selectedIndex = if (selectedIndex == p.index) -1 else p.index
+                        renderGrid()
+                        renderInspector()
+                    }
+                }
+
+                when {
+                    p.item.isMedia -> populateEditorMedia(card, p, wPx, hPx, effAccent, effPrimary, secondaryText, isSel)
+                    p.item.isSlider -> populateEditorSlider(card, p, wPx, hPx, effAccent, effActiveIcon, effPrimary, isSel)
+                    p.item.isRinger -> {
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(6), dp(6), dp(6), dp(6))
                         }
-                        slot.addView(ImageView(this).apply {
-                            setImageDrawable(BentoIconDrawable.forContext(this@TileEditorActivity, bi, if (idx == 2) activeIcon else primaryText))
-                        }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
-                        row.addView(slot, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+                        listOf(BentoIcon.SILENT, BentoIcon.VIBRATE, BentoIcon.SOUND).forEachIndexed { idx, bi ->
+                            val slot = FrameLayout(this).apply {
+                                if (idx == 2) background = GradientDrawable().apply { setColor(effAccent); cornerRadius = 999f }
+                            }
+                            slot.addView(ImageView(this).apply {
+                                setImageDrawable(BentoIconDrawable.forContext(this@TileEditorActivity, bi, if (idx == 2) effActiveIcon else effPrimary))
+                            }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+                            row.addView(slot, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+                        }
+                        card.addView(row, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
                     }
-                    card.addView(row, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                    p.item.isAutoBrightness || p.item.isVolumeMute -> {
+                        val icon = if (p.item.isAutoBrightness) BentoIcon.AUTO_BRIGHTNESS else BentoIcon.VOLUME_MUTE
+                        card.addView(ImageView(this).apply {
+                            setImageDrawable(BentoIconDrawable.forContext(this@TileEditorActivity, icon, if (isSel) accent else effPrimary))
+                        }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER).apply { bottomMargin = dp(6) })
+                    }
+                    p.rowSpan == 1 && p.colSpan >= 2 -> populateEditorPill(card, p, hPx, effAccent, effActiveIcon, effPrimary, secondaryText, isSel)
+                    else -> populateEditorTile(card, p, wPx, hPx, effAccent, effPrimary, isSel)
                 }
-                p.item.isAutoBrightness || p.item.isVolumeMute -> {
-                    val icon = if (p.item.isAutoBrightness) BentoIcon.AUTO_BRIGHTNESS else BentoIcon.VOLUME_MUTE
-                    card.addView(ImageView(this).apply {
-                        setImageDrawable(BentoIconDrawable.forContext(this@TileEditorActivity, icon, if (isSel) accent else primaryText))
-                    }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER).apply { bottomMargin = dp(6) })
-                }
-                p.rowSpan == 1 && p.colSpan >= 2 -> populateEditorPill(card, p, hPx, accent, activeIcon, primaryText, secondaryText, isSel)
-                else -> populateEditorTile(card, p, wPx, hPx, accent, primaryText, isSel)
-            }
 
-            // Crisp size badge positioned cleanly away from center icon
-            val badgeBg = if (isSel) accent else Color.parseColor("#88081116")
-            val badgeTxtColor = if (isSel) activeIcon else Color.parseColor("#D5E7F1")
-            val badgeGravity = if (p.colSpan == 1 && p.rowSpan == 1) {
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            } else {
-                Gravity.TOP or Gravity.END
-            }
-            val sizeBadge = TextView(this).apply {
-                text = "${p.colSpan}×${p.rowSpan}"
-                setTextColor(badgeTxtColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f)
-                setPadding(dp(4), dp(1), dp(4), dp(1))
-                background = GradientDrawable().apply {
-                    setColor(badgeBg)
-                    cornerRadius = 999f
+                // Crisp size badge positioned cleanly away from center icon (marks customized tiles)
+                val badgeBg = if (isSel) accent else Color.parseColor("#88081116")
+                val badgeTxtColor = if (isSel) activeIcon else Color.parseColor("#D5E7F1")
+                val badgeGravity = if (p.colSpan == 1 && p.rowSpan == 1) {
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                } else {
+                    Gravity.TOP or Gravity.END
                 }
-            }
-            card.addView(
-                sizeBadge,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    badgeGravity
-                ).apply {
-                    if (p.colSpan == 1 && p.rowSpan == 1) {
-                        bottomMargin = dp(2)
-                    } else {
-                        topMargin = dp(6)
-                        rightMargin = dp(8)
+                val hasStyle = st != null && !st.isEmpty
+                val sizeBadge = TextView(this).apply {
+                    text = "${p.colSpan}×${p.rowSpan}" + if (hasStyle) " ★" else ""
+                    setTextColor(badgeTxtColor)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f)
+                    setPadding(dp(4), dp(1), dp(4), dp(1))
+                    background = GradientDrawable().apply {
+                        setColor(badgeBg)
+                        cornerRadius = 999f
                     }
                 }
-            )
+                card.addView(
+                    sizeBadge,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        badgeGravity
+                    ).apply {
+                        if (p.colSpan == 1 && p.rowSpan == 1) {
+                            bottomMargin = dp(2)
+                        } else {
+                            topMargin = dp(6)
+                            rightMargin = dp(8)
+                        }
+                    }
+                )
 
-            gridCanvas.addView(card, FrameLayout.LayoutParams(wPx, hPx).apply {
-                leftMargin = left
-                topMargin = top
-            })
+                gridCanvas.addView(card, FrameLayout.LayoutParams(wPx, hPx).apply {
+                    leftMargin = left
+                    topMargin = top
+                })
+            }
         }
     }
 
@@ -659,46 +779,59 @@ class TileEditorActivity : Activity() {
         secondaryText: Int,
         isSel: Boolean
     ) {
+        val st = p.item.style
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            val badgeSz = (hPx - dp(20)).coerceIn(dp(30), dp(44))
+            val badgeSz = (if (st != null && st.badgeSizeDp > 0) dp(st.badgeSizeDp) else hPx - dp(20)).coerceIn(dp(26), hPx - dp(8))
             val padStart = ((hPx - badgeSz) / 2).coerceAtLeast(dp(8))
             setPadding(padStart, 0, dp(10), 0)
 
             val badge = FrameLayout(this@TileEditorActivity).apply {
                 background = GradientDrawable().apply { setColor(accent); cornerRadius = 999f }
             }
+            val icSz = dp(if (st != null && st.iconSizeDp > 0) st.iconSizeDp else 18).coerceAtMost(badgeSz - dp(6))
             badge.addView(ImageView(this@TileEditorActivity).apply {
                 setImageDrawable(BentoIconDrawable.forContext(this@TileEditorActivity, iconForSpec(p.item.id), activeIcon).apply {
                     cutoutColor = accent
                 })
-            }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+            }, FrameLayout.LayoutParams(icSz, icSz, Gravity.CENTER))
             addView(badge, LinearLayout.LayoutParams(badgeSz, badgeSz))
 
             val col = LinearLayout(this@TileEditorActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(8), 0, 0, 0)
             }
-            col.addView(TextView(this@TileEditorActivity).apply {
-                text = BentoItem.friendlyName(p.item.id)
-                setTextColor(if (isSel) accent else primaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            val subText = when (p.item.id.lowercase()) {
-                "wifi" -> "Wi-Fi popup"
-                "bt", "bluetooth" -> "Devices popup"
-                else -> "Tap to toggle"
+            val showTitle = (st?.showLabel ?: -1) != 0
+            if (showTitle) {
+                col.addView(TextView(this@TileEditorActivity).apply {
+                    text = if (st?.customLabel?.isNotEmpty() == true) st.customLabel else BentoItem.friendlyName(p.item.id)
+                    setTextColor(if (isSel) accent else primaryText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (st != null && st.titleSizeSp > 0) st.titleSizeSp.toFloat() else 11.5f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
             }
-            col.addView(TextView(this@TileEditorActivity).apply {
-                text = subText
-                setTextColor(secondaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
+            val showSub = when (st?.showSubtitle ?: -1) {
+                1 -> true
+                0 -> false
+                else -> true
+            }
+            if (showSub) {
+                val subText = when (p.item.id.lowercase()) {
+                    "wifi", "internet", "cell" -> "Internet popup"
+                    "bt", "bluetooth" -> "Devices popup"
+                    "flashlight", "torch" -> "System torch"
+                    else -> "Tap to toggle"
+                }
+                col.addView(TextView(this@TileEditorActivity).apply {
+                    text = subText
+                    setTextColor(secondaryText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (st != null && st.subtitleSizeSp > 0) st.subtitleSizeSp.toFloat() else 9f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+            }
             addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
         card.addView(row, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -713,6 +846,7 @@ class TileEditorActivity : Activity() {
         primaryText: Int,
         isSel: Boolean
     ) {
+        val st = p.item.style
         val isSingle = p.colSpan == 1 && p.rowSpan == 1
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -720,22 +854,25 @@ class TileEditorActivity : Activity() {
             // Leave tiny bottom breathing room on 1x1 so size badge never overlaps icon
             setPadding(dp(6), dp(6), dp(6), dp(if (isSingle) 14 else 8))
         }
-        val iconSz = dp(if (p.colSpan >= 2 && p.rowSpan >= 2) 28 else 22).coerceAtMost(minOf(wPx, hPx) - dp(24))
+        val baseIc = if (st != null && st.iconSizeDp > 0) st.iconSizeDp else if (p.colSpan >= 2 && p.rowSpan >= 2) 28 else 22
+        val iconSz = dp(baseIc).coerceAtMost(minOf(wPx, hPx) - dp(24)).coerceAtLeast(dp(12))
         inner.addView(ImageView(this).apply {
             setImageDrawable(BentoIconDrawable.forContext(this@TileEditorActivity, iconForSpec(p.item.id), if (isSel) accent else primaryText).apply {
                 cutoutColor = Color.parseColor("#1B252B")
             })
         }, LinearLayout.LayoutParams(iconSz, iconSz))
 
-        if (!isSingle) {
+        val showLabel = if (isSingle) (st?.showLabel ?: -1) == 1 else (st?.showLabel ?: -1) != 0
+        if (showLabel) {
             inner.addView(TextView(this).apply {
-                text = BentoItem.friendlyName(p.item.id)
+                text = if (st?.customLabel?.isNotEmpty() == true) st.customLabel else BentoItem.friendlyName(p.item.id)
                 setTextColor(if (isSel) accent else primaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (p.colSpan >= 2) 12f else 10f)
-                maxLines = 2
+                val sz = if (st != null && st.titleSizeSp > 0) st.titleSizeSp.toFloat() else if (isSingle) 7.5f else if (p.colSpan >= 2) 12f else 10f
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, sz)
+                maxLines = if (isSingle) 1 else 2
                 ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER
-                setPadding(dp(4), dp(6), dp(4), 0)
+                setPadding(dp(2), dp(if (isSingle) 1 else 6), dp(2), 0)
             })
         }
         card.addView(inner, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -790,6 +927,218 @@ class TileEditorActivity : Activity() {
         renderInspector()
     }
 
+    private fun showTileStyleDialog(idx: Int) {
+        val list = activeList
+        if (idx !in list.indices) return
+        val item = list[idx]
+        val cur = item.style ?: TileStyle()
+
+        var dShowLabel = cur.showLabel
+        var dShowSub = cur.showSubtitle
+        var dPage = cur.page
+        var dRadius = cur.radiusDp
+        var dIconSz = cur.iconSizeDp
+        var dBadgeSz = cur.badgeSizeDp
+        var dTitleSp = cur.titleSizeSp
+        var dSubSp = cur.subtitleSizeSp
+        var dBgAlpha = cur.bgAlpha
+        var dBorderW = cur.borderWidthDp
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#131E24"))
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(12))
+        }
+        scroll.addView(box)
+
+        fun addTitle(text: String) {
+            box.addView(TextView(this).apply {
+                this.text = text
+                setTextColor(Color.parseColor("#9CB8C9"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(0, dp(10), 0, dp(4))
+            })
+        }
+
+        fun addHexField(label: String, initial: String, hint: String): EditText {
+            addTitle(label)
+            return EditText(this).apply {
+                setText(initial)
+                this.hint = hint
+                setHintTextColor(Color.parseColor("#546B78"))
+                setTextColor(Color.parseColor("#F2F7FA"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                isSingleLine = true
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#1D2C34"))
+                    cornerRadius = dpF(10)
+                }
+                box.addView(this, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            }
+        }
+
+        fun addTriChips(label: String, options: List<Pair<String, Int>>, initial: Int, onPick: (Int) -> Unit) {
+            addTitle(label)
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val btns = mutableListOf<Button>()
+            fun sync(activeVal: Int) {
+                options.forEachIndexed { i, (_, v) ->
+                    val sel = v == activeVal
+                    btns[i].background = roundBg(if (sel) "#B7DEFA" else "#1D2C34", 999f)
+                    btns[i].setTextColor(Color.parseColor(if (sel) "#0E1A22" else "#C9D8E0"))
+                }
+            }
+            options.forEachIndexed { i, (lbl, v) ->
+                val b = makePill(lbl, if (v == initial) "#B7DEFA" else "#1D2C34", if (v == initial) "#0E1A22" else "#C9D8E0") {
+                    onPick(v)
+                    sync(v)
+                }
+                btns.add(b)
+                row.addView(b, LinearLayout.LayoutParams(0, dp(30), 1f).apply {
+                    if (i > 0) marginStart = dp(5)
+                })
+            }
+            box.addView(row)
+        }
+
+        fun addStyleSlider(
+            label: String,
+            min: Int,
+            max: Int,
+            initial: Int,
+            fmt: (Int) -> String,
+            onChange: (Int) -> Unit
+        ) {
+            val tv = TextView(this).apply {
+                text = "$label: ${fmt(initial)}"
+                setTextColor(Color.parseColor("#DCEBF2"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(0, dp(10), 0, dp(2))
+            }
+            box.addView(tv)
+            val sb = SeekBar(this).apply {
+                this.max = (max - min).coerceAtLeast(1)
+                progress = (initial - min).coerceIn(0, this.max)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: SeekBar?, p: Int, fromUser: Boolean) {
+                        val v = min + p
+                        tv.text = "$label: ${fmt(v)}"
+                        onChange(v)
+                    }
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                })
+            }
+            box.addView(sb)
+        }
+
+        val labelField = addHexField("Custom Label (blank = default)", cur.customLabel, BentoItem.friendlyName(item.id))
+
+        addTriChips("Label Visibility", listOf("Global" to -1, "Hide" to 0, "Show" to 1), dShowLabel) { dShowLabel = it }
+        addTriChips("Subtitle Visibility", listOf("Global" to -1, "Hide" to 0, "Show" to 1), dShowSub) { dShowSub = it }
+        if (!editingQqs) {
+            addTriChips(
+                "Preferred Page",
+                listOf("Auto" to -1, "P1" to 0, "P2" to 1, "P3" to 2, "P4" to 3),
+                dPage
+            ) { dPage = it }
+        }
+
+        addStyleSlider("Corner Radius", -1, 48, if (cur.radiusDp >= 48) 48 else cur.radiusDp, { v ->
+            when {
+                v < 0 -> "Global"
+                v >= 48 -> "Pill / Circle"
+                else -> "${v}dp"
+            }
+        }) { v -> dRadius = if (v < 0) -1 else if (v >= 48) 999 else v }
+
+        addStyleSlider("Icon Size", 11, 38, if (cur.iconSizeDp < 0) 11 else cur.iconSizeDp, { v ->
+            if (v <= 11) "Global" else "${v}dp"
+        }) { v -> dIconSz = if (v <= 11) -1 else v }
+
+        addStyleSlider("Badge Size (Pills / Cards)", 25, 68, if (cur.badgeSizeDp < 0) 25 else cur.badgeSizeDp, { v ->
+            if (v <= 25) "Global" else "${v}dp"
+        }) { v -> dBadgeSz = if (v <= 25) -1 else v }
+
+        addStyleSlider("Title Text Size", 7, 22, if (cur.titleSizeSp < 0) 7 else cur.titleSizeSp, { v ->
+            if (v <= 7) "Global" else "${v}sp"
+        }) { v -> dTitleSp = if (v <= 7) -1 else v }
+
+        addStyleSlider("Subtitle Text Size", 7, 18, if (cur.subtitleSizeSp < 0) 7 else cur.subtitleSizeSp, { v ->
+            if (v <= 7) "Global" else "${v}sp"
+        }) { v -> dSubSp = if (v <= 7) -1 else v }
+
+        addStyleSlider("Background Opacity", -1, 255, cur.bgAlpha, { v ->
+            if (v < 0) "Global" else "${(v * 100 / 255)}%"
+        }) { v -> dBgAlpha = if (v < 0) -1 else v }
+
+        addStyleSlider("Border Width", 0, 4, cur.borderWidthDp, { v ->
+            if (v <= 0) "None (borderless)" else "${v}dp"
+        }) { v -> dBorderW = v }
+
+        val borderHexField = addHexField("Border Color Hex", cur.borderHex, "#FFFFFF (blank = auto)")
+        val activeBgField = addHexField("Active Background Hex", cur.activeBgHex, "#B7DEFA (blank = global)")
+        val inactiveBgField = addHexField("Inactive Background Hex", cur.inactiveBgHex, "#1A2328 (blank = global)")
+        val activeIconField = addHexField("Active Icon/Text Hex", cur.activeIconHex, "#0E1A22 (blank = global)")
+        val inactiveIconField = addHexField("Inactive Icon/Text Hex", cur.inactiveIconHex, "#F2F7FA (blank = global)")
+
+        fun cleanHex(et: EditText): String {
+            val raw = et.text?.toString()?.trim().orEmpty()
+            if (raw.isEmpty()) return ""
+            val norm = if (raw.startsWith("#")) raw else "#$raw"
+            return if (runCatching { Color.parseColor(norm) }.isSuccess) norm else ""
+        }
+
+        val dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Customize ${BentoItem.friendlyName(item.id)}")
+            .setView(scroll)
+            .setNeutralButton("Reset Style") { _, _ ->
+                list[idx] = item.copy(style = null)
+                markDirty()
+                renderGrid()
+                renderInspector()
+                toast("Reset style for ${BentoItem.friendlyName(item.id)}")
+            }
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Apply") { _, _ ->
+                val rawBad = listOf(borderHexField, activeBgField, inactiveBgField, activeIconField, inactiveIconField).any { et ->
+                    val s = et.text?.toString()?.trim().orEmpty()
+                    if (s.isEmpty()) false else {
+                        val norm = if (s.startsWith("#")) s else "#$s"
+                        runCatching { Color.parseColor(norm) }.isFailure
+                    }
+                }
+                val newStyle = TileStyle(
+                    customLabel = labelField.text?.toString()?.trim().orEmpty(),
+                    showLabel = dShowLabel,
+                    showSubtitle = dShowSub,
+                    radiusDp = dRadius,
+                    iconSizeDp = dIconSz,
+                    badgeSizeDp = dBadgeSz,
+                    titleSizeSp = dTitleSp,
+                    subtitleSizeSp = dSubSp,
+                    activeBgHex = cleanHex(activeBgField),
+                    inactiveBgHex = cleanHex(inactiveBgField),
+                    activeIconHex = cleanHex(activeIconField),
+                    inactiveIconHex = cleanHex(inactiveIconField),
+                    bgAlpha = dBgAlpha,
+                    borderWidthDp = dBorderW,
+                    borderHex = cleanHex(borderHexField),
+                    page = dPage
+                )
+                list[idx] = item.copy(style = if (newStyle.isEmpty) null else newStyle)
+                markDirty()
+                renderGrid()
+                renderInspector()
+                if (rawBad) toast("Applied (ignored invalid hex value)")
+            }
+            .create()
+        dlg.show()
+    }
+
     private fun renderInspector() {
         inspectorCard.removeAllViews()
         val list = activeList
@@ -806,19 +1155,29 @@ class TileEditorActivity : Activity() {
         val canLeft = selectedIndex > 0
         val canRight = selectedIndex < list.lastIndex
 
-        // Header line: name + current size + Remove
+        // Header line: name + current size + Customize + Remove
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(8))
         }
+        val hasStyle = item.style != null && !item.style.isEmpty
         head.addView(TextView(this).apply {
-            text = "${BentoItem.friendlyName(item.id)}  •  ${item.colSpan}×${item.rowSpan}"
+            val dispName = if (item.style?.customLabel?.isNotEmpty() == true) item.style.customLabel else BentoItem.friendlyName(item.id)
+            text = "$dispName  •  ${item.colSpan}×${item.rowSpan}" + if (hasStyle) " ★" else ""
             setTextColor(Color.parseColor("#F2F7FA"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        head.addView(makePill(
+            if (hasStyle) "Customize ★" else "Customize",
+            if (hasStyle) "#B7DEFA" else "#243740",
+            if (hasStyle) "#0E1A22" else "#DCEBF2"
+        ) {
+            showTileStyleDialog(selectedIndex)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply { marginEnd = dp(6) })
 
         head.addView(makePill("Remove", "#4A2328", "#FFB4B4") {
             list.removeAt(selectedIndex)

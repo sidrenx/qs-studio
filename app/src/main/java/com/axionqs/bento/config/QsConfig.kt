@@ -21,7 +21,10 @@ data class QsConfig(
 
     // Grid & Panel
     val columns: Int = 4,
-    val landscapeSplitShade: Boolean = true, // true = left half QS + right half notifications in landscape
+    val qsRowsPerPage: Int = 7,       // 3..7 rows per portrait page (max 7x5, min <7x4)
+    val qsHorizontalPaging: Boolean = true, // true = paged horizontal swipe in portrait Full QS (no vertical scroll)
+    val accidentalTouchGuard: Boolean = true, // axis-lock sliders, block accidental tap-to-jump & post-swipe taps
+    val landscapeSplitShade: Boolean = true, // true = native split shade (left QS, right notifications in landscape)
     val landscapeColumns: Int = 0,    // 0 = Auto responsive (2x portrait, clamped 6..8), or 6..8 (when split-shade OFF)
     val outerPaddingH: Int = 22,      // dp (matches AxionOS 2.8 breathing room)
     val outerPaddingTop: Int = 108,   // dp (fallback clearance below ShadeHeader on double swipe)
@@ -55,6 +58,18 @@ data class QsConfig(
     val mediaRadius: Int = 28,        // dp
     val mediaPadding: Int = 16,       // dp
     val mediaBgAlpha: Int = 220,      // 0..255
+
+    // Media Play/Pause Button customization (sleeker smaller defaults)
+    val mediaPlayBtnIconSize: Int = 16,       // dp (10..28)
+    val mediaPlayBtnWidth: Int = 34,          // dp (24..64)
+    val mediaPlayBtnHeight: Int = 28,         // dp (22..56)
+    val mediaPlayBtnRadius: Int = 9,          // dp (0..32, >=28 full pill/circle)
+    val mediaPlayBtnBorderWidth: Int = 0,     // dp (0..4)
+    val mediaPlayBtnBorderAlpha: Int = 160,   // 0..255
+    val mediaPlayBtnBorderColor: String = "#FFFFFF",
+    val mediaPlayBtnPos: Int = 0,             // 0=Right, 1=Center, 2=Left, 3=Bot-R, 4=Bot-C, 5=Top-R
+    val mediaPlayBtnOffsetX: Int = 0,         // dp (-60..60)
+    val mediaPlayBtnOffsetY: Int = 4,         // dp (-60..60)
 
     // 2x1 Connectivity Pills (top-right stack next to media)
     val pillHeight: Int = 76,         // dp
@@ -117,6 +132,9 @@ data class QsConfig(
         put("qqsRowCount", qqsRowCount)
 
         put("columns", columns)
+        put("qsRowsPerPage", qsRowsPerPage)
+        put("qsHorizontalPaging", qsHorizontalPaging)
+        put("accidentalTouchGuard", accidentalTouchGuard)
         put("landscapeSplitShade", landscapeSplitShade)
         put("landscapeColumns", landscapeColumns)
         put("outerPaddingH", outerPaddingH)
@@ -149,6 +167,17 @@ data class QsConfig(
         put("mediaRadius", mediaRadius)
         put("mediaPadding", mediaPadding)
         put("mediaBgAlpha", mediaBgAlpha)
+
+        put("mediaPlayBtnIconSize", mediaPlayBtnIconSize)
+        put("mediaPlayBtnWidth", mediaPlayBtnWidth)
+        put("mediaPlayBtnHeight", mediaPlayBtnHeight)
+        put("mediaPlayBtnRadius", mediaPlayBtnRadius)
+        put("mediaPlayBtnBorderWidth", mediaPlayBtnBorderWidth)
+        put("mediaPlayBtnBorderAlpha", mediaPlayBtnBorderAlpha)
+        put("mediaPlayBtnBorderColor", mediaPlayBtnBorderColor)
+        put("mediaPlayBtnPos", mediaPlayBtnPos)
+        put("mediaPlayBtnOffsetX", mediaPlayBtnOffsetX)
+        put("mediaPlayBtnOffsetY", mediaPlayBtnOffsetY)
 
         put("pillHeight", pillHeight)
         put("pillRadius", pillRadius)
@@ -262,6 +291,9 @@ data class QsConfig(
                     qqsRowCount = j.optInt("qqsRowCount", d.qqsRowCount).coerceIn(1, 2),
 
                     columns = j.optInt("columns", d.columns).coerceIn(3, 5),
+                    qsRowsPerPage = j.optInt("qsRowsPerPage", d.qsRowsPerPage).coerceIn(3, 7),
+                    qsHorizontalPaging = j.optBoolean("qsHorizontalPaging", d.qsHorizontalPaging),
+                    accidentalTouchGuard = j.optBoolean("accidentalTouchGuard", d.accidentalTouchGuard),
                     landscapeSplitShade = j.optBoolean("landscapeSplitShade", d.landscapeSplitShade),
                     landscapeColumns = j.optInt("landscapeColumns", d.landscapeColumns).let { if (it == 0) 0 else it.coerceIn(6, 8) },
                     outerPaddingH = j.optInt("outerPaddingH", d.outerPaddingH).coerceIn(4, 36),
@@ -294,6 +326,17 @@ data class QsConfig(
                     mediaRadius = j.optInt("mediaRadius", d.mediaRadius).coerceIn(0, 80),
                     mediaPadding = j.optInt("mediaPadding", d.mediaPadding).coerceIn(8, 30),
                     mediaBgAlpha = j.optInt("mediaBgAlpha", d.mediaBgAlpha).coerceIn(40, 255),
+
+                    mediaPlayBtnIconSize = j.optInt("mediaPlayBtnIconSize", d.mediaPlayBtnIconSize).coerceIn(10, 28),
+                    mediaPlayBtnWidth = j.optInt("mediaPlayBtnWidth", d.mediaPlayBtnWidth).coerceIn(24, 64),
+                    mediaPlayBtnHeight = j.optInt("mediaPlayBtnHeight", d.mediaPlayBtnHeight).coerceIn(22, 56),
+                    mediaPlayBtnRadius = j.optInt("mediaPlayBtnRadius", d.mediaPlayBtnRadius).coerceIn(0, 999),
+                    mediaPlayBtnBorderWidth = j.optInt("mediaPlayBtnBorderWidth", d.mediaPlayBtnBorderWidth).coerceIn(0, 4),
+                    mediaPlayBtnBorderAlpha = j.optInt("mediaPlayBtnBorderAlpha", d.mediaPlayBtnBorderAlpha).coerceIn(0, 255),
+                    mediaPlayBtnBorderColor = validHex(j.optString("mediaPlayBtnBorderColor", d.mediaPlayBtnBorderColor), d.mediaPlayBtnBorderColor),
+                    mediaPlayBtnPos = j.optInt("mediaPlayBtnPos", d.mediaPlayBtnPos).coerceIn(0, 5),
+                    mediaPlayBtnOffsetX = j.optInt("mediaPlayBtnOffsetX", d.mediaPlayBtnOffsetX).coerceIn(-60, 60),
+                    mediaPlayBtnOffsetY = j.optInt("mediaPlayBtnOffsetY", d.mediaPlayBtnOffsetY).coerceIn(-60, 60),
 
                     pillHeight = j.optInt("pillHeight", d.pillHeight).coerceIn(52, 120),
                     pillRadius = j.optInt("pillRadius", d.pillRadius).coerceIn(0, 999),
@@ -418,6 +461,15 @@ data class QsConfig(
         val sliderStyleNames: List<String> = listOf(
             "Capsule",
             "M3 Expressive"
+        )
+
+        val mediaPlayBtnPosNames: List<String> = listOf(
+            "Right",
+            "Center",
+            "Left",
+            "Bot-Right",
+            "Bot-Center",
+            "Top-Right"
         )
 
         val presets: List<Pair<String, QsConfig>> = listOf(

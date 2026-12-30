@@ -28,7 +28,12 @@ object SystemUiRegistry {
     @Volatile var bluetoothDialogVmRef: WeakReference<Any>? = null
     @Volatile var internetDialogMgrRef: WeakReference<Any>? = null
     @Volatile var internetDialogDelegateRef: WeakReference<Any>? = null
+    @Volatile var internetDialogDelegateLegacyRef: WeakReference<Any>? = null
+    @Volatile var internetDetailsVmRef: WeakReference<Any>? = null
+    @Volatile var internetInteractorRef: WeakReference<Any>? = null
     @Volatile var flashlightDialogDelegateRef: WeakReference<Any>? = null
+    @Volatile var flashlightInteractorRef: WeakReference<Any>? = null
+    @Volatile var splitShadeControllerRef: WeakReference<Any>? = null
 
     // Live native statusbar controllers
     @Volatile var bluetoothControllerRef: WeakReference<Any>? = null
@@ -95,24 +100,45 @@ object SystemUiRegistry {
             bluetoothDialogVmRef = WeakReference(obj)
         }
 
-        // 3) Capture native Internet / Wi-Fi / Flashlight popup dialog managers & delegates
-        hookConstructors(cl, "com.android.systemui.qs.tiles.dialog.InternetDialogManager") { obj ->
-            internetDialogMgrRef = WeakReference(obj)
+        // 3) Capture native Internet / Wi-Fi / Flashlight popup dialog managers, delegates & interactors
+        listOf(
+            "com.android.systemui.qs.tiles.dialog.InternetDialogManager",
+            "com.android.systemui.qs.tiles.dialog.internet.InternetDialogManager"
+        ).forEach { hookConstructors(cl, it) { obj -> internetDialogMgrRef = WeakReference(obj) } }
+
+        listOf(
+            "com.android.systemui.qs.tiles.dialog.InternetDialogDelegate",
+            "com.android.systemui.qs.tiles.dialog.internet.InternetDialogDelegate"
+        ).forEach { hookConstructors(cl, it) { obj -> internetDialogDelegateRef = WeakReference(obj) } }
+
+        listOf(
+            "com.android.systemui.qs.tiles.dialog.InternetDialogDelegateLegacy",
+            "com.android.systemui.qs.tiles.dialog.internet.InternetDialogDelegateLegacy"
+        ).forEach { hookConstructors(cl, it) { obj -> internetDialogDelegateLegacyRef = WeakReference(obj) } }
+
+        listOf(
+            "com.android.systemui.qs.tiles.dialog.InternetDetailsViewModel",
+            "com.android.systemui.qs.tiles.dialog.internet.InternetDetailsViewModel"
+        ).forEach { hookConstructors(cl, it) { obj -> internetDetailsVmRef = WeakReference(obj) } }
+
+        hookConstructors(cl, "com.android.systemui.qs.tiles.impl.internet.domain.interactor.InternetTileUserActionInteractor") { obj ->
+            internetInteractorRef = WeakReference(obj)
         }
-        hookConstructors(cl, "com.android.systemui.qs.tiles.dialog.internet.InternetDialogManager") { obj ->
-            internetDialogMgrRef = WeakReference(obj)
+
+        listOf(
+            "com.android.systemui.flashlight.ui.dialog.FlashlightDialogDelegate",
+            "com.android.systemui.flashlight.ui.dialog.FlashlightStrengthDialogDelegate",
+            "com.android.systemui.flashlight.ui.viewmodel.FlashlightDialogViewModel",
+            "com.android.systemui.qs.tiles.dialog.FlashlightDialogDelegate",
+            "com.android.systemui.qs.tiles.dialog.FlashlightStrengthDialogDelegate"
+        ).forEach { hookConstructors(cl, it) { obj -> flashlightDialogDelegateRef = WeakReference(obj) } }
+
+        hookConstructors(cl, "com.android.systemui.qs.tiles.impl.flashlight.domain.interactor.FlashlightTileUserActionInteractor") { obj ->
+            flashlightInteractorRef = WeakReference(obj)
         }
-        hookConstructors(cl, "com.android.systemui.qs.tiles.dialog.InternetDialogDelegate") { obj ->
-            internetDialogDelegateRef = WeakReference(obj)
-        }
-        hookConstructors(cl, "com.android.systemui.qs.tiles.dialog.internet.InternetDialogDelegate") { obj ->
-            internetDialogDelegateRef = WeakReference(obj)
-        }
-        hookConstructors(cl, "com.android.systemui.flashlight.ui.dialog.FlashlightDialogDelegate") { obj ->
-            flashlightDialogDelegateRef = WeakReference(obj)
-        }
-        hookConstructors(cl, "com.android.systemui.qs.tiles.dialog.FlashlightDialogDelegate") { obj ->
-            flashlightDialogDelegateRef = WeakReference(obj)
+
+        hookConstructors(cl, "com.android.systemui.statusbar.policy.SplitShadeStateControllerImpl") { obj ->
+            splitShadeControllerRef = WeakReference(obj)
         }
 
         // 4) Capture native controllers for instant direct toggles
@@ -301,7 +327,7 @@ object SystemUiRegistry {
         if (tiles.isNotEmpty()) {
             append(" [${tiles.keys.sorted().take(24).joinToString(",")}]")
         }
-        append("\nDialogs: btVm=${bluetoothDialogVmRef?.get() != null}, inetMgr=${internetDialogMgrRef?.get() != null}, inetDel=${internetDialogDelegateRef?.get() != null}, flashDel=${flashlightDialogDelegateRef?.get() != null}")
+        append("\nDialogs: btVm=${bluetoothDialogVmRef?.get() != null}, inetMgr=${internetDialogMgrRef?.get() != null}, inetDel=${internetDialogDelegateRef?.get() != null}, inetLeg=${internetDialogDelegateLegacyRef?.get() != null}, inetVm=${internetDetailsVmRef?.get() != null}, inetInt=${internetInteractorRef?.get() != null}, flashDel=${flashlightDialogDelegateRef?.get() != null}, flashInt=${flashlightInteractorRef?.get() != null}, splitCtrl=${splitShadeControllerRef?.get() != null}")
         append("\nControllers: bt=${bluetoothControllerRef?.get() != null}, hs=${hotspotControllerRef?.get() != null}, bat=${batteryControllerRef?.get() != null}, rot=${rotationControllerRef?.get() != null}, loc=${locationControllerRef?.get() != null}, flash=${flashlightControllerRef?.get() != null}")
         append("\nMediaCaptured: ${capturedMedia != null} (${capturedMedia?.title ?: "none"})")
         append("\nHooks: ${hookStatusLog.joinToString(", ")}")
