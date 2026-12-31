@@ -19,6 +19,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -219,6 +220,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     private val thumbView = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
         clipToOutline = true
+        outlineProvider = ViewOutlineProvider.BACKGROUND
     }
 
     private val discHolder = FrameLayout(context)
@@ -938,7 +940,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        val r = cornerRadiusPx.coerceIn(0f, minOf(w, h) / 2f)
+        val r = cornerRadiusPx.coerceAtMost(minOf(width, height) * 0.5f).coerceIn(0f, minOf(w, h) / 2f)
 
         rect.set(0f, 0f, w, h)
         clipPath.reset()
