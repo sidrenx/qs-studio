@@ -1,0 +1,3 @@
+-keep class com.qsstudio.app.hook.** { *; }
+-keep class com.qsstudio.app.config.** { *; }
+-keep class com.qsstudio.app.ui.** { *; }
