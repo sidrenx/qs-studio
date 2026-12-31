@@ -619,14 +619,18 @@ data class QsConfig(
                 qqsTileHeight = 68,
                 qsLayoutJson = layoutJson(
                     BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem("cell", 2, 1), BentoItem("flashlight", 2, 1),
                     BentoItem(BentoItem.ID_MEDIA, 2, 2), BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2), BentoItem(BentoItem.ID_VOLUME, 1, 2),
-                    BentoItem("flashlight", 1, 1), BentoItem("dnd", 1, 1), BentoItem("rotation", 1, 1), BentoItem("airplane", 1, 1),
-                    BentoItem("hotspot", 1, 1), BentoItem("dark", 1, 1), BentoItem("location", 1, 1), BentoItem("battery", 1, 1),
-                    BentoItem("saver", 1, 1), BentoItem("night", 1, 1), BentoItem("screenrecord", 1, 1), BentoItem("sound", 1, 1)
+                    BentoItem("controls", 2, 1),
+                    BentoItem("dnd", 1, 1), BentoItem("airplane", 1, 1), BentoItem("location", 1, 1), BentoItem("rotation", 1, 1),
+                    BentoItem("saver", 1, 1), BentoItem("night", 1, 1), BentoItem("dark", 1, 1), BentoItem("nfc", 1, 1),
+                    BentoItem("screenrecord", 1, 1)
                 ),
                 qqsLayoutJson = layoutJson(
                     BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
-                    BentoItem(BentoItem.ID_MEDIA, 2, 2), BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2), BentoItem(BentoItem.ID_VOLUME, 1, 2)
+                    BentoItem("cell", 2, 1), BentoItem("flashlight", 2, 1),
+                    BentoItem(BentoItem.ID_BRIGHTNESS, 2, 1), BentoItem(BentoItem.ID_VOLUME, 2, 1),
+                    BentoItem(BentoItem.ID_MEDIA, 4, 1)
                 )
             ),
             "iOS Control" to QsConfig(
