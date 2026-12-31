@@ -394,15 +394,10 @@ class BentoQqsBarView(
                     val effTrack = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseTrack, st.bgAlpha) else baseTrack
                     val effFill = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseFill, st.bgAlpha) else baseFill
                     val wBorder = makeBorderForeground(slRadius, st, pal)
-                    val hairlinePx = (0.6f * resources.displayMetrics.density).roundToInt().coerceAtLeast(1).toFloat()
                     VerticalSliderView(context, if (isVol) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS).apply {
                         cornerRadiusPx = slRadius
                         sliderStyle = config.sliderStyle
                         trackColor = effTrack
-                        if (wBorder == null) {
-                            trackStrokeColor = pal.glassStroke
-                            trackStrokeWidthPx = hairlinePx
-                        }
                         fillColor = effFill
                         iconColorOnFill = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
                         iconColorOnTrack = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, primaryText) else primaryText
@@ -431,13 +426,8 @@ class BentoQqsBarView(
                     val baseRsSurf = if (st?.inactiveBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveBgHex, inactiveSurface) else inactiveSurface
                     val baseRsAct = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
                     val wBorder = makeBorderForeground(rsRadius, st, pal)
-                    val hairlinePx = (0.6f * resources.displayMetrics.density).roundToInt().coerceAtLeast(1).toFloat()
                     RingerSliderView(context).apply {
                         surfaceColor = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseRsSurf, st.bgAlpha) else baseRsSurf
-                        if (wBorder == null) {
-                            trackStrokeColor = pal.glassStroke
-                            trackStrokeWidthPx = hairlinePx
-                        }
                         activeColor = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseRsAct, st.bgAlpha) else baseRsAct
                         activeIconColor = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
                         inactiveIconColor = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, primaryText) else primaryText
@@ -711,21 +701,11 @@ class BentoQqsBarView(
         val effActiveBg = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(effAccent, st.bgAlpha) else effAccent
         val effPrimary = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, pal.primaryText) else pal.primaryText
         val effLabel = if (st?.customLabel?.isNotEmpty() == true) st.customLabel else state.label
-        val customBorder = st != null && st.borderWidthDp > 0
-        val useGlassRim = !customBorder && pal.glassStroke != Color.TRANSPARENT && (h.badge != null || !state.active)
-        val borderW = when {
-            customBorder -> dp(st!!.borderWidthDp).coerceAtLeast(1)
-            useGlassRim -> (0.6f * resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
-            else -> 0
-        }
-        val borderCol = when {
-            customBorder -> {
-                if (st!!.borderHex.isNotEmpty()) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
-                else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
-            }
-            useGlassRim -> pal.glassStroke
-            else -> Color.TRANSPARENT
-        }
+        val borderW = if (st != null && st.borderWidthDp > 0) dp(st.borderWidthDp).coerceAtLeast(1) else 0
+        val borderCol = if (borderW > 0) {
+            if (st?.borderHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
+            else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
+        } else Color.TRANSPARENT
         val effShowSub = when (st?.showSubtitle ?: -1) {
             1 -> true
             0 -> false
@@ -897,21 +877,11 @@ class BentoQqsBarView(
             val effInact = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseInact, st.bgAlpha) else baseInact
             val effAct = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(effAccent, st.bgAlpha) else effAccent
             val effPrimary = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, primaryText) else primaryText
-            val customBorder = st != null && st.borderWidthDp > 0
-            val useGlassRim = !customBorder && !active && pal.glassStroke != Color.TRANSPARENT
-            val borderW = when {
-                customBorder -> dp(st!!.borderWidthDp).coerceAtLeast(1)
-                useGlassRim -> (0.6f * resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
-                else -> 0
-            }
-            val borderCol = when {
-                customBorder -> {
-                    if (st!!.borderHex.isNotEmpty()) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
-                    else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
-                }
-                useGlassRim -> pal.glassStroke
-                else -> Color.TRANSPARENT
-            }
+            val borderW = if (st != null && st.borderWidthDp > 0) dp(st.borderWidthDp).coerceAtLeast(1) else 0
+            val borderCol = if (borderW > 0) {
+                if (st?.borderHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
+                else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
+            } else Color.TRANSPARENT
             val targetBg = if (active) effAct else effInact
             val targetIc = if (active) effActiveIcon else effPrimary
             val bgD = ch.bgDrawable ?: run {

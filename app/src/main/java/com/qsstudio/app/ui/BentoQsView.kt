@@ -1233,15 +1233,15 @@ class BentoQsView(
             background = null
             clipToOutline = false
         } else if (config.panelTranslucentMode) {
-            val topA = (alpha * 0.72f).roundToInt().coerceIn(0, 255)
+            val topA = (alpha * 0.42f).roundToInt().coerceIn(0, 255)
             val tint = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(QsConfig.applyAlpha(base, topA), QsConfig.applyAlpha(base, alpha))
             ).apply {
                 if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
             }
-            // Smooth frosted blur radius from transparency intensity (0..100% -> 28..84px)
-            val blurPx = (28 + ((config.transparencyIntensity.coerceIn(0, 100) / 100f) * 56f)).roundToInt()
+            // Scale subtle frosted blur radius cleanly from transparency intensity (10..100% -> 14..78px)
+            val blurPx = (14 + ((config.transparencyIntensity.coerceIn(0, 100) / 100f) * 64f)).roundToInt()
             val blur = if (config.transparencyIntensity > 0) tryCreateBackgroundBlur(blurPx)?.also { bd ->
                 if (cardRadiusPx > 0f) {
                     runCatching {
@@ -1559,15 +1559,14 @@ class BentoQsView(
             val btnGap = dp(8)
             headerEstH = btnSize + headerBotPad + contentTopPad
 
-            val hairlineW = (0.6f * resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
             header.addView(
-                makeHeaderButton(BentoIcon.EDIT, btnSize, btnRadius, inactiveSurface, primaryText, pal.glassStroke, hairlineW, pal.ripple) {
+                makeHeaderButton(BentoIcon.EDIT, btnSize, btnRadius, inactiveSurface, primaryText) {
                     if (!isTouchGuarded()) enterEditMode(editShort = false)
                 },
                 LinearLayout.LayoutParams(btnSize, btnSize).apply { marginEnd = btnGap }
             )
             header.addView(
-                makeHeaderButton(BentoIcon.SETTINGS, btnSize, btnRadius, inactiveSurface, primaryText, pal.glassStroke, hairlineW, pal.ripple) {
+                makeHeaderButton(BentoIcon.SETTINGS, btnSize, btnRadius, inactiveSurface, primaryText) {
                     if (!isTouchGuarded()) bridge.openSettings()
                 }.apply {
                     setOnLongClickListener { bridge.openCustomizerApp(); true }
@@ -1575,7 +1574,7 @@ class BentoQsView(
                 LinearLayout.LayoutParams(btnSize, btnSize).apply { marginEnd = btnGap }
             )
             header.addView(
-                makeHeaderButton(BentoIcon.MORE, btnSize, btnRadius, inactiveSurface, primaryText, pal.glassStroke, hairlineW, pal.ripple) { v ->
+                makeHeaderButton(BentoIcon.MORE, btnSize, btnRadius, inactiveSurface, primaryText) { v ->
                     if (!isTouchGuarded()) showMoreMenu(v)
                 },
                 LinearLayout.LayoutParams(btnSize, btnSize)
@@ -1730,15 +1729,10 @@ class BentoQsView(
                         val effTrack = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseTrack, st.bgAlpha) else baseTrack
                         val effFill = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseFill, st.bgAlpha) else baseFill
                         val wBorder = makeBorderForeground(slRadius, st, pal)
-                        val hairlinePx = (0.6f * resources.displayMetrics.density).roundToInt().coerceAtLeast(1).toFloat()
                         val sl = VerticalSliderView(context, if (isVol) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS).apply {
                             cornerRadiusPx = slRadius
                             sliderStyle = config.sliderStyle
                             trackColor = effTrack
-                            if (wBorder == null) {
-                                trackStrokeColor = pal.glassStroke
-                                trackStrokeWidthPx = hairlinePx
-                            }
                             fillColor = effFill
                             iconColorOnFill = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
                             iconColorOnTrack = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, primaryText) else primaryText
@@ -1785,13 +1779,8 @@ class BentoQsView(
                         val baseRsSurf = if (st?.inactiveBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveBgHex, inactiveSurface) else inactiveSurface
                         val baseRsAct = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
                         val wBorder = makeBorderForeground(rsRadius, st, pal)
-                        val hairlinePx = (0.6f * resources.displayMetrics.density).roundToInt().coerceAtLeast(1).toFloat()
                         val rs = RingerSliderView(context).apply {
                             surfaceColor = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseRsSurf, st.bgAlpha) else baseRsSurf
-                            if (wBorder == null) {
-                                trackStrokeColor = pal.glassStroke
-                                trackStrokeWidthPx = hairlinePx
-                            }
                             activeColor = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseRsAct, st.bgAlpha) else baseRsAct
                             activeIconColor = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
                             inactiveIconColor = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, primaryText) else primaryText
@@ -2363,13 +2352,10 @@ class BentoQsView(
         radiusPx: Float,
         bgColor: Int,
         iconColor: Int,
-        strokeColor: Int = Color.TRANSPARENT,
-        strokeWidthPx: Int = 0,
-        rippleColor: Int = Color.argb(65, 255, 255, 255),
         onClick: (View) -> Unit
     ): View {
         val container = FrameLayout(context).apply {
-            background = makeRipple(bgColor, radiusPx.coerceAtMost(sizePx / 2f), strokeColor, rippleColor, strokeWidthPx)
+            background = makeRipple(bgColor, radiusPx.coerceAtMost(sizePx / 2f))
             BentoMotion.attachAxionPress(this, 0.88f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
             setOnClickListener {
                 BentoMotion.pulsePop(this)
@@ -2507,21 +2493,11 @@ class BentoQsView(
             val effInact = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(baseInact, st.bgAlpha) else baseInact
             val effAct = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(effAccent, st.bgAlpha) else effAccent
             val effPrimary = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, primaryText) else primaryText
-            val customBorder = st != null && st.borderWidthDp > 0
-            val useGlassRim = !customBorder && !active && pal.glassStroke != Color.TRANSPARENT
-            val borderW = when {
-                customBorder -> dp(st!!.borderWidthDp).coerceAtLeast(1)
-                useGlassRim -> (0.6f * resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
-                else -> 0
-            }
-            val borderCol = when {
-                customBorder -> {
-                    if (st!!.borderHex.isNotEmpty()) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
-                    else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
-                }
-                useGlassRim -> pal.glassStroke
-                else -> Color.TRANSPARENT
-            }
+            val borderW = if (st != null && st.borderWidthDp > 0) dp(st.borderWidthDp).coerceAtLeast(1) else 0
+            val borderCol = if (borderW > 0) {
+                if (st?.borderHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
+                else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
+            } else pal.glassStroke.takeIf { !active } ?: Color.TRANSPARENT
 
             val targetBg = if (active) effAct else effInact
             val targetIcon = if (active) effActiveIcon else effPrimary
@@ -2686,21 +2662,11 @@ class BentoQsView(
         val effActiveBg = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(accent, st.bgAlpha) else accent
         val primaryText = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, pal.primaryText) else pal.primaryText
         val effLabel = if (st?.customLabel?.isNotEmpty() == true) st.customLabel else state.label
-        val customBorder = st != null && st.borderWidthDp > 0
-        val useGlassRim = !customBorder && pal.glassStroke != Color.TRANSPARENT && (holder.badge != null || !state.active)
-        val borderW = when {
-            customBorder -> dp(st!!.borderWidthDp).coerceAtLeast(1)
-            useGlassRim -> (0.6f * resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
-            else -> 0
-        }
-        val borderCol = when {
-            customBorder -> {
-                if (st!!.borderHex.isNotEmpty()) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
-                else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
-            }
-            useGlassRim -> pal.glassStroke
-            else -> Color.TRANSPARENT
-        }
+        val borderW = if (st != null && st.borderWidthDp > 0) dp(st.borderWidthDp).coerceAtLeast(1) else 0
+        val borderCol = if (borderW > 0) {
+            if (st?.borderHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
+            else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
+        } else Color.TRANSPARENT
         val effShowSub = when (st?.showSubtitle ?: -1) {
             1 -> true
             0 -> false

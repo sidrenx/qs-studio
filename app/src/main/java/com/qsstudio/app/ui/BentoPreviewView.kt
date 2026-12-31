@@ -235,7 +235,7 @@ class BentoPreviewView(context: Context) : View(context) {
         val effPanelAlpha = pal.panelAlpha
         if (effPanelAlpha > 0) {
             if (cfg.panelTranslucentMode) {
-                val topA = (effPanelAlpha * 0.72f).roundToInt().coerceIn(0, 255)
+                val topA = (effPanelAlpha * 0.42f).roundToInt().coerceIn(0, 255)
                 bgPaint.shader = android.graphics.LinearGradient(
                     0f, 0f, 0f, h,
                     intArrayOf(QsConfig.applyAlpha(panelBase, topA), QsConfig.applyAlpha(panelBase, effPanelAlpha)),
@@ -316,12 +316,9 @@ class BentoPreviewView(context: Context) : View(context) {
             val headerIcons = listOf(BentoIcon.MORE, BentoIcon.SETTINGS, BentoIcon.EDIT)
             var bx = qsAreaW - padR - bs
             cardPaint.color = inactiveSurface
-            strokePaint.color = pal.glassStroke
-            strokePaint.strokeWidth = (0.6f * s).coerceAtLeast(1f)
             headerIcons.forEach { bi ->
                 rect.set(bx, y, bx + bs, y + bs)
                 canvas.drawRoundRect(rect, br, br, cardPaint)
-                if (pal.glassStroke != Color.TRANSPARENT) canvas.drawRoundRect(rect, br, br, strokePaint)
                 drawIcon(canvas, bi, bx + bs / 2f, y + bs / 2f, bs * 0.45f, primaryText, inactiveSurface)
                 bx -= (bs + 8f * s)
             }
@@ -379,11 +376,6 @@ class BentoPreviewView(context: Context) : View(context) {
                     rect.set(left, top, left + boxW, top + boxH)
                     cardPaint.color = if (st?.inactiveBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveBgHex, inactiveSurface) else inactiveSurface
                     canvas.drawRoundRect(rect, r, r, cardPaint)
-                    if (pal.glassStroke != Color.TRANSPARENT) {
-                        strokePaint.color = pal.glassStroke
-                        strokePaint.strokeWidth = (0.6f * s).coerceAtLeast(1f)
-                        canvas.drawRoundRect(rect, r, r, strokePaint)
-                    }
                     val pad = (6f * s).coerceAtMost(minOf(boxW, boxH) * 0.14f)
                     val sw = (boxW - pad * 2f) / 3f
                     val sh = boxH - pad * 2f
@@ -413,11 +405,6 @@ class BentoPreviewView(context: Context) : View(context) {
                     rect.set(left + offX, top + offY, left + offX + actualW, top + offY + actualH)
                     cardPaint.color = if (active) accent else inactiveSurface
                     canvas.drawRoundRect(rect, r, r, cardPaint)
-                    if (!active && pal.glassStroke != Color.TRANSPARENT) {
-                        strokePaint.color = pal.glassStroke
-                        strokePaint.strokeWidth = (0.6f * s).coerceAtLeast(1f)
-                        canvas.drawRoundRect(rect, r, r, strokePaint)
-                    }
                     val iconSz = ((if (st != null && st.iconSizeDp > 0) st.iconSizeDp else cfg.tileIconSize) * s).coerceAtMost(minOf(actualW, actualH) * 0.52f)
                     drawIcon(
                         canvas,
@@ -771,7 +758,6 @@ class BentoPreviewView(context: Context) : View(context) {
         primaryText: Int
     ) {
         val cfg = config
-        val pal = cfg.resolvePalette(context)
         val isHoriz = w > h * 1.25f
         val prog = if (isVol) 0.44f else 0.62f
 
@@ -804,11 +790,6 @@ class BentoPreviewView(context: Context) : View(context) {
                     segRect.set(inactL, top, left + w, top + h)
                     clipPath.reset(); clipPath.addRoundRect(segRect, segRadii, Path.Direction.CW)
                     canvas.drawPath(clipPath, cardPaint)
-                    if (pal.glassStroke != Color.TRANSPARENT) {
-                        strokePaint.color = pal.glassStroke
-                        strokePaint.strokeWidth = (0.6f * s).coerceAtLeast(1f)
-                        canvas.drawPath(clipPath, strokePaint)
-                    }
                 }
                 val distEdge = minOf(tc - left, left + w - tc)
                 val curveInset = if (distEdge < outerR) {
@@ -831,11 +812,6 @@ class BentoPreviewView(context: Context) : View(context) {
                     segRect.set(left, top, left + w, inactB)
                     clipPath.reset(); clipPath.addRoundRect(segRect, segRadii, Path.Direction.CW)
                     canvas.drawPath(clipPath, cardPaint)
-                    if (pal.glassStroke != Color.TRANSPARENT) {
-                        strokePaint.color = pal.glassStroke
-                        strokePaint.strokeWidth = (0.6f * s).coerceAtLeast(1f)
-                        canvas.drawPath(clipPath, strokePaint)
-                    }
                 }
                 if (actT < top + h - 1f) {
                     segRadii[0] = innerR; segRadii[1] = innerR; segRadii[2] = innerR; segRadii[3] = innerR
@@ -889,11 +865,6 @@ class BentoPreviewView(context: Context) : View(context) {
             canvas.drawText(pct, px, py, textPaint)
         }
         canvas.restore()
-        if (pal.glassStroke != Color.TRANSPARENT) {
-            strokePaint.color = pal.glassStroke
-            strokePaint.strokeWidth = (0.6f * s).coerceAtLeast(1f)
-            canvas.drawRoundRect(rect, r, r, strokePaint)
-        }
     }
 
     private fun drawTileBlock(
@@ -936,21 +907,11 @@ class BentoPreviewView(context: Context) : View(context) {
         }
 
         val pal = cfg.resolvePalette(context)
-        val customBorder = style != null && style.borderWidthDp > 0
-        val useGlassRim = !customBorder && pal.glassStroke != Color.TRANSPARENT && ((cs >= 2 || rs >= 2) || !active)
-        val borderW = when {
-            customBorder -> (style!!.borderWidthDp * s).coerceAtLeast(1f)
-            useGlassRim -> (0.6f * s).coerceAtLeast(1f)
-            else -> 0f
-        }
-        val borderCol = when {
-            customBorder -> {
-                if (style!!.borderHex.isNotEmpty()) QsConfig.parseColorSafe(style.borderHex, Color.argb(110, 255, 255, 255))
-                else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
-            }
-            useGlassRim -> pal.glassStroke
-            else -> Color.TRANSPARENT
-        }
+        val borderW = if (style != null && style.borderWidthDp > 0) (style.borderWidthDp * s).coerceAtLeast(1f) else 0f
+        val borderCol = if (borderW > 0f) {
+            if (style?.borderHex?.isNotEmpty() == true) QsConfig.parseColorSafe(style.borderHex, Color.argb(110, 255, 255, 255))
+            else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
+        } else Color.TRANSPARENT
 
         if (cs == 1 && rs == 1) {
             val r = ((if (style != null && style.radiusDp >= 0) style.radiusDp else cfg.tileRadius) * s).coerceAtMost(minOf(w, h) / 2f)

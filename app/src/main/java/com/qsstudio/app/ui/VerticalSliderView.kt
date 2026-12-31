@@ -39,24 +39,10 @@ class VerticalSliderView(
             invalidate()
         }
 
-    var trackColor: Int = Color.parseColor("#E0212B32")
+    var trackColor: Int = Color.parseColor("#E010171B")
         set(value) {
             field = value
             trackPaint.color = value
-            invalidate()
-        }
-
-    var trackStrokeColor: Int = Color.TRANSPARENT
-        set(value) {
-            field = value
-            trackStrokePaint.color = value
-            invalidate()
-        }
-
-    var trackStrokeWidthPx: Float = 0f
-        set(value) {
-            field = value
-            trackStrokePaint.strokeWidth = value
             invalidate()
         }
 
@@ -73,7 +59,7 @@ class VerticalSliderView(
             invalidate()
         }
 
-    var iconColorOnTrack: Int = Color.parseColor("#F5F9FC")
+    var iconColorOnTrack: Int = Color.parseColor("#E8F2F7")
         set(value) {
             field = value
             invalidate()
@@ -103,11 +89,6 @@ class VerticalSliderView(
 
     private val density = context.resources.displayMetrics.density
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = trackColor }
-    private val trackStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        color = trackStrokeColor
-        strokeWidth = trackStrokeWidthPx
-    }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
@@ -205,11 +186,6 @@ class VerticalSliderView(
         }
 
         canvas.restore()
-        if (trackStrokeWidthPx > 0f && trackStrokeColor != Color.TRANSPARENT) {
-            val inset = trackStrokeWidthPx / 2f
-            rect.set(inset, inset, w - inset, h - inset)
-            canvas.drawRoundRect(rect, (r - inset).coerceAtLeast(0f), (r - inset).coerceAtLeast(0f), trackStrokePaint)
-        }
     }
 
     /**
@@ -223,8 +199,6 @@ class VerticalSliderView(
         val outerR = cornerRadiusPx.coerceAtMost(minOf(w, h) / 3.333f).coerceAtLeast(innerR)
         val edgePad = 3f * density
         val baseSidePad = 1.5f * density
-        val hasStroke = trackStrokeWidthPx > 0f && trackStrokeColor != Color.TRANSPARENT
-        val strokeInset = trackStrokeWidthPx / 2f
 
         if (isHorizontal) {
             val minC = edgePad + thumbThick / 2f
@@ -246,11 +220,6 @@ class VerticalSliderView(
                 segRect.set(inactLeft, 0f, w, h)
                 clipPath.reset(); clipPath.addRoundRect(segRect, radii, Path.Direction.CW)
                 canvas.drawPath(clipPath, trackPaint)
-                if (hasStroke && w - inactLeft > trackStrokeWidthPx * 2f) {
-                    segRect.set(inactLeft + strokeInset, strokeInset, w - strokeInset, h - strokeInset)
-                    clipPath.reset(); clipPath.addRoundRect(segRect, radii, Path.Direction.CW)
-                    canvas.drawPath(clipPath, trackStrokePaint)
-                }
             }
             val distEdge = minOf(thumbCenter, w - thumbCenter)
             val curveInset = if (distEdge < outerR) {
@@ -280,11 +249,6 @@ class VerticalSliderView(
                 segRect.set(0f, 0f, w, inactBottom)
                 clipPath.reset(); clipPath.addRoundRect(segRect, radii, Path.Direction.CW)
                 canvas.drawPath(clipPath, trackPaint)
-                if (hasStroke && inactBottom > trackStrokeWidthPx * 2f) {
-                    segRect.set(strokeInset, strokeInset, w - strokeInset, inactBottom - strokeInset)
-                    clipPath.reset(); clipPath.addRoundRect(segRect, radii, Path.Direction.CW)
-                    canvas.drawPath(clipPath, trackStrokePaint)
-                }
             }
             if (actTop < h - 1f) {
                 radii[0] = innerR; radii[1] = innerR; radii[2] = innerR; radii[3] = innerR
