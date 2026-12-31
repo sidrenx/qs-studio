@@ -332,13 +332,13 @@ class BentoQqsBarView(
 
             val view: View = when {
                 item.isConnectivity && config.isIosStyle -> IosConnectivityView(
-                    context,
-                    bridge,
-                    isDark = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES,
-                    tinted = false,
-                    tokens = com.qsstudio.app.config.ThemePresets.Ios26,
-                    hapticsEnabled = { true },
-                    onExpand = { runCatching { bridge.javaClass.getMethod("openInternetDialog").invoke(bridge) } }
+                    context = context,
+                    bridge = bridge,
+                    isDark = pal.isDark,
+                    tinted = config.isGlassTinted,
+                    tokens = config.tokens(),
+                    hapticsEnabled = { config.sliderHaptics },
+                    onExpand = { bridge.openTileDialog("wifi") }
                 ).also { connectivityViews.add(it) }
                 item.isMedia -> {
                     val tapAction: () -> Unit = {
@@ -696,6 +696,7 @@ class BentoQqsBarView(
     }
 
     fun refreshTilePublic(spec: String) {
+        connectivityViews.forEach { it.refresh() }
         val matching = holders.filter { it.spec.equals(spec, ignoreCase = true) }
         if (matching.isEmpty()) return
         val pal = currentPalette()
@@ -877,6 +878,7 @@ class BentoQqsBarView(
         holders.forEach { h ->
             applyHolderState(h, bridge.readTileState(h.spec), pal, animate = h.animInitialized)
         }
+        connectivityViews.forEach { it.refresh() }
         val rm = bridge.getRingerModeIndex()
         val zen = bridge.isZenMuted()
         ringerSliders.forEach { it.ringerModeIndex = rm; it.zenMuted = zen }

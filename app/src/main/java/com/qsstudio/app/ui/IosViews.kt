@@ -50,42 +50,43 @@ fun buildSquirclePath(
     val exp = 2f / n
     path.reset()
     if (rad >= min(w, h) / 2f - 0.25f) {
-        path.addOval(RectF(l, t, r, b), Path.Direction.CW)
+        // True circle when square, true stadium capsule/pill when rectangular (never stretched addOval)
+        path.addRoundRect(l, t, r, b, rad, rad, Path.Direction.CW)
         return
     }
     val steps = 9
     // top edge start after top-left corner
     path.moveTo(l + rad, t)
     path.lineTo(r - rad, t)
-    // top-right corner: from (r-rad,t) to (r,t+rad)
-    for (i in 1..steps) {
-        val a = (i.toFloat() / steps) * (PI.toFloat() / 2f)
-        val px = r - rad + rad * cos(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
-        val py = t + rad - rad * sin(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
-        path.lineTo(px, py)
-    }
-    path.lineTo(r, b - rad)
-    // bottom-right corner: (r,b-rad) -> (r-rad,b)
+    // top-right corner: from (r-rad, t) to (r, t+rad)
     for (i in 1..steps) {
         val a = (i.toFloat() / steps) * (PI.toFloat() / 2f)
         val px = r - rad + rad * sin(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
-        val py = b - rad + rad * cos(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
+        val py = t + rad - rad * cos(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
         path.lineTo(px, py)
     }
-    path.lineTo(l + rad, b)
-    // bottom-left corner: (l+rad,b) -> (l,b-rad)
+    path.lineTo(r, b - rad)
+    // bottom-right corner: from (r, b-rad) to (r-rad, b)
     for (i in 1..steps) {
         val a = (i.toFloat() / steps) * (PI.toFloat() / 2f)
-        val px = l + rad - rad * cos(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
+        val px = r - rad + rad * cos(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
         val py = b - rad + rad * sin(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
         path.lineTo(px, py)
     }
-    path.lineTo(l, t + rad)
-    // top-left corner: (l,t+rad) -> (l+rad,t)
+    path.lineTo(l + rad, b)
+    // bottom-left corner: from (l+rad, b) to (l, b-rad)
     for (i in 1..steps) {
         val a = (i.toFloat() / steps) * (PI.toFloat() / 2f)
         val px = l + rad - rad * sin(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
-        val py = t + rad - rad * cos(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
+        val py = b - rad + rad * cos(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
+        path.lineTo(px, py)
+    }
+    path.lineTo(l, t + rad)
+    // top-left corner: from (l, t+rad) to (l+rad, t)
+    for (i in 1..steps) {
+        val a = (i.toFloat() / steps) * (PI.toFloat() / 2f)
+        val px = l + rad - rad * cos(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
+        val py = t + rad - rad * sin(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
         path.lineTo(px, py)
     }
     path.close()
@@ -140,10 +141,15 @@ class IosGlassDrawable(
         val w = b.width().toFloat()
         val h = b.height().toFloat()
         if (w <= 0f || h <= 0f) return
-        buildSquirclePath(path, b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), radiusPx, smoothing)
+        val inset = if (tokens.rimStrokeDp > 0f && tokens.rimTopAlpha > 0) (tokens.rimStrokeDp * density) * 0.5f else 0f
+        val l = b.left + inset
+        val t = b.top + inset
+        val r = b.right - inset
+        val bot = b.bottom - inset
+        buildSquirclePath(path, l, t, r, bot, (radiusPx - inset).coerceAtLeast(0f), smoothing)
         fillPaint.color = fillColor
         canvas.drawPath(path, fillPaint)
-        drawGlassRim(canvas, path, b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), tokens, density)
+        drawGlassRim(canvas, path, l, t, r, bot, tokens, density)
     }
 
     override fun setAlpha(alpha: Int) {
@@ -176,9 +182,10 @@ class IosConnectivityView(
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dpF(1f)
-        color = Color.argb(54, 255, 255, 255)
+        strokeWidth = dpF(0.75f)
+        color = Color.argb(46, 255, 255, 255)
     }
+    private val cardPath = Path()
     private val path = Path()
     private val iconDrawables = HashMap<BentoIcon, BentoIconDrawable>()
     private val handler = Handler(Looper.getMainLooper())
@@ -218,39 +225,60 @@ class IosConnectivityView(
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        val sx = w / dpF(160f)
-        val sy = h / dpF(160f)
-        fun r(x: Float, y: Float, sz: Float, mapX: Boolean = true, mapY: Boolean = true): RectF =
-            if (mapX && mapY) RectF(x * sx, y * sy, (x + sz) * sx, (y + sz) * sy)
-            else RectF(x * sx, y * sy, (x + sz) * sx, (y + sz) * sy)
-        cells[0].rect.set(r(14f, 14f, 58f))
-        cells[1].rect.set(r(88f, 14f, 58f))
-        cells[2].rect.set(r(14f, 88f, 58f))
-        // Micro cluster inside bottom-right 58dp block (26dp circles + 6dp gap)
-        cells[3].rect.set(r(88f, 88f, 26f))
-        cells[4].rect.set(r(120f, 88f, 26f))
-        cells[5].rect.set(r(88f, 120f, 26f))
-        cells[6].rect.set(r(120f, 120f, 26f))
+        // Design space is 160x160; scale uniformly in px and center so circles stay perfectly round
+        val scale = min(w, h) / 160f
+        val ox = (w - 160f * scale) * 0.5f
+        val oy = (h - 160f * scale) * 0.5f
+        fun setCell(idx: Int, x: Float, y: Float, sz: Float) {
+            cells[idx].rect.set(
+                ox + x * scale,
+                oy + y * scale,
+                ox + (x + sz) * scale,
+                oy + (y + sz) * scale
+            )
+        }
+        setCell(0, 14f, 14f, 58f)
+        setCell(1, 88f, 14f, 58f)
+        setCell(2, 14f, 88f, 58f)
+        // Micro cluster inside bottom-right 58x58 block (26x26 circles + 6 gap)
+        setCell(3, 88f, 88f, 26f)
+        setCell(4, 120f, 88f, 26f)
+        setCell(5, 88f, 120f, 26f)
+        setCell(6, 120f, 120f, 26f)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        // Draw rounded Liquid Glass card container behind the 2x2 cluster
+        val inset = if (tokens.rimStrokeDp > 0f && tokens.rimTopAlpha > 0) (tokens.rimStrokeDp * density) * 0.5f else 0f
+        val cardRadius = (dpF(28f) - inset).coerceAtLeast(0f).coerceAtMost(min(w, h) * 0.5f)
+        buildSquirclePath(cardPath, inset, inset, w - inset, h - inset, cardRadius, tokens.cornerSmoothing)
+        fillPaint.color = IosSemanticColors.inactiveTileFill(isDark, tinted)
+        canvas.drawPath(cardPath, fillPaint)
+        drawGlassRim(canvas, cardPath, inset, inset, w - inset, h - inset, tokens, density)
+
         layoutCells()
         for (c in cells) {
             val active = runCatching { bridge.readTileState(c.spec).active }.getOrDefault(false)
             val fill = if (active) IosSemanticColors.activeFor(c.spec).fill
-            else IosSemanticColors.inactiveTileFill(isDark, tinted)
+            else IosSemanticColors.inactiveBadge(isDark, tinted)
             val iconColor = if (active) IosSemanticColors.activeFor(c.spec).icon
             else IosSemanticColors.inactiveIcon(isDark)
             path.reset()
             path.addOval(c.rect, Path.Direction.CW)
             fillPaint.color = fill
             canvas.drawPath(path, fillPaint)
-            canvas.drawPath(path, rimPaint)
+            if (!active) {
+                canvas.drawPath(path, rimPaint)
+            }
 
             val icon = iconDrawables.getOrPut(c.icon) { BentoIconDrawable(c.icon, iconColor, density = density) }
             icon.iconTint = iconColor
-            val iconSize = if (c.small) dpF(13f) else dpF(26f)
+            val iconSize = c.rect.width() * if (c.small) 0.50f else 0.46f
             val cx = c.rect.centerX()
             val cy = c.rect.centerY()
             icon.setBounds(
