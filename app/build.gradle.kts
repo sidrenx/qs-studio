@@ -11,8 +11,8 @@ android {
         applicationId = "com.qsstudio.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 59
-        versionName = "0.8.1"
+        versionCode = 60
+        versionName = "0.8.2"
     }
 
     flavorDimensions += "channel"

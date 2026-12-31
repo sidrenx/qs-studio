@@ -341,7 +341,9 @@ object AppUpdater {
             if (best == null) {
                 return CheckResult.UpToDate(BuildConfig.VERSION_NAME, null)
             }
-            val current = normalizeVersion(BuildConfig.VERSION_NAME)
+            val current = normalizeVersion(BuildConfig.VERSION_NAME).let {
+                if (BuildConfig.IS_BETA) it.removeSuffix("-beta") else it
+            }
             val newer = compareVersions(best.versionName, current) > 0
             if (newer) {
                 if (!isManual && getSkippedTag(context) == best.tagName) {
@@ -393,7 +395,9 @@ object AppUpdater {
                 sizeBytes = -1L,
                 sha256Hex = null
             )
-            val current = normalizeVersion(BuildConfig.VERSION_NAME)
+            val current = normalizeVersion(BuildConfig.VERSION_NAME).let {
+                if (BuildConfig.IS_BETA) it.removeSuffix("-beta") else it
+            }
             val newer = compareVersions(candidate.versionName, current) > 0
             if (newer) {
                 if (!isManual && getSkippedTag(context) == candidate.tagName) {
