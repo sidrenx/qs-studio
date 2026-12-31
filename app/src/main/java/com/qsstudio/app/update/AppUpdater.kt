@@ -77,6 +77,16 @@ object AppUpdater {
         prefs(context).edit().putBoolean(KEY_AUTO_CHECK, enabled).apply()
     }
 
+    fun isBetaChannelEnabled(context: Context): Boolean {
+        val def = BuildConfig.VERSION_NAME.contains("beta", ignoreCase = true) ||
+            BuildConfig.VERSION_NAME.contains("oxy", ignoreCase = true)
+        return prefs(context).getBoolean("beta_channel", def)
+    }
+
+    fun setBetaChannelEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("beta_channel", enabled).remove(KEY_SKIPPED_TAG).apply()
+    }
+
     fun getToken(context: Context): String =
         prefs(context).getString(KEY_GITHUB_TOKEN, "")?.trim().orEmpty()
 
@@ -151,10 +161,13 @@ object AppUpdater {
             prefs(context).edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply()
 
             val arr = JSONArray(body)
-            var best: UpdateInfo? = null
+            val betaEnabled = isBetaChannelEnabled(context)
+            var bestStable: UpdateInfo? = null
+            var bestAny: UpdateInfo? = null
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 if (obj.optBoolean("draft", false)) continue
+                val isPrerelease = obj.optBoolean("prerelease", false)
                 val tag = obj.optString("tag_name", "").trim()
                 if (tag.isEmpty()) continue
                 val assets = obj.optJSONArray("assets") ?: continue
@@ -187,11 +200,15 @@ object AppUpdater {
                     sizeBytes = apkAsset.optLong("size", -1L),
                     sha256Hex = sha256
                 )
-                if (best == null || compareVersions(candidate.versionName, best.versionName) > 0) {
-                    best = candidate
+                if (bestAny == null || compareVersions(candidate.versionName, bestAny.versionName) > 0) {
+                    bestAny = candidate
+                }
+                if (!isPrerelease && (bestStable == null || compareVersions(candidate.versionName, bestStable.versionName) > 0)) {
+                    bestStable = candidate
                 }
             }
 
+            val best = if (betaEnabled) bestAny else (bestStable ?: bestAny)
             if (best == null) {
                 return CheckResult.UpToDate(BuildConfig.VERSION_NAME, null)
             }
