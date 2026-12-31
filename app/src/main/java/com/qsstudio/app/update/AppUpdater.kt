@@ -137,6 +137,10 @@ object AppUpdater {
                 }
             }
             val code = conn.responseCode
+            if (code == 403 && token.isEmpty()) {
+                val fallback = performWebLatestFallback(context, isManual)
+                if (fallback != null) return fallback
+            }
             if (code == 401 || code == 403 || code == 404) {
                 return CheckResult.AuthRequired(code, token.isNotEmpty())
             }
@@ -204,6 +208,57 @@ object AppUpdater {
             }
         } catch (t: Throwable) {
             CheckResult.Error(t.message ?: t.javaClass.simpleName)
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    /**
+     * Fallback for public repos when api.github.com returns HTTP 403 (IP rate limit).
+     * Follows the public /releases/latest redirect (no API quota required).
+     */
+    private fun performWebLatestFallback(context: Context, isManual: Boolean): CheckResult? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("$RELEASES_PAGE_URL/latest").openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "HEAD"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                useCaches = false
+                setRequestProperty("User-Agent", "QsStudio/${BuildConfig.VERSION_NAME}")
+            }
+            val code = conn.responseCode
+            val loc = conn.getHeaderField("Location").orEmpty()
+            if (code !in 300..399 || !loc.contains("/releases/tag/")) return null
+            val tag = loc.substringAfter("/releases/tag/").substringBefore('?').substringBefore('/').trim()
+            if (tag.isEmpty()) return null
+            prefs(context).edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply()
+            val candidate = UpdateInfo(
+                tagName = tag,
+                versionName = normalizeVersion(tag),
+                title = tag,
+                notes = "Found via GitHub Releases fallback (API rate limit bypassed).",
+                htmlUrl = "$RELEASES_PAGE_URL/tag/$tag",
+                assetName = "app-release.apk",
+                browserDownloadUrl = "$RELEASES_PAGE_URL/download/$tag/app-release.apk",
+                apiAssetUrl = "",
+                sizeBytes = -1L,
+                sha256Hex = null
+            )
+            val current = normalizeVersion(BuildConfig.VERSION_NAME)
+            val newer = compareVersions(candidate.versionName, current) > 0
+            if (newer) {
+                if (!isManual && getSkippedTag(context) == candidate.tagName) {
+                    CheckResult.UpToDate(BuildConfig.VERSION_NAME, candidate.tagName)
+                } else {
+                    CheckResult.UpdateAvailable(candidate)
+                }
+            } else {
+                CheckResult.UpToDate(BuildConfig.VERSION_NAME, candidate.tagName)
+            }
+        } catch (_: Throwable) {
+            null
         } finally {
             runCatching { conn?.disconnect() }
         }

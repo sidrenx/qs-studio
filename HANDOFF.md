@@ -28,7 +28,7 @@ Next task:
   - `custom(com.google.android.gms/.nearby.sharing.SharingTileService)` (Quick Share)
 
 ## 3. Current Release State
-- **Latest release:** `v0.7.2-alpha` (`versionCode = 53`) — distinct full OS presets, auto-Custom tracking & reserved-name protection
+- **Latest release:** `v0.7.3-alpha` (`versionCode = 54`) — HTTP 403 rate-limit-proof updater fallback
 - **Repo:** `https://github.com/sidrenx/qs-studio` (private, branch `main`)
 - **Public Releases Repo (APK-only, no source code):** `https://github.com/sidrenx/qs-studio-releases`
   - Connected directly to `AppUpdater.kt` for 100% zero-setup in-app updates (no token needed on device).
