@@ -34,7 +34,9 @@ import android.widget.TextView
 import android.widget.Toast
 import com.qsstudio.app.BuildConfig
 import com.qsstudio.app.config.ConfigStore
+import com.qsstudio.app.config.CustomPreset
 import com.qsstudio.app.config.MicroLogger
+import com.qsstudio.app.config.PresetStore
 import com.qsstudio.app.config.QsConfig
 import com.qsstudio.app.update.AppUpdater
 import java.text.SimpleDateFormat
@@ -644,6 +646,197 @@ class MainActivity : Activity() {
         }
         pScroll.addView(pRow)
         contentColumn.addView(pScroll)
+
+        // Custom Presets Builder & Share group
+        val customPresets = PresetStore.loadAll(this)
+        addSectionGroup("Preset studio", t) {
+            actionItem(
+                "Save current as preset",
+                "Snapshot your current panel style and layout to reuse or share",
+                null
+            ) {
+                showSavePresetDialog()
+            }
+            actionItem(
+                "Manage & share presets",
+                if (customPresets.isEmpty()) "Import a friend's preset JSON or browse saved ones"
+                else "${customPresets.size} saved · Apply, export JSON, share or delete",
+                if (customPresets.isEmpty()) null else "${customPresets.size}"
+            ) {
+                showPresetsManagerDialog()
+            }
+        }
+    }
+
+    private fun shareText(title: String, text: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            startActivity(Intent.createChooser(intent, title))
+        }.onFailure {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText(title, text))
+            toast("Copied preset JSON to clipboard")
+        }
+    }
+
+    private fun showSavePresetDialog() {
+        val t = tokens()
+        val nameEt = EditText(this).apply {
+            hint = "Preset name (e.g. Clean Glass)"
+            setTextColor(t.textPrimary)
+            setHintTextColor(t.textTertiary)
+            setSingleLine(true)
+        }
+        val authorEt = EditText(this).apply {
+            hint = "Author (optional)"
+            setTextColor(t.textPrimary)
+            setHintTextColor(t.textTertiary)
+            setSingleLine(true)
+        }
+        val descEt = EditText(this).apply {
+            hint = "Short note (optional)"
+            setTextColor(t.textPrimary)
+            setHintTextColor(t.textTertiary)
+            setSingleLine(true)
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), 0)
+            addView(nameEt)
+            addView(authorEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+            addView(descEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        }
+        styleAndShow(
+            AlertDialog.Builder(this)
+                .setTitle("Save current preset")
+                .setView(wrap)
+                .setPositiveButton("Save") { _, _ ->
+                    val name = nameEt.text?.toString()?.trim().orEmpty()
+                    if (name.isEmpty()) {
+                        toast("Enter a preset name")
+                        return@setPositiveButton
+                    }
+                    PresetStore.save(
+                        this,
+                        name = name,
+                        author = authorEt.text?.toString().orEmpty(),
+                        description = descEt.text?.toString().orEmpty(),
+                        config = config
+                    )
+                    renderActiveTab()
+                    toast("Saved \"$name\"")
+                }
+                .setNegativeButton("Cancel", null),
+            t
+        )
+    }
+
+    private fun showImportPresetDialog() {
+        val t = tokens()
+        val input = EditText(this).apply {
+            hint = "Paste QS Studio preset JSON..."
+            setTextColor(t.textPrimary)
+            setHintTextColor(t.textTertiary)
+            minLines = 5
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), 0)
+            addView(input)
+        }
+        styleAndShow(
+            AlertDialog.Builder(this)
+                .setTitle("Import preset JSON")
+                .setView(wrap)
+                .setPositiveButton("Import") { _, _ ->
+                    val parsed = CustomPreset.parseImport(input.text?.toString().orEmpty())
+                    if (parsed == null) {
+                        toast("Invalid preset JSON")
+                        return@setPositiveButton
+                    }
+                    PresetStore.addImported(this, parsed)
+                    renderActiveTab()
+                    toast("Imported \"${parsed.name}\"")
+                }
+                .setNegativeButton("Cancel", null),
+            t
+        )
+    }
+
+    private fun showPresetsManagerDialog() {
+        val t = tokens()
+        val list = PresetStore.loadAll(this)
+        showSheetDialog("Your presets") {
+            actionItem("Import preset JSON", "Paste a shared preset from clipboard", null, titleColor = t.accent) {
+                showImportPresetDialog()
+            }
+            if (list.isEmpty()) {
+                customItem {
+                    TextView(this@MainActivity).apply {
+                        text = "No saved presets yet. Use \"Save current as preset\" on Home to build your first one."
+                        setTextColor(t.textSecondary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                        setPadding(dp(18), dp(16), dp(18), dp(16))
+                    }
+                }
+            } else {
+                list.forEach { preset ->
+                    val meta = buildString {
+                        if (preset.author.isNotBlank()) append("by ${preset.author}")
+                        if (preset.description.isNotBlank()) {
+                            if (isNotEmpty()) append(" · ")
+                            append(preset.description)
+                        }
+                        if (isEmpty()) append("Custom preset · Tap for options")
+                    }
+                    actionItem(preset.name, meta, null) {
+                        val options = arrayOf("Apply", "Copy JSON", "Share preset", "Delete")
+                        styleAndShow(
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle(preset.name)
+                                .setItems(options) { _, which ->
+                                    when (which) {
+                                        0 -> {
+                                            val cfg = preset.toConfigOrNull()
+                                            if (cfg != null) {
+                                                applyConfig(
+                                                    cfg.copy(
+                                                        enabled = config.enabled,
+                                                        crashGuardEnabled = config.crashGuardEnabled,
+                                                        microLogEnabled = config.microLogEnabled,
+                                                        forceBypass = config.forceBypass
+                                                    ),
+                                                    immediateSave = true,
+                                                    rebuildThemeIfChanged = true,
+                                                    rerenderTab = true
+                                                )
+                                                toast("Applied \"${preset.name}\"")
+                                            }
+                                        }
+                                        1 -> {
+                                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText("QS Studio Preset", preset.toShareJson()))
+                                            toast("Copied \"${preset.name}\" JSON")
+                                        }
+                                        2 -> shareText("QS Studio preset: ${preset.name}", preset.toShareJson())
+                                        3 -> {
+                                            PresetStore.delete(this@MainActivity, preset.id)
+                                            renderActiveTab()
+                                            toast("Deleted \"${preset.name}\"")
+                                        }
+                                    }
+                                }
+                                .setNegativeButton("Close", null),
+                            t
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun buildPreviewSection(t: M3Tokens, forLandscape: Boolean): View {

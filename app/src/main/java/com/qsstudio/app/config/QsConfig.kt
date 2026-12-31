@@ -486,7 +486,7 @@ data class QsConfig(
         )
 
         val presets: List<Pair<String, QsConfig>> = listOf(
-            "PixelOS 17 Glass" to QsConfig(
+            "Pixel OS" to QsConfig(
                 panelTranslucentMode = true, transparencyIntensity = 68, panelTintAlpha = 24,
                 outerPaddingH = 18, gapH = 14, gapV = 14,
                 headerBtnSize = 36, headerBtnRadius = 999,
@@ -497,43 +497,79 @@ data class QsConfig(
                 useMonetAccent = true, useAxionGlassTint = true, areaPressScale = true,
                 qqsTileHeight = 64
             ),
-            "Axion 2.8 Glass" to QsConfig(
-                panelTranslucentMode = true, transparencyIntensity = 52, panelTintAlpha = 42,
-                outerPaddingH = 22, gapH = 22, gapV = 22,
+            "One UI" to QsConfig(
+                panelTranslucentMode = true, transparencyIntensity = 42, panelTintAlpha = 68,
+                outerPaddingH = 16, gapH = 12, gapV = 12,
                 headerBtnSize = 36, headerBtnRadius = 999,
-                mediaHeight = 166, mediaRadius = 28, mediaPadding = 16, mediaBgAlpha = 148,
-                pillHeight = 72, pillRadius = 999, pillBadgeSize = 48, pillIconSize = 24,
-                sliderStyle = 1, sliderWidthPercent = 82, sliderHeight = 166, sliderRadius = 24, sliderTrackAlpha = 148,
-                tileSquareLock = true, tileHeight = 72, tileWidthPercent = 96, tileRadius = 999, tileIconSize = 24, tileBgAlpha = 142,
+                mediaHeight = 162, mediaRadius = 26, mediaPadding = 16, mediaBgAlpha = 175,
+                pillHeight = 74, pillRadius = 24, pillBadgeSize = 44, pillIconSize = 22,
+                sliderStyle = 0, sliderWidthPercent = 86, sliderHeight = 172, sliderRadius = 26, sliderTrackAlpha = 170,
+                tileSquareLock = true, tileHeight = 70, tileWidthPercent = 94, tileRadius = 24, tileIconSize = 22, tileBgAlpha = 175,
+                useMonetAccent = true, useAxionGlassTint = false, areaPressScale = true,
+                qqsTileHeight = 60
+            ),
+            "OriginOS" to QsConfig(
+                panelTranslucentMode = true, transparencyIntensity = 72, panelTintAlpha = 28,
+                outerPaddingH = 20, gapH = 16, gapV = 16,
+                headerBtnSize = 38, headerBtnRadius = 16,
+                mediaHeight = 176, mediaRadius = 30, mediaPadding = 18, mediaBgAlpha = 125,
+                pillHeight = 76, pillRadius = 28, pillBadgeSize = 46, pillIconSize = 22,
+                sliderStyle = 1, sliderWidthPercent = 80, sliderHeight = 184, sliderRadius = 28, sliderTrackAlpha = 120,
+                tileSquareLock = true, tileHeight = 74, tileWidthPercent = 94, tileRadius = 26, tileIconSize = 23, tileBgAlpha = 128,
                 useMonetAccent = true, useAxionGlassTint = true, areaPressScale = true,
+                qqsTileHeight = 66
+            ),
+            "MyUX" to QsConfig(
+                panelTranslucentMode = true, transparencyIntensity = 34, panelTintAlpha = 88,
+                outerPaddingH = 16, gapH = 14, gapV = 14,
+                headerBtnSize = 36, headerBtnRadius = 999,
+                mediaHeight = 164, mediaRadius = 22, mediaPadding = 14, mediaBgAlpha = 190,
+                pillHeight = 72, pillRadius = 999, pillBadgeSize = 44, pillIconSize = 22,
+                sliderStyle = 0, sliderWidthPercent = 84, sliderHeight = 166, sliderRadius = 999, sliderTrackAlpha = 185,
+                tileSquareLock = true, tileHeight = 70, tileWidthPercent = 92, tileRadius = 999, tileIconSize = 22, tileBgAlpha = 190,
+                useMonetAccent = true, useAxionGlassTint = false, areaPressScale = true,
+                qqsTileHeight = 62
+            ),
+            "HyperOS" to QsConfig(
+                panelTranslucentMode = true, transparencyIntensity = 62, panelTintAlpha = 36,
+                outerPaddingH = 18, gapH = 14, gapV = 14,
+                headerBtnSize = 36, headerBtnRadius = 14,
+                mediaHeight = 178, mediaRadius = 24, mediaPadding = 16, mediaBgAlpha = 136,
+                pillHeight = 76, pillRadius = 22, pillBadgeSize = 46, pillIconSize = 23,
+                sliderStyle = 0, sliderWidthPercent = 88, sliderHeight = 186, sliderRadius = 22, sliderTrackAlpha = 132,
+                tileSquareLock = true, tileHeight = 74, tileWidthPercent = 96, tileRadius = 22, tileIconSize = 24, tileBgAlpha = 138,
+                useMonetAccent = false, useAxionGlassTint = true, areaPressScale = true,
                 qqsTileHeight = 64
             ),
+            "OxygenOS" to QsConfig(
+                panelTranslucentMode = true, transparencyIntensity = 54, panelTintAlpha = 44,
+                outerPaddingH = 16, gapH = 12, gapV = 12,
+                headerBtnSize = 36, headerBtnRadius = 999,
+                mediaHeight = 168, mediaRadius = 24, mediaPadding = 16, mediaBgAlpha = 158,
+                pillHeight = 74, pillRadius = 999, pillBadgeSize = 46, pillIconSize = 22,
+                sliderStyle = 1, sliderWidthPercent = 84, sliderHeight = 174, sliderRadius = 24, sliderTrackAlpha = 152,
+                tileSquareLock = true, tileHeight = 72, tileWidthPercent = 96, tileRadius = 999, tileIconSize = 22, tileBgAlpha = 158,
+                useMonetAccent = true, useAxionGlassTint = true, areaPressScale = true,
+                qqsTileHeight = 62
+            ),
+            "iOS Control" to QsConfig(
+                panelTranslucentMode = true, transparencyIntensity = 76, panelTintAlpha = 22,
+                outerPaddingH = 18, gapH = 12, gapV = 12,
+                headerBtnSize = 34, headerBtnRadius = 12,
+                mediaHeight = 172, mediaRadius = 26, mediaPadding = 14, mediaBgAlpha = 118,
+                pillHeight = 72, pillRadius = 24, pillBadgeSize = 42, pillIconSize = 21,
+                sliderStyle = 0, sliderWidthPercent = 88, sliderHeight = 178, sliderRadius = 24, sliderTrackAlpha = 118,
+                tileSquareLock = true, tileHeight = 70, tileWidthPercent = 95, tileRadius = 22, tileIconSize = 22, tileBgAlpha = 120,
+                useMonetAccent = false, useAxionGlassTint = true, areaPressScale = true,
+                qqsTileHeight = 58
+            ),
+            "Bento Classic" to QsConfig(),
             "Frosted Light" to QsConfig(
                 themeMode = 2,
                 panelTranslucentMode = true, transparencyIntensity = 48, panelTintAlpha = 52,
                 sliderStyle = 1, useMonetAccent = true, useAxionGlassTint = true, areaPressScale = true,
                 outerPaddingH = 18, gapH = 14, gapV = 14,
                 pillHeight = 72, tileSquareLock = true, tileRadius = 999
-            ),
-            "AxionOS 2.8" to QsConfig(),
-            "Compact" to QsConfig(
-                outerPaddingH = 14, gapH = 10, gapV = 10,
-                mediaHeight = 160, mediaRadius = 24,
-                pillHeight = 75, pillBadgeSize = 40,
-                sliderHeight = 166, tileSquareLock = true, tileIconSize = 20, qqsTileHeight = 56
-            ),
-            "Squircle" to QsConfig(
-                mediaRadius = 24, pillRadius = 24, sliderRadius = 24,
-                tileRadius = 24, headerBtnRadius = 14,
-                tileSquareLock = true, mediaHeight = 188, pillHeight = 88, sliderHeight = 194
-            ),
-            "Slim Sliders" to QsConfig(
-                sliderWidthPercent = 76, sliderHeight = 194,
-                tileWidthPercent = 94, tileSquareLock = true
-            ),
-            "Monet Rounded" to QsConfig(
-                useMonetAccent = true, mediaRadius = 30, pillRadius = 28,
-                sliderRadius = 28, tileRadius = 999, headerBtnRadius = 999, tileSquareLock = true
             ),
             "Solid Dark" to QsConfig(
                 themeMode = 1,
