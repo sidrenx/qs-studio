@@ -215,7 +215,7 @@ class MainActivity : Activity() {
         }
         val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleCol.addView(TextView(this).apply {
-            text = "Axion QS Bento"
+            text = "QS Studio"
             setTextColor(t.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, if (lastIsLandscape) 20f else 25f)
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -935,7 +935,7 @@ class MainActivity : Activity() {
                 }
                 row.addView(makePillButton("Export JSON", t.bgHigh, t.textPrimary, t) {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("Axion QS Bento Config", config.toJson()))
+                    cm.setPrimaryClip(ClipData.newPlainText("QS Studio Config", config.toJson()))
                     toast("Config copied to clipboard")
                 }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(8) })
                 row.addView(makePillButton("Import JSON", t.bgHigh, t.textPrimary, t) {
@@ -1662,7 +1662,7 @@ class MainActivity : Activity() {
                 .setView(wrap)
                 .setPositiveButton("Copy") { _, _ ->
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("Axion QS Diagnostics", fullReport))
+                    cm.setPrimaryClip(ClipData.newPlainText("QS Studio Diagnostics", fullReport))
                     toast("Diagnostics copied")
                 }
                 .setNegativeButton("Close", null),
@@ -1753,9 +1753,9 @@ class MainActivity : Activity() {
                 .setTitle("Micro-trace logs")
                 .setView(root)
                 .setPositiveButton("Copy") { _, _ ->
-                    val header = "=== Axion QS Bento Micro-Trace ($activeCat) v${BuildConfig.VERSION_NAME} ===\n"
+                    val header = "=== QS Studio Micro-Trace ($activeCat) v${BuildConfig.VERSION_NAME} ===\n"
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("Axion Micro Trace", header + filteredText()))
+                    cm.setPrimaryClip(ClipData.newPlainText("QS Studio Micro Trace", header + filteredText()))
                     toast("Copied $activeCat trace logs")
                 }
                 .setNeutralButton("Clear") { _, _ ->

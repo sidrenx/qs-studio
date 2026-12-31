@@ -15,5 +15,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "AxionQsBento"
+rootProject.name = "QsStudio"
 include(":app")

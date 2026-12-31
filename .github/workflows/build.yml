@@ -1,4 +1,4 @@
-name: Build Axion QS Bento APK
+name: Build QS Studio APK
 
 on:
   push:
@@ -34,8 +34,8 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/axion-release.jks"
-            echo "KEYSTORE_FILE=$RUNNER_TEMP/axion-release.jks" >> "$GITHUB_ENV"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/qsstudio-release.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/qsstudio-release.jks" >> "$GITHUB_ENV"
           fi
 
       - name: Build Debug & Installable Release APKs
@@ -50,14 +50,14 @@ jobs:
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: AxionQsBento-debug-apk
+          name: QsStudio-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: AxionQsBento-release-apk
+          name: QsStudio-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
