@@ -608,27 +608,29 @@ data class QsConfig(
             ),
             "OxygenOS" to QsConfig(
                 columns = 4, qsRowsPerPage = 7,
-                panelTranslucentMode = true, transparencyIntensity = 65, panelTintAlpha = 214,
-                outerPaddingH = 24, gapH = 16, gapV = 16,
+                panelTranslucentMode = true, transparencyIntensity = 65, panelTintAlpha = 89,
+                outerPaddingH = 18, gapH = 12, gapV = 12,
                 headerBtnSize = 36, headerBtnRadius = 999,
-                mediaStyle = 3, mediaHeight = 150, mediaRadius = 28, mediaPadding = 16, mediaArtDim = 45, mediaBgAlpha = 148, mediaPlayBtnPos = 0,
-                pillHeight = 66, pillRadius = 33, pillBadgeSize = 44, pillIconSize = 24, pillShowSubtitle = true,
-                sliderStyle = 0, sliderWidthPercent = 96, sliderHeight = 148, sliderRadius = 28, sliderTrackAlpha = 128,
-                tileSquareLock = true, tileHeight = 52, tileWidthPercent = 96, tileRadius = 999, tileIconSize = 22, tileBgAlpha = 140, tileShowLabel = true,
+                mediaStyle = 3, mediaHeight = 156, mediaRadius = 28, mediaPadding = 16, mediaArtDim = 45, mediaBgAlpha = 148, mediaPlayBtnPos = 0,
+                pillHeight = 72, pillRadius = 999, pillBadgeSize = 48, pillIconSize = 24, pillShowSubtitle = true,
+                sliderStyle = 0, sliderWidthPercent = 96, sliderHeight = 156, sliderRadius = 28, sliderTrackAlpha = 128,
+                tileSquareLock = true, tileHeight = 72, tileWidthPercent = 96, tileRadius = 999, tileIconSize = 24, tileBgAlpha = 140, tileShowLabel = true,
                 useMonetAccent = true, useAxionGlassTint = true, areaPressScale = true, sliderHaptics = true,
-                qqsTileHeight = 50,
+                qqsTileHeight = 64,
                 qsLayoutJson = layoutJson(
-                    BentoItem("wifi", 2, 1), BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2), BentoItem(BentoItem.ID_VOLUME, 1, 2),
-                    BentoItem("bt", 2, 1),
-                    BentoItem("cell", 1, 1), BentoItem("flashlight", 1, 1), BentoItem("dnd", 1, 1), BentoItem("airplane", 1, 1),
-                    BentoItem("location", 1, 1), BentoItem("rotation", 1, 1), BentoItem("saver", 1, 1), BentoItem("night", 1, 1),
-                    BentoItem("dark", 1, 1), BentoItem("nfc", 1, 1), BentoItem("screenrecord", 1, 1), BentoItem("hotspot", 1, 1),
-                    BentoItem(BentoItem.ID_MEDIA, 4, 2)
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem("cell", 2, 1), BentoItem("flashlight", 2, 1),
+                    BentoItem(BentoItem.ID_MEDIA, 2, 2), BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2), BentoItem(BentoItem.ID_VOLUME, 1, 2),
+                    BentoItem("controls", 4, 1),
+                    BentoItem("dnd", 1, 1), BentoItem("airplane", 1, 1), BentoItem("location", 1, 1), BentoItem("rotation", 1, 1),
+                    BentoItem("saver", 1, 1), BentoItem("night", 1, 1), BentoItem("dark", 1, 1), BentoItem("nfc", 1, 1),
+                    BentoItem("screenrecord", 1, 1), BentoItem("hotspot", 1, 1)
                 ),
                 qqsLayoutJson = layoutJson(
-                    BentoItem("wifi", 2, 1), BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2), BentoItem(BentoItem.ID_VOLUME, 1, 2),
-                    BentoItem("bt", 2, 1),
-                    BentoItem("cell", 1, 1), BentoItem("flashlight", 1, 1), BentoItem("dnd", 1, 1), BentoItem("rotation", 1, 1)
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem("cell", 2, 1), BentoItem("flashlight", 2, 1),
+                    BentoItem(BentoItem.ID_BRIGHTNESS, 3, 1), BentoItem(BentoItem.ID_AUTO_BRIGHTNESS, 1, 1),
+                    BentoItem(BentoItem.ID_MEDIA, 4, 1)
                 )
             ),
             "iOS Control" to QsConfig(
