@@ -96,14 +96,15 @@ data class BentoItem(
     val isVolume: Boolean get() = id == ID_VOLUME
     val isBrightness: Boolean get() = id == ID_BRIGHTNESS
     val isRinger: Boolean get() = id == ID_RINGER
+    val isConnectivity: Boolean get() = id == ID_CONNECTIVITY
     val isAutoBrightness: Boolean get() = id == ID_AUTO_BRIGHTNESS
     val isVolumeMute: Boolean get() = id == ID_VOLUME_MUTE
     val isSlider: Boolean get() = isVolume || isBrightness
-    val isWidget: Boolean get() = isMedia || isSlider || isRinger || isAutoBrightness || isVolumeMute
+    val isWidget: Boolean get() = isMedia || isSlider || isRinger || isAutoBrightness || isVolumeMute || isConnectivity
 
     fun normalized(maxCols: Int = 4): BentoItem = copy(
         colSpan = colSpan.coerceIn(1, maxCols),
-        rowSpan = rowSpan.coerceIn(1, 2)
+        rowSpan = rowSpan.coerceIn(1, 4)
     )
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -120,6 +121,7 @@ data class BentoItem(
         const val ID_VOLUME = "slider_volume"
         const val ID_BRIGHTNESS = "slider_brightness"
         const val ID_RINGER = "control:ringer"
+        const val ID_CONNECTIVITY = "control:connectivity"
         const val ID_AUTO_BRIGHTNESS = "control:auto_brightness"
         const val ID_VOLUME_MUTE = "control:volume_mute"
 
@@ -127,14 +129,17 @@ data class BentoItem(
             val id = obj.optString("id", "").trim()
             if (id.isEmpty()) return null
             val cs = obj.optInt("cs", 1).coerceIn(1, 5)
-            val rs = obj.optInt("rs", 1).coerceIn(1, 3)
+            val rs = obj.optInt("rs", 1).coerceIn(1, 4)
             val st = TileStyle.fromJson(obj.optJSONObject("st"))
             return BentoItem(id, cs, rs, st)
         }
 
         fun allowedSizesFor(item: BentoItem): List<Pair<Int, Int>> = when {
+            item.isConnectivity -> listOf(
+                2 to 2, 4 to 2
+            )
             item.isMedia -> listOf(
-                1 to 1, 2 to 1, 1 to 2, 2 to 2, 4 to 1, 4 to 2
+                1 to 1, 2 to 1, 1 to 2, 2 to 2, 4 to 1, 4 to 2, 4 to 4
             )
             item.isSlider -> listOf(
                 1 to 1, 2 to 1, 1 to 2, 2 to 2, 4 to 1
@@ -170,6 +175,7 @@ data class BentoItem(
                 ID_VOLUME -> "Volume Slider"
                 ID_BRIGHTNESS -> "Brightness Slider"
                 ID_RINGER -> "Ringer Mode"
+                ID_CONNECTIVITY -> "Connectivity"
                 ID_AUTO_BRIGHTNESS -> "Auto Brightness"
                 ID_VOLUME_MUTE -> "Volume Mute"
                 "wifi" -> "Wi-Fi"
@@ -332,7 +338,7 @@ object BentoGridPacker {
 
         items.forEachIndexed { idx, rawItem ->
             val cs = rawItem.colSpan.coerceIn(1, cols)
-            val rs = rawItem.rowSpan.coerceIn(1, 2)
+            val rs = rawItem.rowSpan.coerceIn(1, 4)
             var r = 0
             var placed = false
             while (!placed && r < 200) {
@@ -358,7 +364,7 @@ object BentoGridPacker {
      */
     fun packPaged(items: List<BentoItem>, columns: Int, maxRowsPerPage: Int): List<PackedBentoGrid> {
         val cols = columns.coerceIn(3, 10)
-        val maxRows = maxRowsPerPage.coerceIn(2, 7)
+        val maxRows = maxRowsPerPage.coerceIn(2, 8)
         if (items.isEmpty()) return listOf(PackedBentoGrid(cols, 0, emptyList()))
 
         class PageBuf {
@@ -406,7 +412,7 @@ object BentoGridPacker {
 
         for ((idx, raw) in pinned) {
             val cs = raw.colSpan.coerceIn(1, cols)
-            val rs = raw.rowSpan.coerceIn(1, 2)
+            val rs = raw.rowSpan.coerceIn(1, 4)
             var pg = (raw.style?.page ?: 0).coerceIn(0, 8)
             while (pg < 12) {
                 if (ensurePage(pg).tryPlace(raw, idx, cs, rs)) break
@@ -417,7 +423,7 @@ object BentoGridPacker {
         var cursorPage = 0
         for ((idx, raw) in auto) {
             val cs = raw.colSpan.coerceIn(1, cols)
-            val rs = raw.rowSpan.coerceIn(1, 2)
+            val rs = raw.rowSpan.coerceIn(1, 4)
             var pg = cursorPage
             while (pg < 16) {
                 if (ensurePage(pg).tryPlace(raw, idx, cs, rs)) {

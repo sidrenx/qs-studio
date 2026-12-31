@@ -5,7 +5,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.LinearGradient
 import android.graphics.RectF
+import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -81,9 +86,25 @@ class VerticalSliderView(
                 invalidate()
             }
         }
+    var iosStyle: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var iosIsBrightness: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var iosIsVolume: Boolean = false
     var onProgressChange: ((Float, Boolean) -> Unit)? = null
     var onProgressCommit: ((Float) -> Unit)? = null
     var onIconTap: (() -> Unit)? = null
+    var onIosLongPress: (() -> Unit)? = null
     var isUserDragging: Boolean = false
         private set
 
@@ -106,6 +127,26 @@ class VerticalSliderView(
     private var dragging = false
     private var axisRejected = false
     private var lastHapticStep = -1
+    private val iosHandler = Handler(Looper.getMainLooper())
+    private var iosLongFired = false
+    private var overStretchPx = 0f
+    private val iosPath = Path()
+    private val iosFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val iosTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val iosRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val iosWavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val iosLongRunnable = Runnable {
+        if (iosStyle && !dragging) {
+            iosLongFired = true
+            if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
+            animate().cancel()
+            animate().scaleX(1.06f).scaleY(1.02f).setDuration(160L).start()
+            onIosLongPress?.invoke()
+        }
+    }
 
     private val isHorizontal: Boolean get() = width > height * 1.25f
 
@@ -116,6 +157,11 @@ class VerticalSliderView(
 
         val iconSize = iconSizePx.coerceIn(12f, minOf(w, h) * 0.58f)
         val half = (iconSize / 2f).toInt()
+
+        if (iosStyle) {
+            drawIosSlider(canvas, w, h, iconSize, half)
+            return
+        }
 
         if (sliderStyle == 1) {
             drawExpressiveSlider(canvas, w, h, iconSize, half)
@@ -186,6 +232,106 @@ class VerticalSliderView(
         }
 
         canvas.restore()
+    }
+
+    /** iOS 18–26 Liquid Glass capsule slider (white 16% track, white 92% fill). */
+    private fun drawIosSlider(canvas: Canvas, w: Float, h: Float, iconSize: Float, half: Int) {
+        val r = minOf(w, h) / 2f
+        iosPath.reset()
+        iosPath.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW)
+
+        canvas.save()
+        canvas.clipPath(iosPath)
+        iosTrackPaint.color = Color.argb(41, 255, 255, 255) // #FFFFFF 16%
+        iosFillPaint.color = Color.argb(235, 255, 255, 255) // #FFFFFF 92%
+        canvas.drawRect(0f, 0f, w, h, iosTrackPaint)
+
+        val fillTop: Float
+        val fillBottom: Float
+        if (isHorizontal) {
+            val fillRight = w * progress.coerceIn(0f, 1f) + (overStretchPx.coerceAtMost(0f) * -0.2f)
+            if (fillRight > 0f) canvas.drawRect(0f, 0f, fillRight.coerceAtMost(w), h, iosFillPaint)
+            fillTop = 0f
+            fillBottom = fillRight
+        } else {
+            fillTop = h * (1f - progress.coerceIn(0f, 1f)) - overStretchPx.coerceAtLeast(0f)
+            fillBottom = h + if (overStretchPx < 0f) -overStretchPx * 0.1f else 0f
+            if (fillTop < fillBottom) {
+                canvas.drawRect(0f, fillTop, w, fillBottom, iosFillPaint)
+            }
+        }
+        canvas.restore()
+
+        // Subtle inner rim
+        iosRimPaint.strokeWidth = 1f * density
+        iosRimPaint.shader = LinearGradient(
+            0f, 0f, w, h,
+            intArrayOf(Color.argb(97, 255, 255, 255), Color.argb(15, 255, 255, 255), Color.argb(46, 255, 255, 255)),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(iosPath, iosRimPaint)
+        iosRimPaint.shader = null
+
+        val iconCol = if (progress > 0.28f) Color.parseColor("#3A3A3C") else Color.argb(217, 255, 255, 255)
+        iconDrawable.iconTint = iconCol
+
+        if (isHorizontal) {
+            val cx = (h / 2f).coerceIn(iconSize / 2f, w / 2f)
+            val cy = h / 2f
+            iconDrawable.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
+            iconDrawable.draw(canvas)
+        } else {
+            val cx = w / 2f
+            // 20dp above bottom edge for the 24dp icon
+            val cy = (h - 20f * density - iconSize / 2f).coerceIn(iconSize / 2f, h - iconSize / 2f)
+            iconDrawable.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
+            iconDrawable.draw(canvas)
+
+            if (iosIsBrightness) {
+                // Animated sun rays around brightness glyph
+                val phase = (SystemClock.uptimeMillis() % 2400L) / 2400f * 2f * kotlin.math.PI.toFloat()
+                val pulse = 0.5f + 0.5f * kotlin.math.sin(phase)
+                iosWavePaint.color = Color.argb((170 + 60 * pulse).toInt(), if (progress > 0.28f) 58 else 255, if (progress > 0.28f) 58 else 255, if (progress > 0.28f) 60 else 255)
+                iosWavePaint.strokeWidth = 1.7f * density
+                val r0 = iconSize * 0.62f
+                val r1 = iconSize * (0.78f + 0.08f * pulse)
+                for (i in 0 until 8) {
+                    val a = i * (Math.PI / 4.0) + 0.2
+                    val ca = kotlin.math.cos(a).toFloat()
+                    val sa = kotlin.math.sin(a).toFloat()
+                    canvas.drawLine(cx + ca * r0, cy + sa * r0, cx + ca * r1, cy + sa * r1, iosWavePaint)
+                }
+                if (isShown) postInvalidateOnAnimation()
+            } else if (iosIsVolume) {
+                // 0–3 speaker waves driven by progress
+                val waves = when {
+                    progress <= 0.02f -> 0
+                    progress < 0.34f -> 1
+                    progress < 0.67f -> 2
+                    else -> 3
+                }
+                iosWavePaint.color = if (progress > 0.28f) Color.parseColor("#3A3A3C") else Color.argb(217, 255, 255, 255)
+                iosWavePaint.strokeWidth = 1.8f * density
+                val startX = cx + iconSize * 0.42f
+                for (i in 0 until waves) {
+                    val rr = iconSize * (0.30f + i * 0.22f)
+                    val rectW = android.graphics.RectF(startX - rr * 0.2f, cy - rr, startX + rr * 1.1f, cy + rr)
+                    canvas.drawArc(rectW, -42f, 84f, false, iosWavePaint)
+                }
+            }
+        }
+
+        // Over-stretch indicator rim highlight
+        if (kotlin.math.abs(overStretchPx) > 0.5f) {
+            iosFillPaint.color = Color.argb(120, 255, 255, 255)
+            val pad = 2f * density
+            canvas.drawRoundRect(RectF(pad, pad, w - pad, h - pad), r, r, iosRimPaint.apply {
+                color = Color.argb(120, 255, 255, 255)
+                shader = null
+                strokeWidth = 2f * density
+            })
+        }
     }
 
     /**
@@ -295,6 +441,11 @@ class VerticalSliderView(
                 dragging = false
                 axisRejected = false
                 isUserDragging = false
+                iosLongFired = false
+                if (iosStyle) {
+                    iosHandler.removeCallbacks(iosLongRunnable)
+                    iosHandler.postDelayed(iosLongRunnable, 430L)
+                }
                 parent?.requestDisallowInterceptTouchEvent(true)
                 if (!accidentalTouchGuard) {
                     isUserDragging = true
@@ -320,6 +471,7 @@ class VerticalSliderView(
                         if (along > touchSlop * 1.2f && along > perp * 1.25f) {
                             dragging = true
                             isUserDragging = true
+                            if (iosStyle) iosHandler.removeCallbacks(iosLongRunnable)
                             animate().cancel()
                             animate().scaleX(0.97f).scaleY(0.985f).setDuration(70L).start()
                             if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
@@ -334,10 +486,23 @@ class VerticalSliderView(
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                iosHandler.removeCallbacks(iosLongRunnable)
                 animate().cancel()
                 animate().scaleX(1f).scaleY(1f).setDuration(180L).start()
+                if (iosLongFired) {
+                    dragging = false
+                    axisRejected = false
+                    isUserDragging = false
+                    iosLongFired = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return true
+                }
                 if (dragging) {
                     updateFromTouch(event.x, event.y, true)
+                    if (iosStyle) {
+                        settleOverStretch()
+                        if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.selection)
+                    }
                     onProgressCommit?.invoke(progress)
                 } else if (!axisRejected) {
                     val onIconZone = if (isHorizontal) {
@@ -362,6 +527,8 @@ class VerticalSliderView(
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                iosHandler.removeCallbacks(iosLongRunnable)
+                if (iosStyle) settleOverStretch()
                 animate().cancel()
                 animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
                 dragging = false
@@ -376,22 +543,60 @@ class VerticalSliderView(
     }
 
     private fun updateFromTouch(x: Float, y: Float, fromUser: Boolean) {
-        val p = if (isHorizontal) {
-            (x / width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val rawP = if (isHorizontal) {
+            x / width.toFloat().coerceAtLeast(1f)
         } else {
-            (1f - y / height.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+            1f - y / height.toFloat().coerceAtLeast(1f)
+        }
+        val p = rawP.coerceIn(0f, 1f)
+        if (iosStyle) {
+            overStretchPx = when {
+                rawP > 1f -> ((rawP - 1f) * height * 0.35f).coerceAtMost(10f * density)
+                rawP < 0f -> -((-rawP) * height * 0.12f).coerceAtMost(2f * density)
+                else -> 0f
+            }
+            if (overStretchPx < 0f) scaleX = (1f + overStretchPx / width.coerceAtLeast(1).toFloat()).coerceAtLeast(0.94f)
+            invalidate()
         }
         progress = p
         onProgressChange?.invoke(p, fromUser)
 
         if (hapticsEnabled) {
             val step = (p * 10f).toInt()
-            if (step != lastHapticStep && (step == 0 || step == 10)) {
+            if (iosStyle) {
+                if (step != lastHapticStep) {
+                    if (step == 0 || step == 10) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.rigid)
+                    else BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.selection)
+                }
+            } else if (step != lastHapticStep && (step == 0 || step == 10)) {
                 BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
             } else if (step != lastHapticStep && step == 5) {
                 BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
             }
             lastHapticStep = step
         }
+    }
+
+    private fun settleOverStretch() {
+        if (overStretchPx == 0f) {
+            scaleX = 1f
+            return
+        }
+        val start = overStretchPx
+        android.animation.ValueAnimator.ofFloat(start, 0f).apply {
+            duration = 340L
+            interpolator = android.view.animation.OvershootInterpolator(2.8f)
+            addUpdateListener { va ->
+                overStretchPx = va.animatedValue as Float
+                scaleX = 1f
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        iosHandler.removeCallbacks(iosLongRunnable)
+        super.onDetachedFromWindow()
     }
 }

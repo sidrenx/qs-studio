@@ -26,7 +26,8 @@ class ConfigProvider : ContentProvider() {
                         .getSharedPreferences(QsConfig.PREFS_NAME, Context.MODE_PRIVATE)
                         .getString(QsConfig.KEY_CONFIG_JSON, null)
                 }.getOrNull()
-                val json = dpJson ?: ConfigStore.loadConfig(ctx).toJson()
+                val appJson = runCatching { ConfigStore.loadConfig(ctx).toJson() }.getOrNull()
+                val json = appJson?.takeIf { it.isNotBlank() } ?: dpJson ?: "{}"
                 Bundle().apply {
                     putString(QsConfig.KEY_CONFIG_JSON, json)
                 }

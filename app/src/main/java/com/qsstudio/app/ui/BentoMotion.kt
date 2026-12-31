@@ -47,6 +47,80 @@ object BentoMotion {
         TICK
     }
 
+    /** iOS 18–26 haptic vocabulary mapped to Android HapticFeedbackConstants. */
+    enum class IosHapticKind {
+        light, medium, rigid, selection
+    }
+
+    /**
+     * iOS Liquid Glass press physics: touch-down scales UP (default 1.05x) with spring-like
+     * stiffness 500 / damping 0.8, release settles with stiffness 380 / damping 0.72.
+     */
+    fun attachIosPress(
+        view: View,
+        pressScale: Float = 1.05f,
+        hapticsEnabled: () -> Boolean = { true },
+        onDownHaptic: IosHapticKind = IosHapticKind.light
+    ) {
+        val downInterp = PathInterpolator(0.18f, 0.92f, 0.24f, 1f)
+        val releaseInterp = OvershootInterpolator(2.4f)
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().cancel()
+                    v.animate()
+                        .scaleX(pressScale)
+                        .scaleY(pressScale)
+                        .setDuration(145L)
+                        .setInterpolator(downInterp)
+                        .start()
+                    if (hapticsEnabled()) performIosHaptic(v, onDownHaptic)
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.animate().cancel()
+                    v.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(300L)
+                        .setInterpolator(releaseInterp)
+                        .start()
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.animate().cancel()
+                    v.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(220L)
+                        .setInterpolator(downInterp)
+                        .start()
+                }
+            }
+            false
+        }
+    }
+
+    /** iOS haptics: light, medium, rigid, selection. */
+    fun performIosHaptic(view: View, kind: IosHapticKind) {
+        val flag = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or
+            HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+        val constant = when (kind) {
+            IosHapticKind.light -> HapticFeedbackConstants.KEYBOARD_TAP
+            IosHapticKind.medium -> HapticFeedbackConstants.CONTEXT_CLICK
+            IosHapticKind.rigid -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE else HapticFeedbackConstants.LONG_PRESS
+            IosHapticKind.selection -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK
+        }
+        val ok = runCatching { view.performHapticFeedback(constant, flag) }.getOrDefault(false)
+        if (!ok) {
+            val mapped = when (kind) {
+                IosHapticKind.light -> HapticKind.TICK
+                IosHapticKind.medium -> HapticKind.LONG_PRESS
+                IosHapticKind.rigid -> HapticKind.TOGGLE_ON
+                IosHapticKind.selection -> HapticKind.TAP
+            }
+            vibrateEffect(view.context, mapped)
+        }
+    }
+
     /** Matches AxionOS 2.8 AxPressFeedbackHelper.computeScaleRatio(). */
     fun computeAreaScale(view: View): Float {
         val d = view.resources.displayMetrics.density.coerceAtLeast(1f)

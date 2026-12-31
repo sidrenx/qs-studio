@@ -35,6 +35,8 @@ data class QsConfig(
     val gapH: Int = 16,               // dp
     val gapV: Int = 15,               // dp
     val themeMode: Int = 0,           // 0 = Auto (Follow System), 1 = Dark, 2 = Light
+    val themeStyle: Int = 0,          // 0 = Classic / Material, 1 = iOS 18–26 Liquid Glass
+    val glassTintMode: Int = 0,       // 0 = Clear glass, 1 = Tinted glass
     val panelTranslucentMode: Boolean = true, // let PixelOS 17 live blur show through
     val transparencyIntensity: Int = 55, // 0..100% (0 = Solid, 55 = Frosted Glass, 100 = Ultra Clear)
     val panelTintAlpha: Int = 48,     // 0..255 base scrim tint ceiling
@@ -151,6 +153,8 @@ data class QsConfig(
         put("gapH", gapH)
         put("gapV", gapV)
         put("themeMode", themeMode)
+        put("themeStyle", themeStyle)
+        put("glassTintMode", glassTintMode)
         put("panelTranslucentMode", panelTranslucentMode)
         put("transparencyIntensity", transparencyIntensity)
         put("panelTintAlpha", panelTintAlpha)
@@ -238,6 +242,11 @@ data class QsConfig(
         return if (decoded.isNotEmpty()) decoded else BentoItem.defaultQqsLayout()
     }
 
+    val isIosStyle: Boolean get() = themeStyle == 1
+    fun tokens(): ThemeTokens = ThemePresets.of(themeStyle)
+    /** True when iOS glass tint should use the stronger tinted fill/blur recipe. */
+    val isGlassTinted: Boolean get() = glassTintMode == 1
+
     /** Responsive column count: portrait & split-shade landscape use columns (3..5); full-width landscape uses 6..8. */
     fun effectiveColumns(isLandscape: Boolean): Int {
         val base = columns.coerceIn(3, 5)
@@ -301,7 +310,7 @@ data class QsConfig(
                     qqsRowCount = j.optInt("qqsRowCount", d.qqsRowCount).coerceIn(1, 2),
 
                     columns = j.optInt("columns", d.columns).coerceIn(3, 5),
-                    qsRowsPerPage = j.optInt("qsRowsPerPage", d.qsRowsPerPage).coerceIn(3, 7),
+                    qsRowsPerPage = j.optInt("qsRowsPerPage", d.qsRowsPerPage).coerceIn(3, 8),
                     qsHorizontalPaging = j.optBoolean("qsHorizontalPaging", d.qsHorizontalPaging),
                     accidentalTouchGuard = j.optBoolean("accidentalTouchGuard", d.accidentalTouchGuard),
                     landscapeSplitShade = j.optBoolean("landscapeSplitShade", d.landscapeSplitShade),
@@ -314,6 +323,8 @@ data class QsConfig(
                     gapH = j.optInt("gapH", d.gapH).coerceIn(4, 28),
                     gapV = j.optInt("gapV", d.gapV).coerceIn(4, 28),
                     themeMode = j.optInt("themeMode", d.themeMode).coerceIn(0, 2),
+                    themeStyle = j.optInt("themeStyle", d.themeStyle).coerceIn(0, 1),
+                    glassTintMode = j.optInt("glassTintMode", d.glassTintMode).coerceIn(0, 1),
                     panelTranslucentMode = j.optBoolean("panelTranslucentMode", d.panelTranslucentMode),
                     transparencyIntensity = j.optInt("transparencyIntensity", d.transparencyIntensity).coerceIn(0, 100),
                     panelTintAlpha = j.optInt("panelTintAlpha", d.panelTintAlpha).coerceIn(0, 255),
@@ -327,7 +338,7 @@ data class QsConfig(
                     headerBtnRadius = j.optInt("headerBtnRadius", d.headerBtnRadius).coerceIn(0, 999),
 
                     showMediaCard = j.optBoolean("showMediaCard", d.showMediaCard),
-                    mediaStyle = j.optInt("mediaStyle", d.mediaStyle).coerceIn(0, 5),
+                    mediaStyle = j.optInt("mediaStyle", d.mediaStyle).coerceIn(0, 6),
                     mediaArtDim = j.optInt("mediaArtDim", d.mediaArtDim).coerceIn(0, 90),
                     mediaShowSeekBar = j.optBoolean("mediaShowSeekBar", d.mediaShowSeekBar),
                     mediaTrimLetterbox = j.optBoolean("mediaTrimLetterbox", d.mediaTrimLetterbox),
@@ -468,7 +479,8 @@ data class QsConfig(
             "Split Banner",
             "Minimal Glass",
             "Vinyl Disc",
-            "Ambient Glow"
+            "Ambient Glow",
+            "Liquid Glass"
         )
 
         val sliderStyleNames: List<String> = listOf(
@@ -634,26 +646,33 @@ data class QsConfig(
                 )
             ),
             "iOS Control" to QsConfig(
-                columns = 4, qsRowsPerPage = 6,
+                themeStyle = 1, glassTintMode = 0,
+                columns = 4, qsRowsPerPage = 8,
                 panelTranslucentMode = true, transparencyIntensity = 76, panelTintAlpha = 22,
-                outerPaddingH = 18, gapH = 12, gapV = 12,
-                headerBtnSize = 34, headerBtnRadius = 12,
-                mediaStyle = 3, mediaHeight = 172, mediaRadius = 26, mediaPadding = 14, mediaBgAlpha = 118, mediaPlayBtnPos = 4,
-                pillHeight = 72, pillRadius = 24, pillBadgeSize = 42, pillIconSize = 21, pillShowSubtitle = false,
-                sliderStyle = 0, sliderWidthPercent = 88, sliderHeight = 178, sliderRadius = 24, sliderTrackAlpha = 118,
-                tileSquareLock = true, tileHeight = 70, tileWidthPercent = 95, tileRadius = 22, tileIconSize = 22, tileBgAlpha = 120, tileShowLabel = false,
-                useMonetAccent = false, useAxionGlassTint = true, areaPressScale = true,
-                qqsTileHeight = 58,
+                outerPaddingH = 24, gapH = 16, gapV = 16,
+                outerPaddingBottom = 20,
+                showHeader = true, headerBottomGap = 10,
+                headerBtnSize = 36, headerBtnRadius = 999,
+                mediaStyle = 6, mediaHeight = 160, mediaRadius = 36, mediaPadding = 14, mediaBgAlpha = 56, mediaPlayBtnPos = 1,
+                pillHeight = 72, pillRadius = 36, pillBadgeSize = 44, pillIconSize = 22, pillTitleSize = 13, pillSubtitleSize = 12, pillShowSubtitle = true,
+                sliderStyle = 0, sliderWidthPercent = 86, sliderHeight = 160, sliderRadius = 999, sliderTrackAlpha = 41, sliderIconSize = 24,
+                tileSquareLock = true, tileHeight = 72, tileWidthPercent = 92, tileRadius = 999, tileIconSize = 26, tileBgAlpha = 56, tileShowLabel = false,
+                useMonetAccent = false, useAxionGlassTint = false, areaPressScale = false,
+                qqsTileHeight = 64,
                 qsLayoutJson = layoutJson(
-                    BentoItem("wifi", 2, 1), BentoItem(BentoItem.ID_MEDIA, 2, 2), BentoItem("bt", 2, 1),
-                    BentoItem("rotation", 1, 1), BentoItem("dnd", 1, 1), BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2), BentoItem(BentoItem.ID_VOLUME, 1, 2),
-                    BentoItem("flashlight", 1, 1), BentoItem("alarm", 1, 1),
-                    BentoItem("dark", 1, 1), BentoItem("battery", 1, 1), BentoItem("screenrecord", 1, 1), BentoItem("airplane", 1, 1),
-                    BentoItem(BentoItem.ID_RINGER, 4, 1)
+                    BentoItem(BentoItem.ID_CONNECTIVITY, 2, 2),
+                    BentoItem(BentoItem.ID_MEDIA, 2, 2),
+                    BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2),
+                    BentoItem(BentoItem.ID_VOLUME, 1, 2),
+                    BentoItem("flashlight", 1, 1), BentoItem("rotation", 1, 1),
+                    BentoItem("dnd", 1, 1), BentoItem("dark", 1, 1),
+                    BentoItem("saver", 1, 1), BentoItem("night", 1, 1),
+                    BentoItem("alarm", 1, 1), BentoItem("cast", 1, 1),
+                    BentoItem("hotspot", 2, 1), BentoItem("screenrecord", 2, 1)
                 ),
                 qqsLayoutJson = layoutJson(
-                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
-                    BentoItem("flashlight", 1, 1), BentoItem("rotation", 1, 1), BentoItem("dnd", 1, 1), BentoItem("airplane", 1, 1)
+                    BentoItem(BentoItem.ID_CONNECTIVITY, 2, 2),
+                    BentoItem(BentoItem.ID_MEDIA, 2, 2)
                 )
             ),
             "Bento Classic" to QsConfig(),
@@ -705,6 +724,35 @@ data class QsPalette(
         fun resolve(context: android.content.Context, config: QsConfig): QsPalette {
             val dark = config.isDarkResolved(context)
             val blurOn = QsConfig.isWindowBlurEnabled(context)
+
+            if (config.isIosStyle) {
+                val tokens = config.tokens()
+                val tinted = config.isGlassTinted
+                val primary = if (dark) Color.WHITE else Color.parseColor("#1C1C1E")
+                val secondary = if (dark) Color.argb(166, 255, 255, 255) else Color.argb(166, 28, 28, 30)
+                val tileFill = IosSemanticColors.inactiveTileFill(dark, tinted)
+                val panelAlphaV = if (tinted) tokens.dimAlphaTinted else tokens.dimAlphaClear
+                val dialogBg = if (dark) Color.argb(225, 28, 28, 30) else Color.argb(235, 242, 242, 247)
+                return QsPalette(
+                    isDark = dark,
+                    panelBase = Color.BLACK,
+                    panelAlpha = panelAlphaV,
+                    accent = Color.parseColor("#007AFF"),
+                    activeIcon = Color.WHITE,
+                    inactiveSurface = tileFill,
+                    mediaSurface = tileFill,
+                    sliderTrack = Color.argb(41, 255, 255, 255),
+                    primaryText = primary,
+                    secondaryText = secondary,
+                    inactiveBadge = IosSemanticColors.inactiveBadge(dark, tinted),
+                    ripple = Color.argb(64, 255, 255, 255),
+                    cutoutInactive = if (dark) Color.argb(56, 255, 255, 255) else Color.argb(36, 28, 28, 30),
+                    glassStroke = Color.argb(60, 255, 255, 255),
+                    dialogBg = dialogBg,
+                    dialogStroke = Color.argb(60, 255, 255, 255),
+                    dialogChipBg = Color.argb(46, 255, 255, 255)
+                )
+            }
 
             val rawAccent = if (config.useMonetAccent && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                 runCatching {

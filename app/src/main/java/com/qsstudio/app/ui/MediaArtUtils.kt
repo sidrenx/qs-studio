@@ -39,8 +39,8 @@ object MediaArtUtils {
     fun process(bmp: Bitmap, trimLetterbox: Boolean, fallbackColor: Int = Color.parseColor("#1A2A33")): ProcessedArt {
         val safeFallback = ProcessedArt(
             contentRect = Rect(0, 0, bmp.width.coerceAtLeast(1), bmp.height.coerceAtLeast(1)),
-            croppedThumb = bmp,
-            softBackdrop = bmp,
+            croppedThumb = bmp.copy(bmp.config ?: Bitmap.Config.ARGB_8888, false) ?: bmp,
+            softBackdrop = bmp.copy(bmp.config ?: Bitmap.Config.ARGB_8888, false) ?: bmp,
             dominantColor = fallbackColor,
             vibrantColor = Color.parseColor("#C95035")
         )

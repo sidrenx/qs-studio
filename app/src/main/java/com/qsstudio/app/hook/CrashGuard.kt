@@ -145,7 +145,7 @@ object CrashGuard {
         runCatching {
             safeModeActive = false
             lastProcessResult = true
-            processStartChecked = true
+            processStartChecked = false
             lastReason = ""
             guardFile(context).delete()
         }
