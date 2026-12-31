@@ -3283,4 +3283,13 @@ class BentoQsView(
 
     private fun formatToday(): String =
         SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date())
+
+    private fun dismissIosOverlay() { runCatching { SystemUiDialogs.dismissActive() } }
+    private fun showIosConnectivityOverlay() {
+        for (name in listOf("openInternetDialog", "showInternetDialog", "openWifiDialog")) {
+            val m = runCatching { bridge.javaClass.getMethod(name) }.getOrNull() ?: continue
+            if (runCatching { m.invoke(bridge); true }.getOrDefault(false)) return
+        }
+    }
+    private fun showIosSliderExpanded(isVolume: Boolean) { runCatching { SystemUiDialogs.dismissActive() } }
 }

@@ -173,7 +173,7 @@ class IosControlPagesView(
         card.addView(mediaArtist)
 
         mediaProgressTrack.apply {
-            background = IosLiquidGlassDrawable(Color.argb(46, 255, 255, 255), dp(2f).toFloat(), rim = false)
+            background = IosLiquidGlassDrawable(Color.argb(46, 255, 255, 255), dp(2f).toFloat(), 0f, false)
             mediaProgressFill.setBackgroundColor(Color.WHITE)
             addView(mediaProgressFill, LayoutParams(0, LayoutParams.MATCH_PARENT))
         }
@@ -207,16 +207,16 @@ class IosControlPagesView(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        val prevBtn = makeCircleAction("⏮", 48f) { bridge.skipToPrevious() }
+        val prevBtn = makeCircleAction("⏮", 48f) { invokeBridge(bridge, "skipToPrevious", "previous", "prevMedia") }
         mediaPlayBtn.apply {
             text = "▶"
             setTextColor(Color.BLACK)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             gravity = Gravity.CENTER
-            background = IosLiquidGlassDrawable(Color.WHITE, dp(24f).toFloat(), rim = false)
-            setOnClickListener { bridge.togglePlayPause() }
+            background = IosLiquidGlassDrawable(Color.WHITE, dp(24f).toFloat(), 0f, false)
+            setOnClickListener { invokeBridge(bridge, "togglePlayPause", "playPause", "toggleMedia") }
         }
-        val nextBtn = makeCircleAction("⏭", 48f) { bridge.skipToNext() }
+        val nextBtn = makeCircleAction("⏭", 48f) { invokeBridge(bridge, "skipToNext", "next", "nextMedia") }
         transport.addView(prevBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
         transport.addView(mediaPlayBtn, LinearLayout.LayoutParams(dp(56f), dp(48f)).apply {
             leftMargin = dp(18f)
@@ -228,7 +228,7 @@ class IosControlPagesView(
         root.addView(card, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         val routeBar = makePillRow("Audio Output", "Bluetooth / Device", IosControlSpec.COLOR_BLUE) {
-            bridge.openMediaOutputSwitcher()
+            invokeBridge(bridge, "openMediaOutputSwitcher", "openOutputSwitcher", "showOutputDialog")
         }
         root.addView(routeBar, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(56f)).apply {
             topMargin = dp(14f)
@@ -239,7 +239,7 @@ class IosControlPagesView(
             topMarginOrPad(dp(14f))
         }
         val sharePill = makePillRow("Audio Sharing", "Nearby", Color.argb(38, 255, 255, 255)) {
-            bridge.openMediaOutputSwitcher()
+            invokeBridge(bridge, "openMediaOutputSwitcher", "openOutputSwitcher", "showOutputDialog")
         }
         val spatialPill = makePillRow("Spatial", "Auto", Color.argb(38, 255, 255, 255)) {
             onOpenSettings("sound")
@@ -326,13 +326,13 @@ class IosControlPagesView(
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             val left = specs[idx]
             row.addView(
-                makePillRow(left.first, "Tap to toggle", left.third) { bridge.toggleTile(left.second) },
+                makePillRow(left.first, "Tap to toggle", left.third) { invokeBridgeTile(bridge, left.second) },
                 LinearLayout.LayoutParams(0, dp(72f), 1f).apply { rightMargin = dp(8f) }
             )
             if (idx + 1 < specs.size) {
                 val right = specs[idx + 1]
                 row.addView(
-                    makePillRow(right.first, "Tap to toggle", right.third) { bridge.toggleTile(right.second) },
+                    makePillRow(right.first, "Tap to toggle", right.third) { invokeBridgeTile(bridge, right.second) },
                     LinearLayout.LayoutParams(0, dp(72f), 1f).apply { leftMargin = dp(8f) }
                 )
             }
@@ -406,5 +406,19 @@ class IosControlPagesView(
         val min = totalSec / 60L
         val sec = totalSec % 60L
         return String.format(Locale.US, "%d:%02d", min, sec)
+    }
+
+    private fun invokeBridge(target: Any, vararg names: String) {
+        for (name in names) {
+            val m = runCatching { target.javaClass.getMethod(name) }.getOrNull() ?: continue
+            if (runCatching { m.invoke(target); true }.getOrDefault(false)) return
+        }
+    }
+
+    private fun invokeBridgeTile(target: Any, spec: String) {
+        for (name in listOf("toggleTile", "clickTile", "refreshTile")) {
+            val m = runCatching { target.javaClass.getMethod(name, String::class.java) }.getOrNull() ?: continue
+            if (runCatching { m.invoke(target, spec); true }.getOrDefault(false)) return
+        }
     }
 }
