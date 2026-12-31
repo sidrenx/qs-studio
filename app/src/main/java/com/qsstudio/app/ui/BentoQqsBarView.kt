@@ -62,6 +62,7 @@ class BentoQqsBarView(
 
     private val holders = mutableListOf<Holder>()
     private val mediaCards = mutableListOf<MediaCardView>()
+    private val connectivityViews = mutableListOf<IosConnectivityView>()
     private val compactMedias = mutableListOf<CompactMediaView>()
     private val volumeSliders = mutableListOf<VerticalSliderView>()
     private val brightnessSliders = mutableListOf<VerticalSliderView>()
@@ -252,6 +253,7 @@ class BentoQqsBarView(
         holders.forEach { it.stateAnim?.cancel(); it.stateAnim = null }
         holders.clear()
         mediaCards.clear()
+        connectivityViews.clear()
         compactMedias.clear()
         volumeSliders.clear()
         brightnessSliders.clear()
@@ -329,6 +331,15 @@ class BentoQqsBarView(
             val st = item.style
 
             val view: View = when {
+                item.isConnectivity && config.isIosStyle -> IosConnectivityView(
+                    context,
+                    bridge,
+                    isDark = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES,
+                    tinted = false,
+                    tokens = com.qsstudio.app.config.ThemePresets.Ios26,
+                    hapticsEnabled = { true },
+                    onExpand = { runCatching { bridge.javaClass.getMethod("openInternetDialog").invoke(bridge) } }
+                ).also { connectivityViews.add(it) }
                 item.isMedia -> {
                     val tapAction: () -> Unit = {
                         if (config.mediaPopupOnLongPress) bridge.openMediaApp()

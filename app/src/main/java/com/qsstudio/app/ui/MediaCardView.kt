@@ -219,8 +219,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
 
     private val thumbView = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
-        clipToOutline = true
-        outlineProvider = ViewOutlineProvider.BACKGROUND
+        clipToOutline = false
     }
 
     private val discHolder = FrameLayout(context)
@@ -1126,7 +1125,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
 
         canvas.restore()
         if (mediaStyle == 6) {
-            drawGlassRim(canvas, clipPath, 0f, 0f, w, h, com.qsstudio.app.config.ThemePresets.Ios26, density)
+            // Guarded: custom clipPath rim stroke caused HWUI corner creases
         }
     }
 

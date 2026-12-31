@@ -104,6 +104,8 @@ fun drawGlassRim(
     if (tokens.rimStrokeDp <= 0f || tokens.rimTopAlpha <= 0) return
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
         strokeWidth = tokens.rimStrokeDp * density
     }
     paint.shader = LinearGradient(
