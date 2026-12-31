@@ -37,8 +37,8 @@ data class QsConfig(
     val themeMode: Int = 0,           // 0 = Auto (Follow System), 1 = Dark, 2 = Light
     val panelTranslucentMode: Boolean = true, // let PixelOS 17 live blur show through
     val transparencyIntensity: Int = 55, // 0..100% (0 = Solid, 55 = Frosted Glass, 100 = Ultra Clear)
-    val panelTintAlpha: Int = 48,     // 0..255 base scrim tint ceiling
-    val panelTintColor: String = "#0C181D",
+    val panelTintAlpha: Int = 108,    // 0..255 base scrim tint ceiling
+    val panelTintColor: String = "#081014",
 
     // Header
     val showHeader: Boolean = true,
@@ -110,10 +110,10 @@ data class QsConfig(
     val useAxionGlassTint: Boolean = false, // Axion 2.8 lStar 6/98 @ 52% glass tint (accent2 fallback when blur off)
     val accentColor: String = "#B7DEFA",
     val activeIconColor: String = "#0E1A22",
-    val inactiveSurfaceColor: String = "#1A2328",
-    val sliderTrackColor: String = "#10171B",
-    val primaryTextColor: String = "#F2F7FA",
-    val secondaryTextColor: String = "#A9BBC4",
+    val inactiveSurfaceColor: String = "#2E3942",
+    val sliderTrackColor: String = "#212B32",
+    val primaryTextColor: String = "#F5F9FC",
+    val secondaryTextColor: String = "#C0D0DA",
 
     // Extra rows
     val maxIconTileRows: Int = 4,
@@ -252,20 +252,21 @@ data class QsConfig(
         else -> isDarkUi(context)
     }
 
-    /** 0..100% transparency intensity -> panel scrim alpha. Honors both panelTintAlpha and intensity cap. */
+    /** 0..100% transparency intensity -> panel scrim alpha. Honors both panelTintAlpha and readability floor. */
     fun effectivePanelAlpha(): Int {
         if (!panelTranslucentMode) return panelTintAlpha.coerceIn(0, 255)
         val t = transparencyIntensity.coerceIn(0, 100) / 100f
-        if (t >= 0.90f || panelTintAlpha <= 0) return 0
-        val cap = ((1f - t) * 210f).toInt().coerceIn(0, 96)
-        return minOf(panelTintAlpha.coerceIn(0, 255), cap)
+        if (t >= 0.95f || panelTintAlpha <= 0) return 0
+        val cap = ((1f - t * 0.65f) * 205f).toInt().coerceIn(0, 185)
+        val minReadability = ((1f - t * 0.68f) * 155f).toInt().coerceIn(0, 118)
+        return maxOf(panelTintAlpha.coerceIn(0, 255), minReadability).coerceAtMost(cap)
     }
 
-    /** Scales a surface's opacity cleanly from transparencyIntensity (0%=solid 255, 55%=~145, 100%=~58). */
+    /** Keeps translucent tiles clearly legible over blurred wallpapers (0%=252, 55%=212, 65%=202, 85%=179, 100%=160). */
     fun effectiveSurfaceAlpha(baseAlpha: Int): Int {
         if (!panelTranslucentMode) return baseAlpha.coerceIn(40, 255)
         val t = transparencyIntensity.coerceIn(0, 100) / 100f
-        return (250f - t * 192f).toInt().coerceIn(54, 255)
+        return (252f - t * 48f - (t * t) * 44f).toInt().coerceIn(156, 255)
     }
 
     fun resolvePalette(context: android.content.Context): QsPalette =
@@ -436,27 +437,30 @@ data class QsConfig(
             darkOverride: Boolean? = null
         ): Int {
             val dark = darkOverride ?: isDarkUi(context)
+            val safeAlpha = if (dark) fallbackAlpha.coerceIn(148, 255) else fallbackAlpha.coerceIn(216, 255)
             if (!useAxionGlass) {
-                val base = if (dark) parseColorSafe(fallbackHex, Color.parseColor("#1A2328")) else Color.parseColor("#FFFFFF")
-                return applyAlpha(base, fallbackAlpha)
+                val upgradedHex = if (dark && fallbackHex.equals("#1A2328", ignoreCase = true)) "#2E3942" else fallbackHex
+                val base = if (dark) parseColorSafe(upgradedHex, Color.parseColor("#2E3942")) else Color.parseColor("#FFFFFF")
+                return applyAlpha(base, safeAlpha)
             }
             val blurOn = isWindowBlurEnabled(context)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                 val color = runCatching {
                     if (blurOn) {
-                        context.getColor(if (dark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50)
+                        // Use neutral1_800 (L*20) in dark mode instead of near-black neutral1_900 (L*10) so tiles stay visible
+                        context.getColor(if (dark) android.R.color.system_neutral1_800 else android.R.color.system_neutral1_50)
                     } else {
                         context.getColor(if (dark) android.R.color.system_accent2_800 else android.R.color.system_accent2_50)
                     }
                 }.getOrNull()
                 if (color != null) {
-                    return applyAlpha(color, if (blurOn) fallbackAlpha.coerceIn(54, 210) else fallbackAlpha.coerceAtLeast(200))
+                    return applyAlpha(color, if (blurOn) safeAlpha else safeAlpha.coerceAtLeast(220))
                 }
             }
             return if (blurOn) {
-                applyAlpha(Color.parseColor(if (dark) "#0E1113" else "#F7F9FA"), fallbackAlpha.coerceIn(54, 210))
+                applyAlpha(Color.parseColor(if (dark) "#2B353D" else "#FFFFFF"), safeAlpha)
             } else {
-                applyAlpha(Color.parseColor(if (dark) "#23323B" else "#E6EEF2"), fallbackAlpha.coerceAtLeast(200))
+                applyAlpha(Color.parseColor(if (dark) "#2E3E48" else "#F4F8FB"), safeAlpha.coerceAtLeast(220))
             }
         }
 
@@ -726,16 +730,25 @@ data class QsPalette(
             }
 
             val panelBase = if (dark) {
-                QsConfig.parseColorSafe(config.panelTintColor, Color.parseColor("#0C181D"))
+                val upgradedPanel = if (config.panelTintColor.equals("#0C181D", ignoreCase = true)) "#081014" else config.panelTintColor
+                QsConfig.parseColorSafe(upgradedPanel, Color.parseColor("#081014"))
             } else {
-                if (config.panelTintColor.equals("#0C181D", ignoreCase = true)) Color.parseColor("#EAF0F5")
-                else QsConfig.parseColorSafe(config.panelTintColor, Color.parseColor("#EAF0F5"))
+                if (config.panelTintColor.equals("#0C181D", ignoreCase = true) || config.panelTintColor.equals("#081014", ignoreCase = true)) {
+                    Color.parseColor("#DCE5EE")
+                } else {
+                    QsConfig.parseColorSafe(config.panelTintColor, Color.parseColor("#DCE5EE"))
+                }
             }
             val panelAlpha = config.effectivePanelAlpha()
 
-            val tileAlpha = config.effectiveSurfaceAlpha(config.tileBgAlpha)
+            val rawTileAlpha = config.effectiveSurfaceAlpha(config.tileBgAlpha)
+            val tileAlpha = if (!dark && config.panelTranslucentMode) rawTileAlpha.coerceAtLeast(218) else rawTileAlpha
             val mediaAlpha = config.effectiveSurfaceAlpha(config.mediaBgAlpha)
-            val trackAlpha = config.effectiveSurfaceAlpha(config.sliderTrackAlpha)
+            val trackAlpha = if (!dark && config.panelTranslucentMode) {
+                config.effectiveSurfaceAlpha(config.sliderTrackAlpha).coerceAtLeast(216)
+            } else {
+                config.effectiveSurfaceAlpha(config.sliderTrackAlpha)
+            }
 
             val inactiveSurface = QsConfig.resolveGlassSurface(
                 context = context,
@@ -747,44 +760,60 @@ data class QsPalette(
             val mediaSurface = if (config.useAxionGlassTint) {
                 QsConfig.applyAlpha(inactiveSurface, mediaAlpha)
             } else {
-                val base = if (dark) QsConfig.parseColorSafe(config.inactiveSurfaceColor, Color.parseColor("#1A2328"))
+                val upgradedHex = if (dark && config.inactiveSurfaceColor.equals("#1A2328", ignoreCase = true)) "#2E3942" else config.inactiveSurfaceColor
+                val base = if (dark) QsConfig.parseColorSafe(upgradedHex, Color.parseColor("#2E3942"))
                 else Color.parseColor("#FFFFFF")
                 QsConfig.applyAlpha(base, mediaAlpha)
             }
             val sliderTrack = if (config.useAxionGlassTint && config.sliderStyle == 1) {
                 QsConfig.applyAlpha(inactiveSurface, trackAlpha)
             } else {
-                val base = if (dark) QsConfig.parseColorSafe(config.sliderTrackColor, Color.parseColor("#10171B"))
-                else Color.parseColor("#D9E3EA")
+                val upgradedTrack = if (dark && config.sliderTrackColor.equals("#10171B", ignoreCase = true)) "#212B32" else config.sliderTrackColor
+                val base = if (dark) QsConfig.parseColorSafe(upgradedTrack, Color.parseColor("#212B32"))
+                else Color.parseColor("#C7D4DF")
                 QsConfig.applyAlpha(base, trackAlpha)
             }
 
             val primaryText = if (dark) {
-                if (config.primaryTextColor.equals("#111C22", ignoreCase = true)) Color.parseColor("#F2F7FA")
-                else QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F2F7FA"))
+                if (config.primaryTextColor.equals("#111C22", ignoreCase = true) ||
+                    config.primaryTextColor.equals("#0F1A22", ignoreCase = true) ||
+                    config.primaryTextColor.equals("#F2F7FA", ignoreCase = true)
+                ) Color.parseColor("#F5F9FC")
+                else QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#F5F9FC"))
             } else {
-                if (config.primaryTextColor.equals("#F2F7FA", ignoreCase = true)) Color.parseColor("#111C22")
-                else QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#111C22"))
+                if (config.primaryTextColor.equals("#F2F7FA", ignoreCase = true) ||
+                    config.primaryTextColor.equals("#F5F9FC", ignoreCase = true) ||
+                    config.primaryTextColor.equals("#111C22", ignoreCase = true)
+                ) Color.parseColor("#0F1A22")
+                else QsConfig.parseColorSafe(config.primaryTextColor, Color.parseColor("#0F1A22"))
             }
             val secondaryText = if (dark) {
-                QsConfig.parseColorSafe(config.secondaryTextColor, Color.parseColor("#A9BBC4"))
+                if (config.secondaryTextColor.equals("#4A5F6B", ignoreCase = true) ||
+                    config.secondaryTextColor.equals("#3D515E", ignoreCase = true) ||
+                    config.secondaryTextColor.equals("#A9BBC4", ignoreCase = true)
+                ) Color.parseColor("#C0D0DA")
+                else QsConfig.parseColorSafe(config.secondaryTextColor, Color.parseColor("#C0D0DA"))
             } else {
-                if (config.secondaryTextColor.equals("#A9BBC4", ignoreCase = true)) Color.parseColor("#4A5F6B")
-                else QsConfig.parseColorSafe(config.secondaryTextColor, Color.parseColor("#4A5F6B"))
+                if (config.secondaryTextColor.equals("#A9BBC4", ignoreCase = true) ||
+                    config.secondaryTextColor.equals("#C0D0DA", ignoreCase = true) ||
+                    config.secondaryTextColor.equals("#4A5F6B", ignoreCase = true)
+                ) Color.parseColor("#3D515E")
+                else QsConfig.parseColorSafe(config.secondaryTextColor, Color.parseColor("#3D515E"))
             }
 
-            val inactiveBadge = if (dark) Color.argb(40, 255, 255, 255) else Color.argb(24, 17, 28, 34)
-            val ripple = if (dark) Color.argb(65, 255, 255, 255) else Color.argb(42, 17, 28, 34)
-            val cutoutInactive = if (dark) Color.parseColor("#2A353B") else Color.parseColor("#DCE5EC")
-            val glassStroke = Color.TRANSPARENT
+            val inactiveBadge = if (dark) Color.argb(56, 255, 255, 255) else Color.argb(40, 15, 26, 34)
+            val ripple = if (dark) Color.argb(70, 255, 255, 255) else Color.argb(46, 15, 26, 34)
+            val cutoutInactive = if (dark) Color.parseColor("#3A4650") else Color.parseColor("#C6D3DE")
+            // Subtle hairline glass rim keeps inactive tiles & tracks clearly defined against matching wallpapers
+            val glassStroke = if (dark) Color.argb(46, 255, 255, 255) else Color.argb(44, 15, 26, 34)
 
             val dialogBg = if (blurOn) {
-                Color.argb(if (dark) 182 else 208, if (dark) 18 else 242, if (dark) 26 else 246, if (dark) 31 else 250)
+                Color.argb(if (dark) 204 else 224, if (dark) 20 else 242, if (dark) 29 else 246, if (dark) 35 else 250)
             } else {
-                Color.parseColor(if (dark) "#F5172228" else "#F7F3F7FB")
+                Color.parseColor(if (dark) "#F51A252C" else "#F7F3F7FB")
             }
-            val dialogStroke = if (dark) Color.parseColor("#2B414D") else Color.parseColor("#C7D5DF")
-            val dialogChipBg = if (dark) Color.parseColor("#22333D") else Color.parseColor("#E1EAF0")
+            val dialogStroke = if (dark) Color.parseColor("#354B59") else Color.parseColor("#B9C9D5")
+            val dialogChipBg = if (dark) Color.parseColor("#2A3B46") else Color.parseColor("#DDE7EE")
 
             return QsPalette(
                 isDark = dark,

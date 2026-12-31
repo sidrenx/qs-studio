@@ -70,6 +70,20 @@ class RingerSliderView(context: Context) : View(context) {
             invalidate()
         }
 
+    var trackStrokeColor: Int = Color.TRANSPARENT
+        set(value) {
+            field = value
+            trackStrokePaint.color = value
+            invalidate()
+        }
+
+    var trackStrokeWidthPx: Float = 0f
+        set(value) {
+            field = value
+            trackStrokePaint.strokeWidth = value
+            invalidate()
+        }
+
     var hapticsEnabled: Boolean = true
     var onModeSelected: ((Int) -> Unit)? = null
     var isUserDragging: Boolean = false
@@ -80,6 +94,11 @@ class RingerSliderView(context: Context) : View(context) {
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = surfaceColor }
+    private val trackStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = trackStrokeColor
+        strokeWidth = trackStrokeWidthPx
+    }
     private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = activeColor }
     private val rect = RectF()
     private val thumbRect = RectF()
@@ -140,6 +159,11 @@ class RingerSliderView(context: Context) : View(context) {
         val outerR = cornerRadiusPx.coerceIn(0f, minOf(w, h) / 2f)
         rect.set(0f, 0f, w, h)
         canvas.drawRoundRect(rect, outerR, outerR, trackPaint)
+        if (trackStrokeWidthPx > 0f && trackStrokeColor != Color.TRANSPARENT) {
+            val inset = trackStrokeWidthPx / 2f
+            rect.set(inset, inset, w - inset, h - inset)
+            canvas.drawRoundRect(rect, (outerR - inset).coerceAtLeast(0f), (outerR - inset).coerceAtLeast(0f), trackStrokePaint)
+        }
 
         val innerPad = outerPad.coerceAtMost(minOf(w, h) * 0.14f)
         val slotW = ((w - innerPad * 2f) / 3f).coerceAtLeast(16f)
