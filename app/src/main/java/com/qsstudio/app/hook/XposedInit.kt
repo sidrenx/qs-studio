@@ -9,6 +9,7 @@ class XposedInit : IXposedHookLoadPackage {
         if (lpparam.packageName != "com.android.systemui") return
         try {
             XposedBridge.log("[QsStudio] Hooking com.android.systemui (process=${lpparam.processName})")
+            OplusHookCompat.probe(lpparam.classLoader)
             SystemUiRegistry.install(lpparam)
             QsBentoHook.install(lpparam)
         } catch (t: Throwable) {
