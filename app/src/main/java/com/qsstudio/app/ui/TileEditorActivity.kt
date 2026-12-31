@@ -1691,51 +1691,68 @@ class TileEditorActivity : Activity() {
             return
         }
 
-        val outerR = dpF(22)
-        val innerR = dpF(4)
+        // Single connected Pixel OS 17 catalog surface (categories separated by thin hairlines)
+        val outlineW = if (surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0
+        val sheetBg = if (surfaceStyle == SurfaceStyle.FLAT) Color.TRANSPARENT else t.bgCard
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = m3Rounded(sheetBg, dpF(28), outlineW, t.stroke)
+            clipToOutline = true
+            setPadding(dp(10), dp(6), dp(10), dp(10))
+        }
+
         visibleGroups.forEachIndexed { gIdx, (groupName, groupItems) ->
+            if (gIdx > 0) {
+                sheet.addView(
+                    View(this).apply { setBackgroundColor(t.divider) },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply {
+                        topMargin = dp(8)
+                        bottomMargin = dp(4)
+                        marginStart = dp(10)
+                        marginEnd = dp(10)
+                    }
+                )
+            }
+
             val groupLabel = when (groupName) {
                 "Widgets" -> "Media & sliders"
                 "Connect" -> "Connectivity"
-                "Display" -> "Utilities & display"
-                "Apps" -> "System apps"
+                "Display" -> "Display & utilities"
+                "Apps" -> "From apps that you installed"
                 else -> groupName
             }
+            val groupIcon = when (groupName) {
+                "Widgets" -> BentoIcon.MUSIC
+                "Connect" -> BentoIcon.WIFI
+                "Display" -> BentoIcon.BRIGHTNESS
+                "Apps" -> BentoIcon.AUTO_BRIGHTNESS
+                else -> BentoIcon.SETTINGS
+            }
+
             val head = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(8), dp(if (gIdx == 0) 6 else 16), dp(8), dp(6))
+                setPadding(dp(12), dp(14), dp(12), dp(12))
             }
+            head.addView(
+                ImageView(this).apply {
+                    setImageDrawable(BentoIconDrawable.forContext(this@TileEditorActivity, groupIcon, t.textPrimary))
+                },
+                LinearLayout.LayoutParams(dp(19), dp(19)).apply { marginEnd = dp(10) }
+            )
             head.addView(TextView(this).apply {
                 text = groupLabel
-                setTextColor(t.textSecondary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextColor(t.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            head.addView(TextView(this).apply {
-                text = "${groupItems.size}"
-                setTextColor(t.textTertiary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                fontFeatureSettings = "tnum"
-            })
-            catalogListContainer.addView(head)
-
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                val radii = m3ItemRadii(0, 1, outerR, innerR)
-                val outlineW = if (surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0
-                background = when (surfaceStyle) {
-                    SurfaceStyle.FLAT -> null
-                    else -> m3ShapeRipple(t.bgCard, Color.TRANSPARENT, radii, outlineW, t.stroke)
-                }
-                setPadding(dp(8), dp(12), dp(8), dp(4))
-            }
+            sheet.addView(head)
 
             var i = 0
             while (i < groupItems.size) {
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, 0, 0, dp(10))
+                    setPadding(0, 0, 0, dp(14))
                 }
                 for (c in 0 until 4) {
                     val item = groupItems.getOrNull(i + c)
@@ -1748,10 +1765,11 @@ class TileEditorActivity : Activity() {
                         val added = presentKeys.contains(BentoItem.canonicalKey(item.id))
                         cell.isClickable = true
                         cell.isFocusable = true
-                        cell.background = m3Ripple(Color.TRANSPARENT, t.ripple, dpF(16))
+                        cell.alpha = if (added) 0.38f else 1f
+                        cell.background = m3Ripple(Color.TRANSPARENT, t.ripple, dpF(18))
 
                         val iconBox = FrameLayout(this)
-                        val circleBg = if (added) t.bgRoot else t.bgHigh
+                        val circleBg = if (t.isDark) t.bgRoot else t.bgHigh
                         val box = FrameLayout(this).apply {
                             background = m3Rounded(circleBg, 999f)
                         }
@@ -1768,36 +1786,41 @@ class TileEditorActivity : Activity() {
                             setImageDrawable(BentoIconDrawable.forContext(
                                 this@TileEditorActivity,
                                 bi,
-                                if (added) t.textTertiary else t.textPrimary
+                                t.textPrimary
                             ).apply {
                                 cutoutColor = circleBg
                             })
-                        }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
-                        iconBox.addView(box, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER))
+                        }, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+                        iconBox.addView(box, FrameLayout.LayoutParams(dp(60), dp(60), Gravity.CENTER))
 
-                        val badge = FrameLayout(this).apply {
-                            background = m3Rounded(if (added) t.bgHigh else t.accentContainer, 999f)
-                            addView(UiIconView(
-                                this@TileEditorActivity,
-                                if (added) "check" else "plus",
-                                if (added) t.textSecondary else t.onAccentContainer
-                            ), FrameLayout.LayoutParams(dp(11), dp(11), Gravity.CENTER))
+                        // Pixel OS 17 rule: '+' badge ONLY on available (unadded) tiles; none on added tiles
+                        if (!added) {
+                            val badge = FrameLayout(this).apply {
+                                background = m3Rounded(t.accent, 999f)
+                                addView(
+                                    UiIconView(this@TileEditorActivity, "plus", t.accentInk),
+                                    FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER)
+                                )
+                            }
+                            iconBox.addView(
+                                badge,
+                                FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.END).apply {
+                                    topMargin = dp(0)
+                                    rightMargin = dp(0)
+                                }
+                            )
                         }
-                        iconBox.addView(badge, FrameLayout.LayoutParams(dp(19), dp(19), Gravity.TOP or Gravity.END).apply {
-                            topMargin = dp(1)
-                            rightMargin = dp(3)
-                        })
 
-                        cell.addView(iconBox, LinearLayout.LayoutParams(dp(60), dp(56)))
+                        cell.addView(iconBox, LinearLayout.LayoutParams(dp(66), dp(64)))
                         cell.addView(TextView(this).apply {
                             text = BentoItem.friendlyName(item.id)
-                            setTextColor(if (added) t.textTertiary else t.textPrimary)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                            typeface = Typeface.create(if (added) "sans-serif" else "sans-serif-medium", Typeface.NORMAL)
+                            setTextColor(t.textPrimary)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
                             maxLines = 2
                             ellipsize = TextUtils.TruncateAt.END
                             gravity = Gravity.CENTER
-                            setPadding(dp(2), dp(4), dp(2), 0)
+                            setPadding(dp(2), dp(6), dp(2), 0)
                         })
                         if (item.colSpan > 1 || item.rowSpan > 1) {
                             cell.addView(TextView(this).apply {
@@ -1834,20 +1857,29 @@ class TileEditorActivity : Activity() {
                     }
                     row.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 }
-                card.addView(row)
+                sheet.addView(row)
                 i += 4
             }
-            catalogListContainer.addView(card, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ))
-            if (surfaceStyle == SurfaceStyle.FLAT && gIdx < visibleGroups.lastIndex) {
-                catalogListContainer.addView(View(this).apply { setBackgroundColor(t.divider) },
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply {
-                        topMargin = dp(8)
-                    })
-            }
         }
+
+        catalogListContainer.addView(
+            sheet,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+
+        // Centered Reset pill at the bottom matching real Pixel OS 17 Edit tiles
+        val resetWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(18), 0, dp(8))
+        }
+        resetWrap.addView(
+            makeDialogPill("Reset", t.accent, t.accentInk, t) {
+                confirmResetLayout()
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40))
+        )
+        catalogListContainer.addView(resetWrap)
     }
 
     // =========================================================================
