@@ -485,83 +485,171 @@ data class QsConfig(
             "Top-Right"
         )
 
+        private fun layoutJson(vararg items: BentoItem): String = BentoItem.encodeList(items.toList())
+
         val presets: List<Pair<String, QsConfig>> = listOf(
             "Pixel OS" to QsConfig(
+                columns = 4, qsRowsPerPage = 6,
                 panelTranslucentMode = true, transparencyIntensity = 68, panelTintAlpha = 24,
                 outerPaddingH = 18, gapH = 14, gapV = 14,
                 headerBtnSize = 36, headerBtnRadius = 999,
-                mediaHeight = 166, mediaRadius = 28, mediaPadding = 16, mediaBgAlpha = 140,
-                pillHeight = 72, pillRadius = 999, pillBadgeSize = 46, pillIconSize = 22,
+                mediaStyle = 0, mediaHeight = 166, mediaRadius = 28, mediaPadding = 16, mediaBgAlpha = 140, mediaPlayBtnPos = 0,
+                pillHeight = 72, pillRadius = 999, pillBadgeSize = 46, pillIconSize = 22, pillShowSubtitle = true,
                 sliderStyle = 1, sliderWidthPercent = 82, sliderHeight = 166, sliderRadius = 24, sliderTrackAlpha = 135,
-                tileSquareLock = true, tileHeight = 72, tileWidthPercent = 96, tileRadius = 999, tileIconSize = 23, tileBgAlpha = 135,
+                tileSquareLock = true, tileHeight = 72, tileWidthPercent = 96, tileRadius = 999, tileIconSize = 23, tileBgAlpha = 135, tileShowLabel = false,
                 useMonetAccent = true, useAxionGlassTint = true, areaPressScale = true,
-                qqsTileHeight = 64
+                qqsTileHeight = 64,
+                qsLayoutJson = layoutJson(
+                    BentoItem(BentoItem.ID_MEDIA, 4, 2),
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem("flashlight", 1, 1), BentoItem("dnd", 1, 1), BentoItem("rotation", 1, 1), BentoItem("airplane", 1, 1),
+                    BentoItem(BentoItem.ID_BRIGHTNESS, 4, 1),
+                    BentoItem(BentoItem.ID_VOLUME, 4, 1),
+                    BentoItem("hotspot", 2, 1), BentoItem("dark", 2, 1),
+                    BentoItem("battery", 1, 1), BentoItem("location", 1, 1), BentoItem("saver", 1, 1), BentoItem("screenrecord", 1, 1)
+                ),
+                qqsLayoutJson = layoutJson(
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem(BentoItem.ID_BRIGHTNESS, 4, 1)
+                )
             ),
             "One UI" to QsConfig(
+                columns = 4, qsRowsPerPage = 6,
                 panelTranslucentMode = true, transparencyIntensity = 42, panelTintAlpha = 68,
                 outerPaddingH = 16, gapH = 12, gapV = 12,
                 headerBtnSize = 36, headerBtnRadius = 999,
-                mediaHeight = 162, mediaRadius = 26, mediaPadding = 16, mediaBgAlpha = 175,
-                pillHeight = 74, pillRadius = 24, pillBadgeSize = 44, pillIconSize = 22,
-                sliderStyle = 0, sliderWidthPercent = 86, sliderHeight = 172, sliderRadius = 26, sliderTrackAlpha = 170,
-                tileSquareLock = true, tileHeight = 70, tileWidthPercent = 94, tileRadius = 24, tileIconSize = 22, tileBgAlpha = 175,
+                mediaStyle = 2, mediaHeight = 158, mediaRadius = 26, mediaPadding = 16, mediaBgAlpha = 178, mediaPlayBtnPos = 0,
+                pillHeight = 74, pillRadius = 24, pillBadgeSize = 44, pillIconSize = 22, pillShowSubtitle = true,
+                sliderStyle = 0, sliderWidthPercent = 86, sliderHeight = 172, sliderRadius = 26, sliderTrackAlpha = 172,
+                tileSquareLock = true, tileHeight = 70, tileWidthPercent = 94, tileRadius = 24, tileIconSize = 22, tileBgAlpha = 176, tileShowLabel = true,
                 useMonetAccent = true, useAxionGlassTint = false, areaPressScale = true,
-                qqsTileHeight = 60
+                qqsTileHeight = 60,
+                qsLayoutJson = layoutJson(
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem("flashlight", 1, 1), BentoItem("sound", 1, 1), BentoItem("rotation", 1, 1), BentoItem("airplane", 1, 1),
+                    BentoItem("dnd", 1, 1), BentoItem("dark", 1, 1), BentoItem("hotspot", 1, 1), BentoItem("location", 1, 1),
+                    BentoItem(BentoItem.ID_BRIGHTNESS, 4, 1),
+                    BentoItem(BentoItem.ID_VOLUME, 4, 1),
+                    BentoItem(BentoItem.ID_MEDIA, 4, 2)
+                ),
+                qqsLayoutJson = layoutJson(
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem("flashlight", 1, 1), BentoItem("sound", 1, 1), BentoItem("rotation", 1, 1), BentoItem("airplane", 1, 1)
+                )
             ),
             "OriginOS" to QsConfig(
+                columns = 4, qsRowsPerPage = 6,
                 panelTranslucentMode = true, transparencyIntensity = 72, panelTintAlpha = 28,
                 outerPaddingH = 20, gapH = 16, gapV = 16,
                 headerBtnSize = 38, headerBtnRadius = 16,
-                mediaHeight = 176, mediaRadius = 30, mediaPadding = 18, mediaBgAlpha = 125,
-                pillHeight = 76, pillRadius = 28, pillBadgeSize = 46, pillIconSize = 22,
+                mediaStyle = 5, mediaHeight = 176, mediaRadius = 30, mediaPadding = 18, mediaBgAlpha = 125, mediaPlayBtnPos = 1,
+                pillHeight = 76, pillRadius = 28, pillBadgeSize = 46, pillIconSize = 22, pillShowSubtitle = true,
                 sliderStyle = 1, sliderWidthPercent = 80, sliderHeight = 184, sliderRadius = 28, sliderTrackAlpha = 120,
-                tileSquareLock = true, tileHeight = 74, tileWidthPercent = 94, tileRadius = 26, tileIconSize = 23, tileBgAlpha = 128,
+                tileSquareLock = true, tileHeight = 74, tileWidthPercent = 94, tileRadius = 26, tileIconSize = 23, tileBgAlpha = 128, tileShowLabel = false,
                 useMonetAccent = true, useAxionGlassTint = true, areaPressScale = true,
-                qqsTileHeight = 66
+                qqsTileHeight = 66,
+                qsLayoutJson = layoutJson(
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem(BentoItem.ID_MEDIA, 2, 2), BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2), BentoItem(BentoItem.ID_VOLUME, 1, 2),
+                    BentoItem(BentoItem.ID_RINGER, 2, 1), BentoItem("flashlight", 1, 1), BentoItem("rotation", 1, 1),
+                    BentoItem("dnd", 1, 1), BentoItem("dark", 1, 1), BentoItem("airplane", 1, 1), BentoItem("hotspot", 1, 1),
+                    BentoItem("location", 1, 1), BentoItem("battery", 1, 1), BentoItem("saver", 1, 1), BentoItem("screenrecord", 1, 1)
+                ),
+                qqsLayoutJson = layoutJson(
+                    BentoItem(BentoItem.ID_MEDIA, 2, 2), BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1)
+                )
             ),
             "MyUX" to QsConfig(
+                columns = 4, qsRowsPerPage = 6,
                 panelTranslucentMode = true, transparencyIntensity = 34, panelTintAlpha = 88,
                 outerPaddingH = 16, gapH = 14, gapV = 14,
                 headerBtnSize = 36, headerBtnRadius = 999,
-                mediaHeight = 164, mediaRadius = 22, mediaPadding = 14, mediaBgAlpha = 190,
-                pillHeight = 72, pillRadius = 999, pillBadgeSize = 44, pillIconSize = 22,
+                mediaStyle = 1, mediaHeight = 164, mediaRadius = 22, mediaPadding = 14, mediaBgAlpha = 190, mediaPlayBtnPos = 0,
+                pillHeight = 72, pillRadius = 999, pillBadgeSize = 44, pillIconSize = 22, pillShowSubtitle = true,
                 sliderStyle = 0, sliderWidthPercent = 84, sliderHeight = 166, sliderRadius = 999, sliderTrackAlpha = 185,
-                tileSquareLock = true, tileHeight = 70, tileWidthPercent = 92, tileRadius = 999, tileIconSize = 22, tileBgAlpha = 190,
+                tileSquareLock = true, tileHeight = 70, tileWidthPercent = 92, tileRadius = 999, tileIconSize = 22, tileBgAlpha = 190, tileShowLabel = true,
                 useMonetAccent = true, useAxionGlassTint = false, areaPressScale = true,
-                qqsTileHeight = 62
+                qqsTileHeight = 62,
+                qsLayoutJson = layoutJson(
+                    BentoItem(BentoItem.ID_BRIGHTNESS, 4, 1),
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem("flashlight", 2, 1), BentoItem("hotspot", 2, 1),
+                    BentoItem(BentoItem.ID_RINGER, 4, 1),
+                    BentoItem("airplane", 1, 1), BentoItem("rotation", 1, 1), BentoItem("dnd", 1, 1), BentoItem("dark", 1, 1),
+                    BentoItem(BentoItem.ID_MEDIA, 4, 2)
+                ),
+                qqsLayoutJson = layoutJson(
+                    BentoItem(BentoItem.ID_BRIGHTNESS, 4, 1),
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1)
+                )
             ),
             "HyperOS" to QsConfig(
+                columns = 4, qsRowsPerPage = 6,
                 panelTranslucentMode = true, transparencyIntensity = 62, panelTintAlpha = 36,
                 outerPaddingH = 18, gapH = 14, gapV = 14,
                 headerBtnSize = 36, headerBtnRadius = 14,
-                mediaHeight = 178, mediaRadius = 24, mediaPadding = 16, mediaBgAlpha = 136,
-                pillHeight = 76, pillRadius = 22, pillBadgeSize = 46, pillIconSize = 23,
+                mediaStyle = 3, mediaHeight = 178, mediaRadius = 24, mediaPadding = 16, mediaBgAlpha = 136, mediaPlayBtnPos = 3,
+                pillHeight = 76, pillRadius = 22, pillBadgeSize = 46, pillIconSize = 23, pillShowSubtitle = true,
                 sliderStyle = 0, sliderWidthPercent = 88, sliderHeight = 186, sliderRadius = 22, sliderTrackAlpha = 132,
-                tileSquareLock = true, tileHeight = 74, tileWidthPercent = 96, tileRadius = 22, tileIconSize = 24, tileBgAlpha = 138,
+                tileSquareLock = true, tileHeight = 74, tileWidthPercent = 96, tileRadius = 22, tileIconSize = 24, tileBgAlpha = 138, tileShowLabel = false,
                 useMonetAccent = false, useAxionGlassTint = true, areaPressScale = true,
-                qqsTileHeight = 64
+                qqsTileHeight = 64,
+                qsLayoutJson = layoutJson(
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem(BentoItem.ID_MEDIA, 2, 2), BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2), BentoItem(BentoItem.ID_VOLUME, 1, 2),
+                    BentoItem("flashlight", 1, 1), BentoItem("airplane", 1, 1), BentoItem("rotation", 1, 1), BentoItem("dnd", 1, 1),
+                    BentoItem("hotspot", 1, 1), BentoItem("dark", 1, 1), BentoItem("location", 1, 1), BentoItem("battery", 1, 1),
+                    BentoItem("saver", 1, 1), BentoItem("cast", 1, 1), BentoItem("sync", 1, 1), BentoItem("screenrecord", 1, 1)
+                ),
+                qqsLayoutJson = layoutJson(
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem(BentoItem.ID_BRIGHTNESS, 4, 1)
+                )
             ),
             "OxygenOS" to QsConfig(
+                columns = 4, qsRowsPerPage = 6,
                 panelTranslucentMode = true, transparencyIntensity = 54, panelTintAlpha = 44,
                 outerPaddingH = 16, gapH = 12, gapV = 12,
                 headerBtnSize = 36, headerBtnRadius = 999,
-                mediaHeight = 168, mediaRadius = 24, mediaPadding = 16, mediaBgAlpha = 158,
-                pillHeight = 74, pillRadius = 999, pillBadgeSize = 46, pillIconSize = 22,
+                mediaStyle = 4, mediaHeight = 168, mediaRadius = 24, mediaPadding = 16, mediaBgAlpha = 158, mediaPlayBtnPos = 0,
+                pillHeight = 74, pillRadius = 999, pillBadgeSize = 46, pillIconSize = 22, pillShowSubtitle = true,
                 sliderStyle = 1, sliderWidthPercent = 84, sliderHeight = 174, sliderRadius = 24, sliderTrackAlpha = 152,
-                tileSquareLock = true, tileHeight = 72, tileWidthPercent = 96, tileRadius = 999, tileIconSize = 22, tileBgAlpha = 158,
+                tileSquareLock = true, tileHeight = 72, tileWidthPercent = 96, tileRadius = 999, tileIconSize = 22, tileBgAlpha = 158, tileShowLabel = true,
                 useMonetAccent = true, useAxionGlassTint = true, areaPressScale = true,
-                qqsTileHeight = 62
+                qqsTileHeight = 62,
+                qsLayoutJson = layoutJson(
+                    BentoItem(BentoItem.ID_MEDIA, 2, 2), BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem(BentoItem.ID_BRIGHTNESS, 4, 1),
+                    BentoItem(BentoItem.ID_VOLUME, 4, 1),
+                    BentoItem("flashlight", 1, 1), BentoItem("dnd", 1, 1), BentoItem("rotation", 1, 1), BentoItem("airplane", 1, 1),
+                    BentoItem("hotspot", 1, 1), BentoItem("dark", 1, 1), BentoItem("location", 1, 1), BentoItem("battery", 1, 1)
+                ),
+                qqsLayoutJson = layoutJson(
+                    BentoItem(BentoItem.ID_MEDIA, 2, 2), BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1)
+                )
             ),
             "iOS Control" to QsConfig(
+                columns = 4, qsRowsPerPage = 6,
                 panelTranslucentMode = true, transparencyIntensity = 76, panelTintAlpha = 22,
                 outerPaddingH = 18, gapH = 12, gapV = 12,
                 headerBtnSize = 34, headerBtnRadius = 12,
-                mediaHeight = 172, mediaRadius = 26, mediaPadding = 14, mediaBgAlpha = 118,
-                pillHeight = 72, pillRadius = 24, pillBadgeSize = 42, pillIconSize = 21,
+                mediaStyle = 3, mediaHeight = 172, mediaRadius = 26, mediaPadding = 14, mediaBgAlpha = 118, mediaPlayBtnPos = 4,
+                pillHeight = 72, pillRadius = 24, pillBadgeSize = 42, pillIconSize = 21, pillShowSubtitle = false,
                 sliderStyle = 0, sliderWidthPercent = 88, sliderHeight = 178, sliderRadius = 24, sliderTrackAlpha = 118,
-                tileSquareLock = true, tileHeight = 70, tileWidthPercent = 95, tileRadius = 22, tileIconSize = 22, tileBgAlpha = 120,
+                tileSquareLock = true, tileHeight = 70, tileWidthPercent = 95, tileRadius = 22, tileIconSize = 22, tileBgAlpha = 120, tileShowLabel = false,
                 useMonetAccent = false, useAxionGlassTint = true, areaPressScale = true,
-                qqsTileHeight = 58
+                qqsTileHeight = 58,
+                qsLayoutJson = layoutJson(
+                    BentoItem("wifi", 2, 1), BentoItem(BentoItem.ID_MEDIA, 2, 2), BentoItem("bt", 2, 1),
+                    BentoItem("rotation", 1, 1), BentoItem("dnd", 1, 1), BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2), BentoItem(BentoItem.ID_VOLUME, 1, 2),
+                    BentoItem("flashlight", 1, 1), BentoItem("alarm", 1, 1),
+                    BentoItem("dark", 1, 1), BentoItem("battery", 1, 1), BentoItem("screenrecord", 1, 1), BentoItem("airplane", 1, 1),
+                    BentoItem(BentoItem.ID_RINGER, 4, 1)
+                ),
+                qqsLayoutJson = layoutJson(
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem("flashlight", 1, 1), BentoItem("rotation", 1, 1), BentoItem("dnd", 1, 1), BentoItem("airplane", 1, 1)
+                )
             ),
             "Bento Classic" to QsConfig(),
             "Frosted Light" to QsConfig(
@@ -577,6 +665,12 @@ data class QsConfig(
                 useAxionGlassTint = false, tileBgAlpha = 215, mediaBgAlpha = 220, sliderTrackAlpha = 225
             )
         )
+
+        fun isReservedPresetName(name: String): Boolean {
+            val clean = name.trim().lowercase(java.util.Locale.US)
+            if (clean.isEmpty()) return false
+            return clean == "custom" || presets.any { it.first.lowercase(java.util.Locale.US) == clean }
+        }
     }
 }
 

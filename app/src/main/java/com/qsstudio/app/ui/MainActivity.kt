@@ -71,6 +71,7 @@ class MainActivity : Activity() {
     private var activeTab = 0 // 0=Home, 1=Style, 2=System
     private var savedScrollY = 0
     private var surfaceStyle = SurfaceStyle.TONAL
+    private var activePresetName: String = "Bento Classic"
     private var previewExpanded = true
     private var previewQqs = false
     private var previewLandscape = false
@@ -94,6 +95,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         config = ConfigStore.loadConfig(this)
         surfaceStyle = SurfaceStyle.fromIndex(appPrefs.getInt("app_surface_style", SurfaceStyle.TONAL.index))
+        activePresetName = appPrefs.getString("active_preset_name", "Bento Classic").orEmpty().ifBlank { "Custom" }
         syncConfigIfAppUpdated()
         AppUpdater.cleanupStaleApk(this)
         buildShell()
@@ -151,13 +153,22 @@ class MainActivity : Activity() {
         buildShell()
     }
 
+    private fun setActivePreset(name: String) {
+        activePresetName = name
+        appPrefs.edit().putString("active_preset_name", name).apply()
+    }
+
     private fun applyConfig(
         newCfg: QsConfig,
         immediateSave: Boolean = false,
         rebuildThemeIfChanged: Boolean = false,
-        rerenderTab: Boolean = false
+        rerenderTab: Boolean = false,
+        fromPreset: Boolean = false
     ) {
         val oldDark = lastIsDark
+        if (!fromPreset && activePresetName != "Custom" && newCfg != config) {
+            setActivePreset("Custom")
+        }
         config = newCfg
         livePreview?.config = newCfg
         refreshStatusLine()
@@ -556,7 +567,7 @@ class MainActivity : Activity() {
         }
 
         // Presets directly on canvas (no card-inside-card!)
-        addSectionHeader("Presets", t, topDp = 22)
+        addSectionHeader("Presets · $activePresetName", t, topDp = 22)
         val pScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
@@ -564,11 +575,7 @@ class MainActivity : Activity() {
         }
         val pRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         QsConfig.presets.forEachIndexed { idx, (name, presetCfg) ->
-            val sel = config.sliderStyle == presetCfg.sliderStyle &&
-                config.panelTranslucentMode == presetCfg.panelTranslucentMode &&
-                config.transparencyIntensity == presetCfg.transparencyIntensity &&
-                config.themeMode == presetCfg.themeMode &&
-                config.gapH == presetCfg.gapH
+            val sel = activePresetName == name
             val bg = if (sel) t.accentContainer else t.bgCard
             val fg = if (sel) t.onAccentContainer else t.textPrimary
             val outline = if (!sel && surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0
@@ -592,50 +599,18 @@ class MainActivity : Activity() {
                     maxLines = 1
                 })
                 setOnClickListener {
+                    setActivePreset(name)
                     applyConfig(
                         presetCfg.copy(
                             enabled = config.enabled,
                             crashGuardEnabled = config.crashGuardEnabled,
                             microLogEnabled = config.microLogEnabled,
-                            forceBypass = config.forceBypass,
-                            tileOrder = config.tileOrder,
-                            showBentoQqs = config.showBentoQqs,
-                            qqsTopPadding = config.qqsTopPadding,
-                            qqsBottomGap = config.qqsBottomGap,
-                            qqsShowIconRow = config.qqsShowIconRow,
-                            qqsCollapseEmptySpace = config.qqsCollapseEmptySpace,
-                            autoClearHeader = config.autoClearHeader,
-                            extraTopOffset = config.extraTopOffset,
-                            outerPaddingTop = config.outerPaddingTop,
-                            outerPaddingBottom = config.outerPaddingBottom,
-                            mediaStyle = config.mediaStyle,
-                            mediaArtDim = config.mediaArtDim,
-                            mediaShowSeekBar = config.mediaShowSeekBar,
-                            mediaTrimLetterbox = config.mediaTrimLetterbox,
-                            mediaPopupOnLongPress = config.mediaPopupOnLongPress,
-                            mediaPlayBtnIconSize = config.mediaPlayBtnIconSize,
-                            mediaPlayBtnWidth = config.mediaPlayBtnWidth,
-                            mediaPlayBtnHeight = config.mediaPlayBtnHeight,
-                            mediaPlayBtnRadius = config.mediaPlayBtnRadius,
-                            mediaPlayBtnBorderWidth = config.mediaPlayBtnBorderWidth,
-                            mediaPlayBtnBorderAlpha = config.mediaPlayBtnBorderAlpha,
-                            mediaPlayBtnBorderColor = config.mediaPlayBtnBorderColor,
-                            mediaPlayBtnPos = config.mediaPlayBtnPos,
-                            mediaPlayBtnOffsetX = config.mediaPlayBtnOffsetX,
-                            mediaPlayBtnOffsetY = config.mediaPlayBtnOffsetY,
-                            qsRowsPerPage = config.qsRowsPerPage,
-                            qsHorizontalPaging = config.qsHorizontalPaging,
-                            accidentalTouchGuard = config.accidentalTouchGuard,
-                            landscapeSplitShade = config.landscapeSplitShade,
-                            customTorchDialog = config.customTorchDialog,
-                            torchIntensityPercent = config.torchIntensityPercent,
-                            sliderHaptics = config.sliderHaptics,
-                            qsLayoutJson = config.qsLayoutJson,
-                            qqsLayoutJson = config.qqsLayoutJson
+                            forceBypass = config.forceBypass
                         ),
                         immediateSave = true,
                         rebuildThemeIfChanged = true,
-                        rerenderTab = true
+                        rerenderTab = true,
+                        fromPreset = true
                     )
                     toast("Applied $name")
                 }
@@ -720,6 +695,10 @@ class MainActivity : Activity() {
                         toast("Enter a preset name")
                         return@setPositiveButton
                     }
+                    if (QsConfig.isReservedPresetName(name)) {
+                        toast("\"$name\" is a built-in preset name — pick a custom name")
+                        return@setPositiveButton
+                    }
                     PresetStore.save(
                         this,
                         name = name,
@@ -727,6 +706,7 @@ class MainActivity : Activity() {
                         description = descEt.text?.toString().orEmpty(),
                         config = config
                     )
+                    setActivePreset(name)
                     renderActiveTab()
                     toast("Saved \"$name\"")
                 }
@@ -758,9 +738,50 @@ class MainActivity : Activity() {
                         toast("Invalid preset JSON")
                         return@setPositiveButton
                     }
-                    PresetStore.addImported(this, parsed)
+                    val safePreset = if (QsConfig.isReservedPresetName(parsed.name)) {
+                        parsed.copy(name = "${parsed.name} Custom")
+                    } else parsed
+                    PresetStore.addImported(this, safePreset)
                     renderActiveTab()
-                    toast("Imported \"${parsed.name}\"")
+                    toast("Imported \"${safePreset.name}\"")
+                }
+                .setNegativeButton("Cancel", null),
+            t
+        )
+    }
+
+    private fun showRenamePresetDialog(preset: CustomPreset) {
+        val t = tokens()
+        val input = EditText(this).apply {
+            setText(preset.name)
+            setTextColor(t.textPrimary)
+            setHintTextColor(t.textTertiary)
+            setSingleLine(true)
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), 0)
+            addView(input)
+        }
+        styleAndShow(
+            AlertDialog.Builder(this)
+                .setTitle("Rename preset")
+                .setView(wrap)
+                .setPositiveButton("Save") { _, _ ->
+                    val next = input.text?.toString()?.trim().orEmpty()
+                    if (next.isEmpty()) {
+                        toast("Enter a preset name")
+                        return@setPositiveButton
+                    }
+                    if (QsConfig.isReservedPresetName(next)) {
+                        toast("\"$next\" is a built-in preset name — pick another")
+                        return@setPositiveButton
+                    }
+                    if (PresetStore.rename(this, preset.id, next)) {
+                        if (activePresetName == preset.name) setActivePreset(next)
+                        renderActiveTab()
+                        toast("Renamed to \"$next\"")
+                    }
                 }
                 .setNegativeButton("Cancel", null),
             t
@@ -794,7 +815,7 @@ class MainActivity : Activity() {
                         if (isEmpty()) append("Custom preset · Tap for options")
                     }
                     actionItem(preset.name, meta, null) {
-                        val options = arrayOf("Apply", "Copy JSON", "Share preset", "Delete")
+                        val options = arrayOf("Apply", "Rename", "Copy JSON", "Share preset", "Delete")
                         styleAndShow(
                             AlertDialog.Builder(this@MainActivity)
                                 .setTitle(preset.name)
@@ -803,6 +824,7 @@ class MainActivity : Activity() {
                                         0 -> {
                                             val cfg = preset.toConfigOrNull()
                                             if (cfg != null) {
+                                                setActivePreset(preset.name)
                                                 applyConfig(
                                                     cfg.copy(
                                                         enabled = config.enabled,
@@ -812,19 +834,22 @@ class MainActivity : Activity() {
                                                     ),
                                                     immediateSave = true,
                                                     rebuildThemeIfChanged = true,
-                                                    rerenderTab = true
+                                                    rerenderTab = true,
+                                                    fromPreset = true
                                                 )
                                                 toast("Applied \"${preset.name}\"")
                                             }
                                         }
-                                        1 -> {
+                                        1 -> showRenamePresetDialog(preset)
+                                        2 -> {
                                             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                             cm.setPrimaryClip(ClipData.newPlainText("QS Studio Preset", preset.toShareJson()))
                                             toast("Copied \"${preset.name}\" JSON")
                                         }
-                                        2 -> shareText("QS Studio preset: ${preset.name}", preset.toShareJson())
-                                        3 -> {
+                                        3 -> shareText("QS Studio preset: ${preset.name}", preset.toShareJson())
+                                        4 -> {
                                             PresetStore.delete(this@MainActivity, preset.id)
+                                            if (activePresetName == preset.name) setActivePreset("Custom")
                                             renderActiveTab()
                                             toast("Deleted \"${preset.name}\"")
                                         }

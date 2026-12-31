@@ -142,6 +142,16 @@ object PresetStore {
         return preset
     }
 
+    fun rename(context: Context, id: String, newName: String): Boolean {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return false
+        val current = loadAll(context)
+        if (current.none { it.id == id }) return false
+        val next = current.map { if (it.id == id) it.copy(name = clean) else it }
+        persist(context, next)
+        return true
+    }
+
     fun delete(context: Context, id: String) {
         val next = loadAll(context).filterNot { it.id == id }
         persist(context, next)
