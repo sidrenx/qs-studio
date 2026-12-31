@@ -11,9 +11,10 @@ object OplusHookCompat {
 
     private val candidateClasses = listOf(
         "panelContainer" to "com.oplus.systemui.qs.OplusQSContainerImpl",
+        "panelContainerOs" to "com.oplusos.systemui.qs.OplusQSContainerImpl",
         "slider" to "com.oplus.systemui.qs.widget.OplusQsToggleSliderLayout",
         "pressAnim" to "com.oplus.systemui.qs.base.tile.PressFeedbackHelper",
-        "tileBg" to "com.oplus.systemui.qs.base.tile.QsViewBackgroundProxy",
+        "tileBg" to "com.oplus.systemui.qs.base.widget.QsViewBackgroundProxy",
         "colorOs17Mix" to "com.oplus.systemui.qs.base.tile.MixColorTileDrawable"
     )
 
