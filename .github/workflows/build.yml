@@ -61,21 +61,65 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
-      - name: Attach Release APK on GitHub Release
+      - name: Check Version Tag for Auto-Release
+        id: ver
+        if: github.event_name == 'push'
+        run: |
+          VERSION_NAME=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)
+          VERSION_CODE=$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n1)
+          TAG="v${VERSION_NAME#v}"
+          echo "Detected versionName=$VERSION_NAME versionCode=$VERSION_CODE tag=$TAG"
+          if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists — skipping auto-release (artifact build only)."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            COMMIT_MSG=$(git log -1 --pretty=%s)
+            SHORT_SHA=$(git rev-parse --short HEAD)
+            {
+              echo "should_release=true"
+              echo "tag_name=$TAG"
+              echo "release_name=$TAG — $COMMIT_MSG"
+              echo "version_code=$VERSION_CODE"
+              echo "short_sha=$SHORT_SHA"
+              echo "commit_msg<<EOF"
+              echo "$COMMIT_MSG"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            echo "New tag $TAG detected — will auto-release and mirror."
+          fi
+
+      - name: Attach Release APK on GitHub Release (Manual Release)
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
           files: app/build/outputs/apk/release/*.apk
 
+      - name: Auto-Create GitHub Release on Version Bump
+        if: github.event_name == 'push' && steps.ver.outputs.should_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.ver.outputs.release_name }}
+          body: |
+            Auto-released from `main` (`${{ steps.ver.outputs.short_sha }}`, `versionCode = ${{ steps.ver.outputs.version_code }}`).
+
+            ${{ steps.ver.outputs.commit_msg }}
+          files: app/build/outputs/apk/release/*.apk
+
       - name: Mirror APK to Public Releases Repo (if RELEASES_REPO_TOKEN is set)
-        if: github.event_name == 'release' && env.RELEASES_REPO_TOKEN != ''
+        if: (github.event_name == 'release' || (github.event_name == 'push' && steps.ver.outputs.should_release == 'true')) && env.RELEASES_REPO_TOKEN != ''
         env:
           RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         uses: softprops/action-gh-release@v2
         with:
           repository: sidrenx/qs-studio-releases
           token: ${{ secrets.RELEASES_REPO_TOKEN }}
-          tag_name: ${{ github.event.release.tag_name }}
-          name: ${{ github.event.release.name }}
-          body: ${{ github.event.release.body }}
+          tag_name: ${{ github.event_name == 'release' && github.event.release.tag_name || steps.ver.outputs.tag_name }}
+          name: ${{ github.event_name == 'release' && github.event.release.name || steps.ver.outputs.release_name }}
+          body: ${{ github.event_name == 'release' && github.event.release.body || format('Auto-released from main ({0}, versionCode = {1}).', steps.ver.outputs.short_sha, steps.ver.outputs.version_code) }}
           files: app/build/outputs/apk/release/*.apk
