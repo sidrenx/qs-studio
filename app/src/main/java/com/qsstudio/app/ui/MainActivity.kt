@@ -1140,6 +1140,16 @@ class MainActivity : Activity() {
             switchItem("Auto-check every 6 hours", "Check GitHub Releases when opening app", AppUpdater.isAutoCheckEnabled(this@MainActivity)) {
                 AppUpdater.setAutoCheckEnabled(this@MainActivity, it)
             }
+            val betaOn = AppUpdater.isBetaChannelEnabled(this@MainActivity)
+            switchItem(
+                "Beta testing updates",
+                if (betaOn) "Showing latest beta & OxygenOS test APKs" else "Showing stable releases only",
+                betaOn
+            ) { enabled ->
+                AppUpdater.setBetaChannelEnabled(this@MainActivity, enabled)
+                renderActiveTab()
+                toast(if (enabled) "Beta channel enabled — check for updates" else "Switched to stable channel")
+            }
             actionItem("GitHub token", if (tokenSet) "Configured locally" else "Optional, only for private repos", null) {
                 showPrivateRepoTokenDialog()
             }
