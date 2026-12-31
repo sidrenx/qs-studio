@@ -276,7 +276,7 @@ data class QsConfig(
         const val KEY_CONFIG_JSON = "config_json"
         const val ACTION_CONFIG_UPDATED = "com.qsstudio.app.ACTION_CONFIG_UPDATED"
         const val ACTION_RESET_SAFE_MODE = "com.qsstudio.app.ACTION_RESET_SAFE_MODE"
-        const val PROVIDER_AUTHORITY = "${com.qsstudio.app.BuildConfig.APPLICATION_ID}.config"
+        const val PROVIDER_AUTHORITY = "com.qsstudio.app.config"
 
         fun fromJson(raw: String?): QsConfig = fromJsonOrNull(raw) ?: QsConfig()
 

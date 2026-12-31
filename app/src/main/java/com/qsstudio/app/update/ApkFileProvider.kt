@@ -18,7 +18,7 @@ import java.io.FileNotFoundException
 class ApkFileProvider : ContentProvider() {
 
     companion object {
-        const val AUTHORITY = "${com.qsstudio.app.BuildConfig.APPLICATION_ID}.updateprovider"
+        const val AUTHORITY = "com.qsstudio.app.updateprovider"
         private const val APK_PATH_SEGMENT = "update/app-release.apk"
         private const val MIME_APK = "application/vnd.android.package-archive"
 

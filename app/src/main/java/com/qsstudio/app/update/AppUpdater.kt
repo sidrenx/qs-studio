@@ -77,16 +77,6 @@ object AppUpdater {
         prefs(context).edit().putBoolean(KEY_AUTO_CHECK, enabled).apply()
     }
 
-    fun isBetaChannelEnabled(context: Context): Boolean {
-        val def = BuildConfig.VERSION_NAME.contains("beta", ignoreCase = true) ||
-            BuildConfig.VERSION_NAME.contains("oxy", ignoreCase = true)
-        return prefs(context).getBoolean("beta_channel", def)
-    }
-
-    fun setBetaChannelEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean("beta_channel", enabled).remove(KEY_SKIPPED_TAG).apply()
-    }
-
     fun getToken(context: Context): String =
         prefs(context).getString(KEY_GITHUB_TOKEN, "")?.trim().orEmpty()
 
@@ -131,132 +121,6 @@ object AppUpdater {
         }
     }
 
-    /**
-     * Always fetches the latest release's app-beta.apk (com.qsstudio.beta)
-     * even when the main stable app is already on the same version number.
-     */
-    fun checkLatestBetaApk(
-        context: Context,
-        onResult: (CheckResult) -> Unit
-    ) {
-        val appCtx = context.applicationContext
-        val token = getToken(appCtx)
-        thread(name = "QsStudioBetaLookup", isDaemon = true) {
-            val result = performBetaApkLookup(token)
-            mainHandler.post { onResult(result) }
-        }
-    }
-
-    private fun performBetaApkLookup(token: String): CheckResult {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(RELEASES_API_URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 12_000
-                useCaches = false
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "QsStudio/${BuildConfig.VERSION_NAME}")
-                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                if (token.isNotEmpty()) {
-                    setRequestProperty("Authorization", "Bearer $token")
-                }
-            }
-            val code = conn.responseCode
-            if (code == 403 && token.isEmpty()) {
-                val fb = performWebLatestBetaFallback()
-                if (fb != null) return fb
-            }
-            if (code == 401 || code == 403 || code == 404) {
-                return CheckResult.AuthRequired(code, token.isNotEmpty())
-            }
-            if (code !in 200..299) {
-                return CheckResult.Error("GitHub returned HTTP $code")
-            }
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val arr = JSONArray(body)
-            var best: UpdateInfo? = null
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                if (obj.optBoolean("draft", false)) continue
-                val tag = obj.optString("tag_name", "").trim()
-                if (tag.isEmpty()) continue
-                val assets = obj.optJSONArray("assets") ?: continue
-                var betaAsset: org.json.JSONObject? = null
-                for (j in 0 until assets.length()) {
-                    val a = assets.optJSONObject(j) ?: continue
-                    if (a.optString("name", "").equals("app-beta.apk", ignoreCase = true)) {
-                        betaAsset = a
-                        break
-                    }
-                }
-                if (betaAsset == null) continue
-                val digestRaw = betaAsset.optString("digest", "")
-                val sha256 = if (digestRaw.startsWith("sha256:", ignoreCase = true)) {
-                    digestRaw.substringAfter(':').trim().lowercase().takeIf { it.length == 64 }
-                } else null
-                val candidate = UpdateInfo(
-                    tagName = tag,
-                    versionName = normalizeVersion(tag),
-                    title = "QS Studio Beta ($tag)",
-                    notes = obj.optString("body", "").trim(),
-                    htmlUrl = obj.optString("html_url", RELEASES_PAGE_URL).ifBlank { RELEASES_PAGE_URL },
-                    assetName = "app-beta.apk",
-                    browserDownloadUrl = betaAsset.optString("browser_download_url", ""),
-                    apiAssetUrl = betaAsset.optString("url", ""),
-                    sizeBytes = betaAsset.optLong("size", -1L),
-                    sha256Hex = sha256
-                )
-                if (best == null || compareVersions(candidate.versionName, best.versionName) > 0) {
-                    best = candidate
-                }
-            }
-            if (best != null) CheckResult.UpdateAvailable(best)
-            else CheckResult.Error("No app-beta.apk found in recent releases")
-        } catch (t: Throwable) {
-            CheckResult.Error(t.message ?: t.javaClass.simpleName)
-        } finally {
-            runCatching { conn?.disconnect() }
-        }
-    }
-
-    private fun performWebLatestBetaFallback(): CheckResult? {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL("$RELEASES_PAGE_URL/latest").openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                requestMethod = "HEAD"
-                connectTimeout = 8_000
-                readTimeout = 8_000
-                useCaches = false
-                setRequestProperty("User-Agent", "QsStudio/${BuildConfig.VERSION_NAME}")
-            }
-            val code = conn.responseCode
-            val loc = conn.getHeaderField("Location").orEmpty()
-            if (code !in 300..399 || !loc.contains("/releases/tag/")) return null
-            val tag = loc.substringAfter("/releases/tag/").substringBefore('?').substringBefore('/').trim()
-            if (tag.isEmpty()) return null
-            CheckResult.UpdateAvailable(
-                UpdateInfo(
-                    tagName = tag,
-                    versionName = normalizeVersion(tag),
-                    title = "QS Studio Beta ($tag)",
-                    notes = "Side-by-side beta APK (com.qsstudio.beta) found via GitHub Releases fallback.",
-                    htmlUrl = "$RELEASES_PAGE_URL/tag/$tag",
-                    assetName = "app-beta.apk",
-                    browserDownloadUrl = "$RELEASES_PAGE_URL/download/$tag/app-beta.apk",
-                    apiAssetUrl = "",
-                    sizeBytes = -1L,
-                    sha256Hex = null
-                )
-            )
-        } catch (_: Throwable) {
-            null
-        } finally {
-            runCatching { conn?.disconnect() }
-        }
-    }
-
     private fun performCheck(context: Context, token: String, isManual: Boolean): CheckResult {
         var conn: HttpURLConnection? = null
         return try {
@@ -287,14 +151,10 @@ object AppUpdater {
             prefs(context).edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply()
 
             val arr = JSONArray(body)
-            val betaEnabled = isBetaChannelEnabled(context)
-            val wantedAsset = if (betaEnabled) "app-beta.apk" else "app-release.apk"
-            var bestStable: UpdateInfo? = null
-            var bestAny: UpdateInfo? = null
+            var best: UpdateInfo? = null
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 if (obj.optBoolean("draft", false)) continue
-                val isPrerelease = obj.optBoolean("prerelease", false)
                 val tag = obj.optString("tag_name", "").trim()
                 if (tag.isEmpty()) continue
                 val assets = obj.optJSONArray("assets") ?: continue
@@ -302,13 +162,11 @@ object AppUpdater {
                 for (j in 0 until assets.length()) {
                     val a = assets.optJSONObject(j) ?: continue
                     val name = a.optString("name", "")
-                    if (name.equals(wantedAsset, ignoreCase = true)) {
+                    if (name.equals("app-release.apk", ignoreCase = true)) {
                         apkAsset = a
                         break
                     }
-                    if (apkAsset == null && name.equals("app-release.apk", ignoreCase = true)) {
-                        apkAsset = a
-                    } else if (apkAsset == null && name.endsWith(".apk", ignoreCase = true)) {
+                    if (apkAsset == null && name.endsWith(".apk", ignoreCase = true)) {
                         apkAsset = a
                     }
                 }
@@ -329,21 +187,15 @@ object AppUpdater {
                     sizeBytes = apkAsset.optLong("size", -1L),
                     sha256Hex = sha256
                 )
-                if (bestAny == null || compareVersions(candidate.versionName, bestAny.versionName) > 0) {
-                    bestAny = candidate
-                }
-                if (!isPrerelease && (bestStable == null || compareVersions(candidate.versionName, bestStable.versionName) > 0)) {
-                    bestStable = candidate
+                if (best == null || compareVersions(candidate.versionName, best.versionName) > 0) {
+                    best = candidate
                 }
             }
 
-            val best = if (betaEnabled) bestAny else (bestStable ?: bestAny)
             if (best == null) {
                 return CheckResult.UpToDate(BuildConfig.VERSION_NAME, null)
             }
-            val current = normalizeVersion(BuildConfig.VERSION_NAME).let {
-                if (BuildConfig.IS_BETA) it.removeSuffix("-beta") else it
-            }
+            val current = normalizeVersion(BuildConfig.VERSION_NAME)
             val newer = compareVersions(best.versionName, current) > 0
             if (newer) {
                 if (!isManual && getSkippedTag(context) == best.tagName) {
@@ -382,22 +234,19 @@ object AppUpdater {
             val tag = loc.substringAfter("/releases/tag/").substringBefore('?').substringBefore('/').trim()
             if (tag.isEmpty()) return null
             prefs(context).edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply()
-            val assetName = if (isBetaChannelEnabled(context)) "app-beta.apk" else "app-release.apk"
             val candidate = UpdateInfo(
                 tagName = tag,
                 versionName = normalizeVersion(tag),
                 title = tag,
                 notes = "Found via GitHub Releases fallback (API rate limit bypassed).",
                 htmlUrl = "$RELEASES_PAGE_URL/tag/$tag",
-                assetName = assetName,
-                browserDownloadUrl = "$RELEASES_PAGE_URL/download/$tag/$assetName",
+                assetName = "app-release.apk",
+                browserDownloadUrl = "$RELEASES_PAGE_URL/download/$tag/app-release.apk",
                 apiAssetUrl = "",
                 sizeBytes = -1L,
                 sha256Hex = null
             )
-            val current = normalizeVersion(BuildConfig.VERSION_NAME).let {
-                if (BuildConfig.IS_BETA) it.removeSuffix("-beta") else it
-            }
+            val current = normalizeVersion(BuildConfig.VERSION_NAME)
             val newer = compareVersions(candidate.versionName, current) > 0
             if (newer) {
                 if (!isManual && getSkippedTag(context) == candidate.tagName) {
