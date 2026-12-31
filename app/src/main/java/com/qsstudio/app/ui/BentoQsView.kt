@@ -1112,7 +1112,7 @@ class BentoQsView(
                 idx += 4
             }
             gridScroll.addView(gridCol)
-            val maxTrayH = dp(164)
+            val maxTrayH = dp(124)
             sheetCard.addView(gridScroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, maxTrayH))
         }
         editAddTray.addView(sheetCard, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -2004,7 +2004,7 @@ class BentoQsView(
             val pages = BentoGridPacker.packPaged(rawLayout, cols, rowsPerPage)
             val showDots = pages.size > 1
             val dotsH = if (showDots) dp(if (isSplitLand) 18 else 24) else dp(6)
-            val editExtraH = if (isEditing) dp(116) + editBoxPad * 2 else 0
+            val editExtraH = if (isEditing) dp(188) + editBoxPad * 2 else 0
             val botReserve = if (isEditing) dp(6) else if (isSplitLand) dp(20) else safeBot
             val screenH = if (height > dp(320)) height else resources.displayMetrics.heightPixels
             val cardBotExtra = if (isSplitLand) dp(2) else 0
