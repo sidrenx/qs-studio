@@ -131,6 +131,132 @@ object AppUpdater {
         }
     }
 
+    /**
+     * Always fetches the latest release's app-beta.apk (com.qsstudio.beta)
+     * even when the main stable app is already on the same version number.
+     */
+    fun checkLatestBetaApk(
+        context: Context,
+        onResult: (CheckResult) -> Unit
+    ) {
+        val appCtx = context.applicationContext
+        val token = getToken(appCtx)
+        thread(name = "QsStudioBetaLookup", isDaemon = true) {
+            val result = performBetaApkLookup(token)
+            mainHandler.post { onResult(result) }
+        }
+    }
+
+    private fun performBetaApkLookup(token: String): CheckResult {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(RELEASES_API_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 12_000
+                useCaches = false
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "QsStudio/${BuildConfig.VERSION_NAME}")
+                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                if (token.isNotEmpty()) {
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+            }
+            val code = conn.responseCode
+            if (code == 403 && token.isEmpty()) {
+                val fb = performWebLatestBetaFallback()
+                if (fb != null) return fb
+            }
+            if (code == 401 || code == 403 || code == 404) {
+                return CheckResult.AuthRequired(code, token.isNotEmpty())
+            }
+            if (code !in 200..299) {
+                return CheckResult.Error("GitHub returned HTTP $code")
+            }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val arr = JSONArray(body)
+            var best: UpdateInfo? = null
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optBoolean("draft", false)) continue
+                val tag = obj.optString("tag_name", "").trim()
+                if (tag.isEmpty()) continue
+                val assets = obj.optJSONArray("assets") ?: continue
+                var betaAsset: org.json.JSONObject? = null
+                for (j in 0 until assets.length()) {
+                    val a = assets.optJSONObject(j) ?: continue
+                    if (a.optString("name", "").equals("app-beta.apk", ignoreCase = true)) {
+                        betaAsset = a
+                        break
+                    }
+                }
+                if (betaAsset == null) continue
+                val digestRaw = betaAsset.optString("digest", "")
+                val sha256 = if (digestRaw.startsWith("sha256:", ignoreCase = true)) {
+                    digestRaw.substringAfter(':').trim().lowercase().takeIf { it.length == 64 }
+                } else null
+                val candidate = UpdateInfo(
+                    tagName = tag,
+                    versionName = normalizeVersion(tag),
+                    title = "QS Studio Beta ($tag)",
+                    notes = obj.optString("body", "").trim(),
+                    htmlUrl = obj.optString("html_url", RELEASES_PAGE_URL).ifBlank { RELEASES_PAGE_URL },
+                    assetName = "app-beta.apk",
+                    browserDownloadUrl = betaAsset.optString("browser_download_url", ""),
+                    apiAssetUrl = betaAsset.optString("url", ""),
+                    sizeBytes = betaAsset.optLong("size", -1L),
+                    sha256Hex = sha256
+                )
+                if (best == null || compareVersions(candidate.versionName, best.versionName) > 0) {
+                    best = candidate
+                }
+            }
+            if (best != null) CheckResult.UpdateAvailable(best)
+            else CheckResult.Error("No app-beta.apk found in recent releases")
+        } catch (t: Throwable) {
+            CheckResult.Error(t.message ?: t.javaClass.simpleName)
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun performWebLatestBetaFallback(): CheckResult? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("$RELEASES_PAGE_URL/latest").openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "HEAD"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                useCaches = false
+                setRequestProperty("User-Agent", "QsStudio/${BuildConfig.VERSION_NAME}")
+            }
+            val code = conn.responseCode
+            val loc = conn.getHeaderField("Location").orEmpty()
+            if (code !in 300..399 || !loc.contains("/releases/tag/")) return null
+            val tag = loc.substringAfter("/releases/tag/").substringBefore('?').substringBefore('/').trim()
+            if (tag.isEmpty()) return null
+            CheckResult.UpdateAvailable(
+                UpdateInfo(
+                    tagName = tag,
+                    versionName = normalizeVersion(tag),
+                    title = "QS Studio Beta ($tag)",
+                    notes = "Side-by-side beta APK (com.qsstudio.beta) found via GitHub Releases fallback.",
+                    htmlUrl = "$RELEASES_PAGE_URL/tag/$tag",
+                    assetName = "app-beta.apk",
+                    browserDownloadUrl = "$RELEASES_PAGE_URL/download/$tag/app-beta.apk",
+                    apiAssetUrl = "",
+                    sizeBytes = -1L,
+                    sha256Hex = null
+                )
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
     private fun performCheck(context: Context, token: String, isManual: Boolean): CheckResult {
         var conn: HttpURLConnection? = null
         return try {

@@ -1150,6 +1150,16 @@ class MainActivity : Activity() {
                 renderActiveTab()
                 toast(if (enabled) "Beta channel enabled — check for updates" else "Switched to stable channel")
             }
+            if (!BuildConfig.IS_BETA) {
+                actionItem(
+                    "Download Beta APK",
+                    "Install QS Studio Beta (com.qsstudio.beta) side by side",
+                    null,
+                    titleColor = t.accent
+                ) {
+                    runBetaApkLookup()
+                }
+            }
             actionItem("GitHub token", if (tokenSet) "Configured locally" else "Optional, only for private repos", null) {
                 showPrivateRepoTokenDialog()
             }
@@ -2152,6 +2162,19 @@ class MainActivity : Activity() {
             )
         }.onFailure {
             toast("Unable to open Torch dialog: ${it.message}")
+        }
+    }
+
+    private fun runBetaApkLookup() {
+        toast("Checking latest Beta APK...")
+        AppUpdater.checkLatestBetaApk(this) { result ->
+            if (isFinishing || isDestroyed) return@checkLatestBetaApk
+            when (result) {
+                is AppUpdater.CheckResult.UpdateAvailable -> showUpdateDialog(result.info)
+                is AppUpdater.CheckResult.UpToDate -> toast("No beta APK found")
+                is AppUpdater.CheckResult.AuthRequired -> toast("GitHub access error (HTTP ${result.httpCode})")
+                is AppUpdater.CheckResult.Error -> toast("Beta lookup failed: ${result.message}")
+            }
         }
     }
 
