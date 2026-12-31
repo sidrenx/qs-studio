@@ -857,7 +857,6 @@ class BentoQsView(
         outerColumn.addView(pager, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         outerColumn.addView(dotsRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         outerColumn.addView(scrollView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        outerColumn.addView(editAddTray, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(outerColumn, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         setOnApplyWindowInsetsListener { _, insets ->
             post { updateTopClearance() }
@@ -958,7 +957,7 @@ class BentoQsView(
         val pal = currentPalette()
         editAddTray.visibility = View.VISIBLE
         editAddTray.background = null
-        editAddTray.setPadding(padL, dp(10), padR, safeBot)
+        editAddTray.setPadding(0, dp(14), 0, safeBot)
 
         val list = activeEditList()
         val usedKeys = list.map { BentoItem.canonicalKey(it.id) }.toSet()
@@ -1028,9 +1027,6 @@ class BentoQsView(
         sheetCard.addView(trayHeader)
 
         if (addable.isNotEmpty()) {
-            val gridScroll = android.widget.ScrollView(context).apply {
-                isVerticalScrollBarEnabled = false
-            }
             val gridCol = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
             }
@@ -1099,11 +1095,6 @@ class BentoQsView(
                             val w = if (width > 0) width else resources.displayMetrics.widthPixels
                             if (w > 0) {
                                 rebuildLayoutSafe(w)
-                                if (usingPagedMode && pager.childCount > 0) {
-                                    pager.setCurrentPage(pager.childCount - 1, smooth = true)
-                                } else if (scrollView.visibility == View.VISIBLE) {
-                                    scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
-                                }
                             }
                         }
                     }
@@ -1112,9 +1103,7 @@ class BentoQsView(
                 gridCol.addView(row)
                 idx += 4
             }
-            gridScroll.addView(gridCol)
-            val maxTrayH = dp(124)
-            sheetCard.addView(gridScroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, maxTrayH))
+            sheetCard.addView(gridCol, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
         editAddTray.addView(sheetCard, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
@@ -1616,7 +1605,7 @@ class BentoQsView(
             if (filteredLayout.isNotEmpty()) filteredLayout else BentoItem.defaultFullLayout(availableSpecs)
         }
 
-        usingPagedMode = config.qsHorizontalPaging && !(isEditing && editTargetQqs)
+        usingPagedMode = config.qsHorizontalPaging && !isEditing
 
         fun buildGridPage(
             packed: com.qsstudio.app.config.PackedBentoGrid,
@@ -2122,6 +2111,8 @@ class BentoQsView(
                 rootColumn.clipChildren = false
                 rootColumn.clipToPadding = false
                 rootColumn.addView(borderedBox, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                (editAddTray.parent as? ViewGroup)?.removeView(editAddTray)
+                rootColumn.addView(editAddTray, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             } else {
                 rootColumn.clipChildren = true
                 rootColumn.clipToPadding = true
