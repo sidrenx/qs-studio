@@ -487,32 +487,36 @@ class MediaCardView(context: Context) : FrameLayout(context) {
 
                 val col = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(pad, dpI(12f), pad, dpI(9f))
+                    setPadding(pad, dpI(10f), pad, dpI(8f))
                 }
                 val topRow = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.TOP
+                    gravity = Gravity.CENTER_VERTICAL
                 }
-                val thumbSz = dpI(50f)
+                val thumbSz = dpI(46f)
                 thumbView.background = GradientDrawable().apply {
                     setColor(Color.argb(55, 255, 255, 255))
-                    cornerRadius = dp(12f)
+                    cornerRadius = dp(11f)
                 }
-                topRow.addView(thumbView, LinearLayout.LayoutParams(thumbSz, thumbSz))
-                topRow.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-                topRow.addView(outputBtn, LinearLayout.LayoutParams(outSz, outSz))
-                col.addView(topRow)
-                col.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
-
+                topRow.addView(thumbView, LinearLayout.LayoutParams(thumbSz, thumbSz).apply {
+                    marginEnd = dpI(10f)
+                })
                 titleView.setTextColor(primaryTextColor)
                 artistView.setTextColor(secondaryTextColor)
                 titleView.setShadowLayer(2f, 0f, 1f, Color.argb(80, 0, 0, 0))
                 artistView.setShadowLayer(2f, 0f, 1f, Color.argb(70, 0, 0, 0))
-                col.addView(titleView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-                col.addView(artistView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-                col.addView(seekRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dpI(3f)
+                val metaCol = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(titleView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                    addView(artistView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                }
+                topRow.addView(metaCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dpI(8f)
                 })
+                topRow.addView(outputBtn, LinearLayout.LayoutParams(outSz, outSz))
+                col.addView(topRow)
+                col.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
+                col.addView(seekRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
                 col.addView(controlsRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                     topMargin = dpI(2f)
                 })

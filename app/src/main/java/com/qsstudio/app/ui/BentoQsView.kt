@@ -993,88 +993,127 @@ class BentoQsView(
             }
         }
 
-        // PixelOS rounded bottom sheet card ("Connectivity" tray look)
+        // Pixel OS 17 style rounded bottom sheet card with 4-column circular Add Tiles grid
         val sheetCard = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(11), dp(14), dp(12))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             background = GradientDrawable().apply {
                 setColor(
-                    if (pal.isDark) QsConfig.applyAlpha(Color.parseColor("#182328"), 225)
-                    else QsConfig.applyAlpha(Color.WHITE, 232)
+                    if (pal.isDark) QsConfig.applyAlpha(Color.parseColor("#182328"), 230)
+                    else QsConfig.applyAlpha(Color.WHITE, 236)
                 )
-                cornerRadius = dpF(24)
+                cornerRadius = dpF(26)
             }
         }
 
         val trayHeader = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), 0, dp(2), dp(8))
+            setPadding(dp(4), 0, dp(4), dp(10))
         }
         trayHeader.addView(
             ImageView(context).apply {
                 setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.EDIT, pal.primaryText))
                 alpha = 0.85f
             },
-            LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(8) }
+            LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(8) }
         )
         trayHeader.addView(TextView(context).apply {
             text = if (addable.isEmpty()) "All tiles & widgets added" else "Add tiles (${addable.size})"
             setTextColor(pal.primaryText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         })
         sheetCard.addView(trayHeader)
 
         if (addable.isNotEmpty()) {
-            val trayScroll = android.widget.HorizontalScrollView(context).apply {
-                isHorizontalScrollBarEnabled = false
+            val gridScroll = android.widget.ScrollView(context).apply {
+                isVerticalScrollBarEnabled = false
             }
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+            val gridCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
             }
-            addable.forEach { cand ->
-                val chip = LinearLayout(context).apply {
+            val circleBg = if (pal.isDark) Color.argb(46, 255, 255, 255) else Color.argb(18, 17, 28, 34)
+            var idx = 0
+            while (idx < addable.size) {
+                val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(11), dp(8), dp(13), dp(8))
-                    background = GradientDrawable().apply {
-                        setColor(if (pal.isDark) Color.argb(65, 255, 255, 255) else Color.argb(18, 17, 28, 34))
-                        cornerRadius = 999f
+                    setPadding(0, 0, 0, dp(10))
+                }
+                for (c in 0 until 4) {
+                    val cand = addable.getOrNull(idx + c)
+                    val cell = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        setPadding(dp(2), dp(2), dp(2), dp(2))
                     }
-                    BentoMotion.attachAxionPress(this, 0.92f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
-                    setOnClickListener {
-                        val l = activeEditList()
-                        val cols = config.effectiveColumns(isLandscapeView())
-                        l.add(cand.normalized(cols))
-                        editSelectedIndex = l.lastIndex
-                        pendingSelectPopIndex = editSelectedIndex
-                        if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
-                        val w = if (width > 0) width else resources.displayMetrics.widthPixels
-                        if (w > 0) {
-                            rebuildLayoutSafe(w)
-                            if (usingPagedMode && pager.childCount > 0) {
-                                pager.setCurrentPage(pager.childCount - 1, smooth = true)
-                            } else if (scrollView.visibility == View.VISIBLE) {
-                                scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
+                    if (cand != null) {
+                        val iconBox = FrameLayout(context)
+                        val circle = FrameLayout(context).apply {
+                            background = GradientDrawable().apply {
+                                setColor(circleBg)
+                                cornerRadius = 999f
+                            }
+                            addView(
+                                ImageView(context).apply {
+                                    setImageDrawable(BentoIconDrawable.forContext(context, iconForSpec(cand.id), pal.primaryText))
+                                },
+                                FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER)
+                            )
+                        }
+                        iconBox.addView(circle, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
+
+                        val plusBadge = TextView(context).apply {
+                            text = "+"
+                            setTextColor(pal.activeIcon)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                            gravity = Gravity.CENTER
+                            background = GradientDrawable().apply {
+                                setColor(pal.accent)
+                                cornerRadius = 999f
+                            }
+                        }
+                        iconBox.addView(plusBadge, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.TOP or Gravity.END))
+                        cell.addView(iconBox, LinearLayout.LayoutParams(dp(56), dp(52)))
+
+                        cell.addView(TextView(context).apply {
+                            text = BentoItem.friendlyName(cand.id)
+                            setTextColor(pal.primaryText)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                            maxLines = 2
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                            gravity = Gravity.CENTER
+                            setPadding(dp(2), dp(4), dp(2), 0)
+                        })
+
+                        BentoMotion.attachAxionPress(cell, 0.92f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+                        cell.setOnClickListener {
+                            val l = activeEditList()
+                            val cols = config.effectiveColumns(isLandscapeView())
+                            l.add(cand.normalized(cols))
+                            editSelectedIndex = l.lastIndex
+                            pendingSelectPopIndex = editSelectedIndex
+                            if (config.sliderHaptics) BentoMotion.performHaptic(cell, BentoMotion.HapticKind.TOGGLE_ON)
+                            val w = if (width > 0) width else resources.displayMetrics.widthPixels
+                            if (w > 0) {
+                                rebuildLayoutSafe(w)
+                                if (usingPagedMode && pager.childCount > 0) {
+                                    pager.setCurrentPage(pager.childCount - 1, smooth = true)
+                                } else if (scrollView.visibility == View.VISIBLE) {
+                                    scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
+                                }
                             }
                         }
                     }
+                    row.addView(cell, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                 }
-                val ic = BentoIconDrawable.forContext(context, iconForSpec(cand.id), pal.primaryText)
-                chip.addView(ImageView(context).apply { setImageDrawable(ic) }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) })
-                chip.addView(TextView(context).apply {
-                    text = BentoItem.friendlyName(cand.id)
-                    setTextColor(pal.primaryText)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-                    maxLines = 1
-                })
-                row.addView(chip, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
+                gridCol.addView(row)
+                idx += 4
             }
-            trayScroll.addView(row)
-            sheetCard.addView(trayScroll)
+            gridScroll.addView(gridCol)
+            val maxTrayH = dp(164)
+            sheetCard.addView(gridScroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, maxTrayH))
         }
         editAddTray.addView(sheetCard, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
