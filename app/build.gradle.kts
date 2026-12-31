@@ -4,15 +4,15 @@ plugins {
 }
 
 android {
-    namespace = "com.axionqs.bento"
+    namespace = "com.qsstudio.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.axionqs.bento"
+        applicationId = "com.qsstudio.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 50
-        versionName = "0.6.27-alpha"
+        versionCode = 51
+        versionName = "0.7.0-alpha"
     }
 
     val ksFile = System.getenv("KEYSTORE_FILE")?.let { file(it) }

@@ -1,3 +1,3 @@
--keep class com.axionqs.bento.hook.** { *; }
--keep class com.axionqs.bento.config.** { *; }
--keep class com.axionqs.bento.ui.** { *; }
+-keep class com.qsstudio.app.hook.** { *; }
+-keep class com.qsstudio.app.config.** { *; }
+-keep class com.qsstudio.app.ui.** { *; }

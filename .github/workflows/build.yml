@@ -73,7 +73,7 @@ jobs:
           RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         uses: softprops/action-gh-release@v2
         with:
-          repository: sidrenx/axion-qs-bento-releases
+          repository: sidrenx/qs-studio-releases
           token: ${{ secrets.RELEASES_REPO_TOKEN }}
           tag_name: ${{ github.event.release.tag_name }}
           name: ${{ github.event.release.name }}

@@ -21,7 +21,7 @@ Zero fake overlay windows, zero Compose classloader conflicts, pure 120Hz native
   - One-tap **Force Stock QS Bypass**, **Reset Safe Mode**, and **Diagnostics** dialog inside the app.
 
 ## Install & Activate
-1. Download the APK from **GitHub Actions → Artifacts** (`AxionQsBento-release-apk`).
+1. Download the APK from **GitHub Actions → Artifacts** (`QsStudio-release-apk`).
 2. Install the APK on your rooted phone (`KernelSU` / `Zygisk Next` / `LSPosed v2.2.2`).
 3. Open **LSPosed Manager → Modules → Axion QS Bento** → Enable module and confirm **Scope = `SystemUI` (`com.android.systemui`)**.
 4. Open **Axion QS Bento** and tap **Restart UI** (or reboot).
