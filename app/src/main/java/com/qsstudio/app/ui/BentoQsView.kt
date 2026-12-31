@@ -547,6 +547,7 @@ class BentoQsView(
         val rawY = ev.rawY
         when (ev.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
                 dragDownRawX = rawX
                 dragDownRawY = rawY
                 dragLastRawX = rawX
