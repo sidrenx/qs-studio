@@ -1104,8 +1104,8 @@ class SystemUiBridge(
             openTileDialog("bt")
             return
         }
-        if (s == "flashlight" || s == "torch") {
-            if (config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
+        if (s == "flashlight" || s == "torch" || s.contains("flashlight") || s.contains("torch")) {
+            if (config.isIosStyle || config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
                 showCustomTorchDialog()
             }
             return
