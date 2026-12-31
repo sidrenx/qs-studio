@@ -11,8 +11,29 @@ android {
         applicationId = "com.qsstudio.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 57
-        versionName = "0.7.5-alpha"
+        versionCode = 58
+        versionName = "0.8.0"
+    }
+
+    flavorDimensions += "channel"
+    productFlavors {
+        create("stable") {
+            dimension = "channel"
+            applicationId = "com.qsstudio.app"
+            buildConfigField("boolean", "IS_BETA", "false")
+            manifestPlaceholders["appName"] = "QS Studio"
+            manifestPlaceholders["configAuthority"] = "com.qsstudio.app.config"
+            manifestPlaceholders["updateAuthority"] = "com.qsstudio.app.updateprovider"
+        }
+        create("beta") {
+            dimension = "channel"
+            applicationId = "com.qsstudio.beta"
+            versionNameSuffix = "-beta"
+            buildConfigField("boolean", "IS_BETA", "true")
+            manifestPlaceholders["appName"] = "QS Studio Beta"
+            manifestPlaceholders["configAuthority"] = "com.qsstudio.beta.config"
+            manifestPlaceholders["updateAuthority"] = "com.qsstudio.beta.updateprovider"
+        }
     }
 
     val ksFile = System.getenv("KEYSTORE_FILE")?.let { file(it) }

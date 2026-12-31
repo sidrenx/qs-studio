@@ -38,36 +38,42 @@ jobs:
             echo "KEYSTORE_FILE=$RUNNER_TEMP/qsstudio-release.jks" >> "$GITHUB_ENV"
           fi
 
-      - name: Build Debug & Installable Release APKs
+      - name: Build Stable & Beta Release APKs
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug assembleRelease
+          ./gradlew --no-daemon assembleStableRelease assembleBetaRelease
+          mkdir -p "$RUNNER_TEMP/release-apks"
+          cp app/build/outputs/apk/stable/release/*.apk "$RUNNER_TEMP/release-apks/app-release.apk"
+          cp app/build/outputs/apk/beta/release/*.apk "$RUNNER_TEMP/release-apks/app-beta.apk"
+          ls -lh "$RUNNER_TEMP/release-apks"
 
-      - name: Upload Debug APK
+      - name: Upload Stable Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: QsStudio-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: QsStudio-stable-apk
+          path: ${{ runner.temp }}/release-apks/app-release.apk
           if-no-files-found: error
 
-      - name: Upload Release APK
+      - name: Upload Beta Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: QsStudio-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: QsStudio-beta-apk
+          path: ${{ runner.temp }}/release-apks/app-beta.apk
           if-no-files-found: error
 
-      - name: Attach Release APK on GitHub Release
+      - name: Attach Release APKs on GitHub Release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/release/*.apk
+          files: |
+            ${{ runner.temp }}/release-apks/app-release.apk
+            ${{ runner.temp }}/release-apks/app-beta.apk
 
-      - name: Mirror APK to Public Releases Repo (if RELEASES_REPO_TOKEN is set)
+      - name: Mirror APKs to Public Releases Repo (if RELEASES_REPO_TOKEN is set)
         if: github.event_name == 'release' && env.RELEASES_REPO_TOKEN != ''
         env:
           RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
@@ -78,4 +84,6 @@ jobs:
           tag_name: ${{ github.event.release.tag_name }}
           name: ${{ github.event.release.name }}
           body: ${{ github.event.release.body }}
-          files: app/build/outputs/apk/release/*.apk
+          files: |
+            ${{ runner.temp }}/release-apks/app-release.apk
+            ${{ runner.temp }}/release-apks/app-beta.apk

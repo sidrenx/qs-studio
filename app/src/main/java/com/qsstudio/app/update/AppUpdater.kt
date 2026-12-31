@@ -162,6 +162,7 @@ object AppUpdater {
 
             val arr = JSONArray(body)
             val betaEnabled = isBetaChannelEnabled(context)
+            val wantedAsset = if (betaEnabled) "app-beta.apk" else "app-release.apk"
             var bestStable: UpdateInfo? = null
             var bestAny: UpdateInfo? = null
             for (i in 0 until arr.length()) {
@@ -175,11 +176,13 @@ object AppUpdater {
                 for (j in 0 until assets.length()) {
                     val a = assets.optJSONObject(j) ?: continue
                     val name = a.optString("name", "")
-                    if (name.equals("app-release.apk", ignoreCase = true)) {
+                    if (name.equals(wantedAsset, ignoreCase = true)) {
                         apkAsset = a
                         break
                     }
-                    if (apkAsset == null && name.endsWith(".apk", ignoreCase = true)) {
+                    if (apkAsset == null && name.equals("app-release.apk", ignoreCase = true)) {
+                        apkAsset = a
+                    } else if (apkAsset == null && name.endsWith(".apk", ignoreCase = true)) {
                         apkAsset = a
                     }
                 }
@@ -251,14 +254,15 @@ object AppUpdater {
             val tag = loc.substringAfter("/releases/tag/").substringBefore('?').substringBefore('/').trim()
             if (tag.isEmpty()) return null
             prefs(context).edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply()
+            val assetName = if (isBetaChannelEnabled(context)) "app-beta.apk" else "app-release.apk"
             val candidate = UpdateInfo(
                 tagName = tag,
                 versionName = normalizeVersion(tag),
                 title = tag,
                 notes = "Found via GitHub Releases fallback (API rate limit bypassed).",
                 htmlUrl = "$RELEASES_PAGE_URL/tag/$tag",
-                assetName = "app-release.apk",
-                browserDownloadUrl = "$RELEASES_PAGE_URL/download/$tag/app-release.apk",
+                assetName = assetName,
+                browserDownloadUrl = "$RELEASES_PAGE_URL/download/$tag/$assetName",
                 apiAssetUrl = "",
                 sizeBytes = -1L,
                 sha256Hex = null
