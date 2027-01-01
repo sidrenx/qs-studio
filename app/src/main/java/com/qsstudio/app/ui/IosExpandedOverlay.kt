@@ -13,6 +13,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +23,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowManager
@@ -36,24 +38,29 @@ import com.qsstudio.app.config.IosSemanticColors
 import com.qsstudio.app.config.ThemePresets
 import com.qsstudio.app.hook.SystemUiBridge
 import java.lang.ref.WeakReference
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Screen 2 — iOS 18–26 Expanded Detail Overlay (Long-Press Context Morph):
+ * Screen 2 — iOS 18–26 Expanded Detail Overlays (Long-Press Context Morph):
  * - Shared-bounds scale + translation spring morph (~280 ms) from source tile rect to center.
- * - 80 dp cross-window blur + #000000 45% scrim.
+ * - Light/Dark & Clear/Tinted adaptive optical Liquid Glass + 80 dp cross-window blur.
  * - Dismisses via tap outside OR downward swipe > 40 dp with reverse morph.
  * - Includes:
- *   1) Connectivity Expanded Card (336 x 420 dp, G2 Squircle r=38 dp, 6 live 54 dp rows, 44 dp badges)
- *   2) Brightness / Volume Expanded Slider (130 x 320 dp capsule r=44 dp + 3x 56 dp circular toggles)
+ *   1) Connectivity Expanded Card (336 x 420 dp, G2 Squircle r=38 dp, 6 live rows)
+ *   2) Brightness / Volume Expanded Slider (130 x 320 dp capsule r=44 dp + 3x circular toggles)
+ *   3) Now Playing Expanded Media Card (large concentric art, live scrubber, transport & volume slider)
  */
 object IosExpandedOverlay {
 
     private var activeRef: WeakReference<Dialog>? = null
+    private var activeCleanup: (() -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun dismissActive() {
+        runCatching { activeCleanup?.invoke() }
+        activeCleanup = null
         runCatching { activeRef?.get()?.dismiss() }
         activeRef = null
     }
@@ -68,6 +75,8 @@ object IosExpandedOverlay {
     private fun showMorphDialog(
         context: Context,
         anchorRect: Rect?,
+        isDark: Boolean = true,
+        onCleanup: () -> Unit = {},
         contentBuilder: (dismissWithAnim: () -> Unit) -> View
     ): Dialog? {
         dismissActive()
@@ -88,7 +97,7 @@ object IosExpandedOverlay {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                setDimAmount(0.45f)
+                setDimAmount(if (isDark) 0.45f else 0.24f)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     runCatching {
                         addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
@@ -100,7 +109,10 @@ object IosExpandedOverlay {
             }
 
             val rootOverlay = FrameLayout(context).apply {
-                setBackgroundColor(Color.argb(115, 0, 0, 0)) // #000000 45% scrim
+                setBackgroundColor(
+                    if (isDark) Color.argb(115, 0, 0, 0)
+                    else Color.argb(72, 232, 237, 244)
+                )
                 alpha = 0f
                 isClickable = true
                 isFocusable = true
@@ -112,6 +124,18 @@ object IosExpandedOverlay {
             var startSx = 0.72f
             var startSy = 0.72f
             var dismissing = false
+            var cleaned = false
+
+            val runCleanupOnce = {
+                if (!cleaned) {
+                    cleaned = true
+                    runCatching { onCleanup() }
+                    if (activeRef?.get() === dialog) {
+                        activeRef = null
+                        activeCleanup = null
+                    }
+                }
+            }
 
             val dismissWithAnim: () -> Unit = {
                 if (!dismissing) {
@@ -150,7 +174,6 @@ object IosExpandedOverlay {
                 )
             )
 
-            // Tap backdrop OR swipe down > 40dp to dismiss
             var downY = 0f
             var swiping = false
             val dismissDistPx = IosControlSpec.DISMISS_SWIPE_DP * d
@@ -191,9 +214,7 @@ object IosExpandedOverlay {
                 }
             }
 
-            dialog.setOnDismissListener {
-                if (activeRef?.get() === dialog) activeRef = null
-            }
+            dialog.setOnDismissListener { runCleanupOnce() }
 
             val ok = runCatching {
                 dialog.setContentView(rootOverlay)
@@ -204,6 +225,7 @@ object IosExpandedOverlay {
 
             if (ok) {
                 activeRef = WeakReference(dialog)
+                activeCleanup = runCleanupOnce
                 content.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
                     override fun onPreDraw(): Boolean {
                         if (content.viewTreeObserver.isAlive) {
@@ -248,18 +270,22 @@ object IosExpandedOverlay {
                     }
                 })
                 return dialog
+            } else {
+                runCleanupOnce()
             }
         }
         return null
     }
 
     /**
-     * Connectivity Expanded Card (336 x 420 dp, G2 Squircle r=38 dp, 6 live 54 dp rows).
+     * 1) Connectivity Expanded Card (336 x 420 dp, G2 Squircle r=38 dp, 6 live 54 dp rows).
      */
     fun showConnectivity(
         context: Context,
         bridge: SystemUiBridge,
         anchorView: View?,
+        isDark: Boolean = true,
+        tinted: Boolean = false,
         hapticsEnabled: Boolean = true,
         onChanged: () -> Unit = {}
     ) {
@@ -273,6 +299,11 @@ object IosExpandedOverlay {
 
         val tokens = ThemePresets.Ios26
         val anchorRect = captureScreenRect(anchorView)
+        val primaryCol = if (isDark) Color.WHITE else IosSemanticColors.darkInk()
+        val secondaryCol = if (isDark) Color.argb(172, 235, 235, 245) else Color.argb(166, 28, 28, 30)
+        val dividerCol = if (isDark) IosSemanticColors.hairlineDivider() else Color.argb(24, 28, 28, 30)
+        val inactiveBadge = IosSemanticColors.inactiveBadge(isDark, tinted)
+        val inactiveIcon = IosSemanticColors.inactiveIcon(isDark)
 
         data class ConnRowDef(val spec: String, val fallbackTitle: String, val icon: BentoIcon)
         val rowDefs = listOf(
@@ -284,7 +315,7 @@ object IosExpandedOverlay {
             ConnRowDef("hotspot", "Personal Hotspot", BentoIcon.HOTSPOT)
         )
 
-        showMorphDialog(context, anchorRect) { dismissWithAnim ->
+        showMorphDialog(context, anchorRect, isDark = isDark) { dismissWithAnim ->
             val maxCardW = if (isLandscape) {
                 (dm.widthPixels * 0.84f).roundToInt().coerceAtMost((620f * d).roundToInt())
             } else {
@@ -294,11 +325,12 @@ object IosExpandedOverlay {
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 background = IosGlassDrawable(
-                    fillColor = Color.argb(66, 36, 38, 44),
+                    fillColor = IosSemanticColors.expandedCardFill(isDark),
                     radiusPx = dpF(if (isLandscape) 30f else IosControlSpec.RADIUS_EXPANDED_CARD_DP),
                     smoothing = IosControlSpec.SQUIRCLE_SMOOTHING,
                     tokens = tokens,
-                    density = d
+                    density = d,
+                    isDark = isDark
                 )
                 setPadding(
                     dp(if (isLandscape) 14f else 16f),
@@ -307,12 +339,12 @@ object IosExpandedOverlay {
                     dp(if (isLandscape) 12f else 14f)
                 )
                 isClickable = true
-                applyIosShadow(this, IosControlSpec.SHADOW_EXPANDED_ELEV_DP, 102)
+                applyIosShadow(this, IosControlSpec.SHADOW_EXPANDED_ELEV_DP, if (isDark) 102 else 54)
             }
 
             card.addView(TextView(context).apply {
                 text = "Connectivity"
-                setTextColor(Color.WHITE)
+                setTextColor(primaryCol)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isLandscape) 14.5f else 15f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 gravity = Gravity.CENTER
@@ -333,9 +365,9 @@ object IosExpandedOverlay {
                     val st = runCatching { bridge.readTileState(h.def.spec) }.getOrNull()
                     val active = st?.active == true
                     val sem = IosSemanticColors.activeFor(h.def.spec)
-                    h.badgeBg.fillColor = if (active) sem.fill else Color.argb(46, 255, 255, 255)
+                    h.badgeBg.fillColor = if (active) sem.fill else inactiveBadge
                     h.badgeBg.invalidateSelf()
-                    h.iconDrawable.iconTint = if (active) sem.icon else Color.WHITE
+                    h.iconDrawable.iconTint = if (active) sem.icon else inactiveIcon
                     h.iconDrawable.invalidateSelf()
                     h.titleTv.text = h.def.fallbackTitle
                     val sub = st?.subtitle?.takeIf { it.isNotBlank() } ?: if (active) "On" else "Off"
@@ -345,31 +377,35 @@ object IosExpandedOverlay {
 
             fun makeRowView(def: ConnRowDef): LinearLayout {
                 val badgeSz = dp(if (isLandscape) 40f else IosControlSpec.EXPANDED_BADGE_DP)
-                val badgeBg = IosGlassDrawable(Color.argb(46, 255, 255, 255), badgeSz * 0.5f, 0f, tokens, d)
-                val iconDr = BentoIconDrawable.forContext(context, def.icon, Color.WHITE)
+                val badgeBg = IosGlassDrawable(inactiveBadge, badgeSz * 0.5f, 0f, tokens, d, isDark = isDark)
+                val iconDr = BentoIconDrawable.forContext(context, def.icon, inactiveIcon)
                 val iconSz = dp(if (isLandscape) 19f else 21f)
 
                 val badge = FrameLayout(context).apply {
                     background = badgeBg
                     addView(ImageView(context).apply { setImageDrawable(iconDr) },
                         FrameLayout.LayoutParams(iconSz, iconSz, Gravity.CENTER))
-                    BentoMotion.attachIosPress(this, 1.07f, { hapticsEnabled }, BentoMotion.IosHapticKind.light)
+                    BentoMotion.attachIosPress(this, 1.08f, { hapticsEnabled }, onDownHaptic = null) { p ->
+                        badgeBg.setPressedHighlight(p)
+                    }
                     setOnClickListener {
                         if (def.spec == "quickshare") {
+                            if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
                             dismissWithAnim()
                             mainHandler.postDelayed({ bridge.openQuickShare() }, 120L)
                             return@setOnClickListener
                         }
                         runCatching { bridge.toggleTileDirect(def.spec) }
                         if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
-                        mainHandler.postDelayed({ syncRows(); onChanged() }, 160L)
-                        mainHandler.postDelayed({ syncRows(); onChanged() }, 500L)
+                        mainHandler.post { syncRows(); onChanged() }
+                        mainHandler.postDelayed({ syncRows(); onChanged() }, 180L)
+                        mainHandler.postDelayed({ syncRows(); onChanged() }, 520L)
                     }
                 }
 
                 val titleTv = TextView(context).apply {
                     text = def.fallbackTitle
-                    setTextColor(Color.WHITE)
+                    setTextColor(primaryCol)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isLandscape) 13.5f else 15f)
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     maxLines = 1
@@ -378,7 +414,7 @@ object IosExpandedOverlay {
                 }
                 val subTv = TextView(context).apply {
                     text = "Off"
-                    setTextColor(Color.argb(166, 235, 235, 245))
+                    setTextColor(secondaryCol)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isLandscape) 11f else 12f)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
@@ -416,12 +452,11 @@ object IosExpandedOverlay {
             }
 
             if (isLandscape) {
-                // Landscape 2-column x 3-row grid so all 6 controls fit cleanly inside landscape height!
                 val rowH = dp(48f)
                 var i = 0
                 while (i < rowDefs.size) {
                     if (i > 0) {
-                        val divider = View(context).apply { setBackgroundColor(IosSemanticColors.hairlineDivider()) }
+                        val divider = View(context).apply { setBackgroundColor(dividerCol) }
                         card.addView(divider, LinearLayout.LayoutParams(innerW, (0.5f * d).roundToInt().coerceAtLeast(1)))
                     }
                     val pairRow = LinearLayout(context).apply {
@@ -438,9 +473,7 @@ object IosExpandedOverlay {
             } else {
                 rowDefs.forEachIndexed { idx, def ->
                     if (idx > 0) {
-                        val divider = View(context).apply {
-                            setBackgroundColor(IosSemanticColors.hairlineDivider())
-                        }
+                        val divider = View(context).apply { setBackgroundColor(dividerCol) }
                         card.addView(divider, LinearLayout.LayoutParams(
                             innerW,
                             (0.5f * d).roundToInt().coerceAtLeast(1)
@@ -456,13 +489,15 @@ object IosExpandedOverlay {
     }
 
     /**
-     * Brightness or Volume Expanded Slider (130 x 320 dp capsule r=44 dp + 3x 56 dp circular toggles).
+     * 2) Brightness or Volume Expanded Slider (130 x 320 dp capsule r=44 dp + 3x 56 dp circular toggles).
      */
     fun showSlider(
         context: Context,
         bridge: SystemUiBridge,
         isVolume: Boolean,
         anchorView: View?,
+        isDark: Boolean = true,
+        tinted: Boolean = false,
         hapticsEnabled: Boolean = true,
         onChanged: () -> Unit = {}
     ) {
@@ -475,8 +510,12 @@ object IosExpandedOverlay {
 
         val tokens = ThemePresets.Ios26
         val anchorRect = captureScreenRect(anchorView)
+        val primaryCol = if (isDark) Color.WHITE else IosSemanticColors.darkInk()
+        val secondaryCol = if (isDark) Color.argb(176, 235, 235, 245) else Color.argb(166, 28, 28, 30)
+        val offFill = IosSemanticColors.inactiveTileFill(isDark, tinted)
+        val offInk = IosSemanticColors.inactiveIcon(isDark)
 
-        showMorphDialog(context, anchorRect) { dismissWithAnim ->
+        showMorphDialog(context, anchorRect, isDark = isDark) { dismissWithAnim ->
             val initProg = if (isVolume) bridge.getVolumeProgress() else bridge.getBrightnessProgress()
 
             val iconView = ImageView(context).apply {
@@ -484,21 +523,22 @@ object IosExpandedOverlay {
                     BentoIconDrawable.forContext(
                         context,
                         if (isVolume) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS,
-                        Color.WHITE
+                        primaryCol
                     )
                 )
             }
             val titleTv = TextView(context).apply {
                 text = if (isVolume) "Volume" else "Brightness"
-                setTextColor(Color.WHITE)
+                setTextColor(primaryCol)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isLandscape) 16.5f else 18f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 gravity = Gravity.CENTER
             }
             val pctTv = TextView(context).apply {
                 text = "${(initProg * 100f).roundToInt()}%"
-                setTextColor(Color.argb(166, 235, 235, 245))
+                setTextColor(secondaryCol)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                fontFeatureSettings = "tnum"
                 gravity = Gravity.CENTER
             }
 
@@ -506,6 +546,8 @@ object IosExpandedOverlay {
             val capsule = ExpandedIosCapsuleSlider(
                 context = context,
                 isVolume = isVolume,
+                isDark = isDark,
+                tinted = tinted,
                 initialProgress = initProg,
                 scaleFactor = capScale,
                 hapticsEnabled = hapticsEnabled,
@@ -564,14 +606,14 @@ object IosExpandedOverlay {
             } else {
                 listOf(
                     ToggleButton(
-                        BentoIcon.DARK_MODE, "Dark Mode", Color.argb(235, 255, 255, 255), IosControlSpec.COLOR_DARK_INK,
+                        BentoIcon.DARK_MODE, "Dark Mode", Color.argb(238, 255, 255, 255), IosControlSpec.COLOR_DARK_INK,
                         { bridge.readTileState("dark").active },
-                        { bridge.clickTile("dark"); onChanged() }
+                        { bridge.toggleTileDirect("dark"); onChanged() }
                     ),
                     ToggleButton(
-                        BentoIcon.NIGHT_LIGHT, "Night Light", IosControlSpec.COLOR_ORANGE, Color.WHITE,
+                        BentoIcon.NIGHT_LIGHT, "Night Shift", IosControlSpec.COLOR_ORANGE, Color.WHITE,
                         { bridge.readTileState("night").active },
-                        { bridge.clickTile("night"); onChanged() }
+                        { bridge.toggleTileDirect("night"); onChanged() }
                     ),
                     ToggleButton(
                         BentoIcon.AUTO_BRIGHTNESS, "Auto", IosControlSpec.COLOR_BLUE, Color.WHITE,
@@ -588,26 +630,30 @@ object IosExpandedOverlay {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
                 }
-                val bg = IosGlassDrawable(Color.argb(41, 255, 255, 255), btnSz * 0.5f, 0f, tokens, d)
-                val dr = BentoIconDrawable.forContext(context, tb.icon, Color.WHITE)
+                val bg = IosGlassDrawable(offFill, btnSz * 0.5f, 0f, tokens, d, isDark = isDark)
+                val dr = BentoIconDrawable.forContext(context, tb.icon, offInk)
                 val circle = FrameLayout(context).apply {
                     background = bg
+                    applyIosShadow(this, 6f, if (isDark) 52 else 28)
                     addView(ImageView(context).apply { setImageDrawable(dr) },
                         FrameLayout.LayoutParams(dp(if (isLandscape) 21f else 24f), dp(if (isLandscape) 21f else 24f), Gravity.CENTER))
-                    BentoMotion.attachIosPress(this, 1.06f, { hapticsEnabled }, BentoMotion.IosHapticKind.light)
+                    BentoMotion.attachIosPress(this, 1.07f, { hapticsEnabled }, onDownHaptic = null) { p ->
+                        bg.setPressedHighlight(p)
+                    }
                 }
                 val lbl = TextView(context).apply {
                     text = tb.label
-                    setTextColor(Color.argb(220, 255, 255, 255))
+                    setTextColor(primaryCol)
+                    alpha = 0.88f
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     gravity = Gravity.CENTER
                     setPadding(0, dp(6f), 0, 0)
                 }
                 val syncOne = {
                     val on = runCatching { tb.isActive() }.getOrDefault(false)
-                    bg.fillColor = if (on) tb.activeFill else Color.argb(41, 255, 255, 255)
+                    bg.fillColor = if (on) tb.activeFill else offFill
                     bg.invalidateSelf()
-                    dr.iconTint = if (on) tb.activeIconColor else Color.WHITE
+                    dr.iconTint = if (on) tb.activeIconColor else offInk
                     dr.invalidateSelf()
                 }
                 refreshers.add(syncOne)
@@ -681,10 +727,433 @@ object IosExpandedOverlay {
         }
     }
 
-    /** 130 x 320 dp iOS expanded capsule slider (r = 44 dp) with rubber-band stretch. */
+    /**
+     * 3) Now Playing Expanded Liquid Glass Card (morphs smoothly from 2x2 Media module).
+     */
+    fun showMedia(
+        context: Context,
+        bridge: SystemUiBridge,
+        anchorView: View?,
+        isDark: Boolean = true,
+        tinted: Boolean = false,
+        trimLetterbox: Boolean = true,
+        hapticsEnabled: Boolean = true,
+        onChanged: () -> Unit = {}
+    ) {
+        val dm = context.resources.displayMetrics
+        val d = dm.density
+        val isLandscape = dm.widthPixels > dm.heightPixels
+        val shortDp = minOf(dm.widthPixels, dm.heightPixels) / d
+        val scale = IosControlSpec.scaleForWidth(shortDp)
+        fun dp(v: Float): Int = (v * d * scale).roundToInt()
+        fun dpF(v: Float): Float = v * d * scale
+
+        val tokens = ThemePresets.Ios26
+        val anchorRect = captureScreenRect(anchorView)
+        val primaryCol = if (isDark) Color.WHITE else IosSemanticColors.darkInk()
+        val secondaryCol = if (isDark) Color.argb(170, 235, 235, 245) else Color.argb(166, 28, 28, 30)
+        val badgeBgCol = IosSemanticColors.inactiveBadge(isDark, tinted)
+
+        var alive = true
+        var lastArtId = -1
+        var lastArtGen = -1
+        var curDurationMs = 0L
+        var syncNow: (() -> Unit)? = null
+
+        val ticker = object : Runnable {
+            override fun run() {
+                if (!alive) return
+                runCatching { syncNow?.invoke() }
+                mainHandler.postDelayed(this, 800L)
+            }
+        }
+
+        showMorphDialog(
+            context = context,
+            anchorRect = anchorRect,
+            isDark = isDark,
+            onCleanup = {
+                alive = false
+                mainHandler.removeCallbacks(ticker)
+            }
+        ) { dismissWithAnim ->
+            val cardW = if (isLandscape) {
+                (dm.widthPixels * 0.62f).roundToInt().coerceAtMost((440f * d).roundToInt())
+            } else {
+                dp(IosControlSpec.EXPANDED_CARD_W_DP).coerceAtMost((dm.widthPixels * 0.90f).roundToInt())
+            }
+            val innerW = cardW - dp(36f)
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = IosGlassDrawable(
+                    fillColor = IosSemanticColors.expandedCardFill(isDark),
+                    radiusPx = dpF(IosControlSpec.RADIUS_EXPANDED_CARD_DP),
+                    smoothing = IosControlSpec.SQUIRCLE_SMOOTHING,
+                    tokens = tokens,
+                    density = d,
+                    isDark = isDark
+                )
+                setPadding(dp(18f), dp(18f), dp(18f), dp(18f))
+                isClickable = true
+                applyIosShadow(this, IosControlSpec.SHADOW_EXPANDED_ELEV_DP, if (isDark) 102 else 54)
+            }
+
+            // Header: 68dp concentric artwork + Title/Artist + AirPlay Output circle
+            val topRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val artSz = dp(if (isLandscape) 56f else 68f)
+            val artView = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = GradientDrawable().apply {
+                    setColor(badgeBgCol)
+                    cornerRadius = dpF(16f)
+                }
+                clipToOutline = true
+                outlineProvider = ViewOutlineProvider.BACKGROUND
+                setOnClickListener {
+                    if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                    dismissWithAnim()
+                    mainHandler.postDelayed({ bridge.openMediaApp() }, 130L)
+                }
+            }
+            val titleTv = TextView(context).apply {
+                text = "Not Playing"
+                setTextColor(primaryCol)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.MARQUEE
+                marqueeRepeatLimit = -1
+                isSelected = true
+            }
+            val artistTv = TextView(context).apply {
+                text = ""
+                setTextColor(secondaryCol)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(2f), 0, 0)
+            }
+            val textCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12f), 0, dp(8f), 0)
+                addView(titleTv)
+                addView(artistTv)
+                setOnClickListener {
+                    if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                    dismissWithAnim()
+                    mainHandler.postDelayed({ bridge.openMediaApp() }, 130L)
+                }
+            }
+            val outBtn = FrameLayout(context).apply {
+                val bg = IosGlassDrawable(badgeBgCol, dpF(18f), 0f, tokens, d, isDark = isDark)
+                background = bg
+                addView(
+                    ImageView(context).apply {
+                        setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, primaryCol))
+                    },
+                    FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.CENTER)
+                )
+                BentoMotion.attachIosPress(this, 1.10f, { hapticsEnabled }, onDownHaptic = null) { p ->
+                    bg.setPressedHighlight(p)
+                }
+                setOnClickListener {
+                    if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                    dismissWithAnim()
+                    mainHandler.postDelayed({ bridge.openMediaOutput() }, 130L)
+                }
+            }
+            topRow.addView(artView, LinearLayout.LayoutParams(artSz, artSz))
+            topRow.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            topRow.addView(outBtn, LinearLayout.LayoutParams(dp(36f), dp(36f)))
+            card.addView(topRow, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+            // Scrubber + monospace timestamps
+            val elapsedTv = TextView(context).apply {
+                text = "0:00"
+                setTextColor(secondaryCol)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = Typeface.MONOSPACE
+            }
+            val remainTv = TextView(context).apply {
+                text = "-0:00"
+                setTextColor(secondaryCol)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = Typeface.MONOSPACE
+                gravity = Gravity.END
+            }
+            val scrubber = IosHorizontalGlassBar(
+                context = context,
+                isDark = isDark,
+                thinScrubber = true,
+                hapticsEnabled = hapticsEnabled,
+                onScrub = { frac, commit ->
+                    if (curDurationMs > 0L) {
+                        val target = (curDurationMs * frac).toLong()
+                        elapsedTv.text = fmtTime(target)
+                        remainTv.text = "-${fmtTime((curDurationMs - target).coerceAtLeast(0L))}"
+                        if (commit) {
+                            bridge.seekMedia(target)
+                            mainHandler.postDelayed({ syncNow?.invoke(); onChanged() }, 160L)
+                        }
+                    }
+                }
+            )
+            card.addView(scrubber, LinearLayout.LayoutParams(innerW, dp(22f)).apply { topMargin = dp(14f) })
+
+            val timesRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            timesRow.addView(elapsedTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            timesRow.addView(remainTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(timesRow, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2f) })
+
+            // Transport row: Prev / Play-Pause / Next
+            val transport = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            fun makeTransportBtn(icon: BentoIcon, iconDp: Float, onClick: () -> Unit): ImageView =
+                ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    setImageDrawable(BentoIconDrawable.forContext(context, icon, primaryCol))
+                    val p = dp(((48f - iconDp) * 0.5f).coerceAtLeast(6f))
+                    setPadding(p, p, p, p)
+                    BentoMotion.attachIosPress(this, 1.15f, { hapticsEnabled }, onDownHaptic = null)
+                    setOnClickListener {
+                        if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                        onClick()
+                    }
+                }
+            val playIconDr = BentoIconDrawable.forContext(context, BentoIcon.PLAY, primaryCol)
+            val prevBtn = makeTransportBtn(BentoIcon.PREV, 24f) {
+                bridge.mediaPrev()
+                mainHandler.postDelayed({ syncNow?.invoke(); onChanged() }, 180L)
+            }
+            val playBtn = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                setImageDrawable(playIconDr)
+                val p = dp(8f)
+                setPadding(p, p, p, p)
+                BentoMotion.attachIosPress(this, 1.16f, { hapticsEnabled }, onDownHaptic = null)
+                setOnClickListener {
+                    if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                    bridge.mediaPlayPause()
+                    mainHandler.postDelayed({ syncNow?.invoke(); onChanged() }, 160L)
+                }
+            }
+            val nextBtn = makeTransportBtn(BentoIcon.NEXT, 24f) {
+                bridge.mediaNext()
+                mainHandler.postDelayed({ syncNow?.invoke(); onChanged() }, 180L)
+            }
+            val tSz = dp(52f)
+            transport.addView(prevBtn, LinearLayout.LayoutParams(tSz, tSz))
+            transport.addView(playBtn, LinearLayout.LayoutParams(dp(64f), tSz).apply {
+                marginStart = dp(18f); marginEnd = dp(18f)
+            })
+            transport.addView(nextBtn, LinearLayout.LayoutParams(tSz, tSz))
+            card.addView(transport, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(if (isLandscape) 8f else 14f)
+            })
+
+            // Inline Liquid Glass Volume Slider
+            val volRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            volRow.addView(
+                ImageView(context).apply {
+                    setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.VOLUME_MUTE, secondaryCol))
+                },
+                LinearLayout.LayoutParams(dp(16f), dp(16f)).apply { marginEnd = dp(10f) }
+            )
+            val volBar = IosHorizontalGlassBar(
+                context = context,
+                isDark = isDark,
+                thinScrubber = false,
+                hapticsEnabled = hapticsEnabled,
+                onScrub = { frac, _ ->
+                    bridge.setVolumeProgress(frac)
+                    onChanged()
+                }
+            ).apply { setExternalProgress(bridge.getVolumeProgress()) }
+            volRow.addView(volBar, LinearLayout.LayoutParams(0, dp(24f), 1f))
+            volRow.addView(
+                ImageView(context).apply {
+                    setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.VOLUME, secondaryCol))
+                },
+                LinearLayout.LayoutParams(dp(18f), dp(18f)).apply { marginStart = dp(10f) }
+            )
+            card.addView(volRow, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(if (isLandscape) 10f else 16f)
+            })
+
+            var lastPlaying = false
+            var firstSync = true
+            syncNow = {
+                val m = bridge.readMediaState()
+                titleTv.text = m.title?.takeIf { it.isNotBlank() } ?: "Not Playing"
+                artistTv.text = m.artist.orEmpty()
+                artistTv.visibility = if (m.artist.isNullOrBlank()) View.GONE else View.VISIBLE
+                curDurationMs = m.durationMs
+
+                if (firstSync || m.playing != lastPlaying) {
+                    lastPlaying = m.playing
+                    playBtn.setImageDrawable(
+                        BentoIconDrawable.forContext(
+                            context,
+                            if (m.playing) BentoIcon.PAUSE else BentoIcon.PLAY,
+                            primaryCol
+                        )
+                    )
+                    val artSc = if (m.playing) 1f else 0.88f
+                    if (firstSync) {
+                        artView.scaleX = artSc
+                        artView.scaleY = artSc
+                    } else {
+                        artView.animate().cancel()
+                        artView.animate()
+                            .scaleX(artSc).scaleY(artSc)
+                            .setDuration(240L)
+                            .setInterpolator(OvershootInterpolator(1.3f))
+                            .start()
+                    }
+                }
+                firstSync = false
+
+                val aId = if (m.art != null) System.identityHashCode(m.art) else 0
+                val aGen = if (m.art != null && !m.art.isRecycled) runCatching { m.art.generationId }.getOrDefault(aId) else 0
+                if (aId != lastArtId || aGen != lastArtGen) {
+                    lastArtId = aId
+                    lastArtGen = aGen
+                    val bmp = m.art?.takeIf { !it.isRecycled }?.let {
+                        MediaArtUtils.process(it, trimLetterbox, Color.BLACK).croppedThumb
+                    }
+                    if (bmp != null && !bmp.isRecycled) {
+                        artView.setPadding(0, 0, 0, 0)
+                        artView.setImageBitmap(bmp)
+                    } else {
+                        val p = dp(16f)
+                        artView.setPadding(p, p, p, p)
+                        artView.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, primaryCol))
+                    }
+                }
+
+                if (!scrubber.isDragging) {
+                    if (m.durationMs > 0L) {
+                        val frac = (m.positionMs.toFloat() / m.durationMs.toFloat()).coerceIn(0f, 1f)
+                        scrubber.setExternalProgress(frac)
+                        elapsedTv.text = fmtTime(m.positionMs)
+                        remainTv.text = "-${fmtTime((m.durationMs - m.positionMs).coerceAtLeast(0L))}"
+                    } else {
+                        scrubber.setExternalProgress(0f)
+                        elapsedTv.text = "0:00"
+                        remainTv.text = "-0:00"
+                    }
+                }
+                if (!volBar.isDragging) {
+                    volBar.setExternalProgress(bridge.getVolumeProgress())
+                }
+            }
+
+            syncNow?.invoke()
+            mainHandler.postDelayed(ticker, 800L)
+            card
+        }
+    }
+
+    private fun fmtTime(ms: Long): String {
+        val sec = (ms.coerceAtLeast(0L) / 1000L)
+        return String.format(Locale.US, "%d:%02d", sec / 60L, sec % 60L)
+    }
+
+    /** Sleek iOS horizontal scrubber / volume bar that thickens gently while being dragged. */
+    private class IosHorizontalGlassBar(
+        context: Context,
+        private val isDark: Boolean,
+        private val thinScrubber: Boolean,
+        private val hapticsEnabled: Boolean,
+        private val onScrub: (Float, Boolean) -> Unit
+    ) : View(context) {
+        private val d = context.resources.displayMetrics.density
+        private var progress = 0f
+        var isDragging = false
+            private set
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rect = RectF()
+        private val clipPath = Path()
+        private var lastStep = -1
+
+        fun setExternalProgress(p: Float) {
+            progress = p.coerceIn(0f, 1f)
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val barH = ((if (thinScrubber) 5.5f else 7.5f) + (if (isDragging) 3.5f else 0f)) * d
+            val top = (h - barH) * 0.5f
+            val r = barH * 0.5f
+            rect.set(0f, top, w, top + barH)
+            clipPath.reset()
+            clipPath.addRoundRect(rect, r, r, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(clipPath)
+            trackPaint.color = if (isDark) Color.argb(56, 255, 255, 255) else Color.argb(42, 28, 28, 30)
+            fillPaint.color = if (isDark) Color.argb(238, 255, 255, 255) else IosSemanticColors.darkInk()
+            canvas.drawRect(rect, trackPaint)
+            val fillR = w * progress
+            if (fillR > 0f) canvas.drawRect(0f, top, fillR, top + barH, fillPaint)
+            canvas.restore()
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    isDragging = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    val next = (event.x / width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    progress = next
+                    onScrub(next, false)
+                    if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.selection)
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val next = (event.x / width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    progress = next
+                    onScrub(next, false)
+                    val step = (next * 14f).roundToInt()
+                    if (hapticsEnabled && step != lastStep) {
+                        lastStep = step
+                        if (step == 0 || step == 14) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.rigid)
+                        else BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.selection)
+                    }
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    isDragging = false
+                    lastStep = -1
+                    onScrub(progress, true)
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    invalidate()
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+    }
+
+    /** 130 x 320 dp iOS expanded capsule slider (r = 44 dp) with rubber-band stretch, Light/Dark glass & rotating sun. */
     private class ExpandedIosCapsuleSlider(
         context: Context,
         private val isVolume: Boolean,
+        private val isDark: Boolean,
+        private val tinted: Boolean,
         initialProgress: Float,
         private val scaleFactor: Float,
         private val hapticsEnabled: Boolean,
@@ -699,20 +1168,19 @@ object IosExpandedOverlay {
         private val maxShrinkX = dp(2f)
         private var stretchY = 0f
         private var stretchAnim: ValueAnimator? = null
+        private var iconBounceScale = 1f
+        private var bounceAnim: ValueAnimator? = null
+        private var lastEdgeBounce = 0
         private var downY = 0f
         private var startProg = progress
         private var lastStep = -1
 
-        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(41, 255, 255, 255) }
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(235, 255, 255, 255) }
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = dp(1f).coerceAtLeast(1f)
-        }
-        private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeWidth = dp(2.0f)
         }
         private val clipPath = Path()
         private val boundsRect = RectF()
@@ -721,6 +1189,9 @@ object IosExpandedOverlay {
             Color.WHITE,
             density = d
         )
+        private val muteDrawable by lazy {
+            BentoIconDrawable(BentoIcon.VOLUME_MUTE, Color.WHITE, density = d)
+        }
 
         init {
             isClickable = true
@@ -730,6 +1201,19 @@ object IosExpandedOverlay {
         fun setExternalProgress(p: Float) {
             progress = p.coerceIn(0f, 1f)
             invalidate()
+        }
+
+        private fun triggerEndpointBounce() {
+            bounceAnim?.cancel()
+            bounceAnim = ValueAnimator.ofFloat(1.18f, 1f).apply {
+                duration = 210L
+                interpolator = OvershootInterpolator(2.2f)
+                addUpdateListener { va ->
+                    iconBounceScale = va.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
         }
 
         private fun computeCapsuleBounds(): RectF {
@@ -756,19 +1240,37 @@ object IosExpandedOverlay {
 
             canvas.save()
             canvas.clipPath(clipPath)
+            trackPaint.color = IosSemanticColors.sliderTrackFill(isDark, tinted)
+            fillPaint.color = IosSemanticColors.sliderActiveFill(isDark)
             canvas.drawRect(b, trackPaint)
+            sheenPaint.shader = LinearGradient(
+                b.left, b.top, b.left, b.bottom,
+                intArrayOf(
+                    Color.argb(if (isDark) 30 else 64, 255, 255, 255),
+                    Color.argb(6, 255, 255, 255),
+                    Color.argb(if (isDark) 14 else 28, 255, 255, 255)
+                ),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(b, sheenPaint)
+            sheenPaint.shader = null
+
             val fillTop = b.bottom - h * progress
             if (fillTop < b.bottom) {
                 canvas.drawRect(b.left, fillTop, b.right, b.bottom, fillPaint)
             }
             canvas.restore()
 
+            val rimTop = if (isDark) 97 else 172
+            val rimMid = if (isDark) 15 else 44
+            val rimBot = if (isDark) 46 else 92
             rimPaint.shader = LinearGradient(
                 b.left, b.top, b.right, b.bottom,
                 intArrayOf(
-                    Color.argb(97, 255, 255, 255),
-                    Color.argb(15, 255, 255, 255),
-                    Color.argb(46, 255, 255, 255)
+                    Color.argb(rimTop, 255, 255, 255),
+                    Color.argb(rimMid, 255, 255, 255),
+                    Color.argb(rimBot, 255, 255, 255)
                 ),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
@@ -776,28 +1278,35 @@ object IosExpandedOverlay {
             canvas.drawPath(clipPath, rimPaint)
             rimPaint.shader = null
 
-            val iconCol = if (progress > 0.28f) IosControlSpec.COLOR_SLIDER_DARK_ICON else Color.argb(230, 255, 255, 255)
             val iconSz = dp(28f)
             val half = (iconSz * 0.5f).roundToInt()
             val cx = b.centerX()
             val cy = b.bottom - dp(28f) - iconSz * 0.5f
-            iconDrawable.iconTint = iconCol
-            iconDrawable.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
-            iconDrawable.draw(canvas)
+            val iconCol = if (fillTop <= cy) {
+                IosControlSpec.COLOR_SLIDER_DARK_ICON
+            } else {
+                if (isDark) Color.argb(232, 255, 255, 255) else IosControlSpec.COLOR_DARK_INK
+            }
+            val activeDr = if (isVolume && progress <= 0.02f) muteDrawable else iconDrawable
+            activeDr.iconTint = iconCol
+            activeDr.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
 
-            if (isVolume) {
-                val waves = when {
-                    progress <= 0.02f -> 0
-                    progress < 0.34f -> 1
-                    progress < 0.67f -> 2
-                    else -> 3
-                }
-                wavePaint.color = iconCol
-                val sx = cx + iconSz * 0.40f
-                for (i in 0 until waves) {
-                    val rr = iconSz * (0.28f + i * 0.22f)
-                    canvas.drawArc(RectF(sx - rr * 0.2f, cy - rr, sx + rr * 1.1f, cy + rr), -42f, 84f, false, wavePaint)
-                }
+            if (!isVolume) {
+                canvas.save()
+                val sunScale = (0.88f + 0.16f * progress) * iconBounceScale
+                canvas.translate(cx, cy)
+                canvas.rotate(progress * 65f)
+                canvas.scale(sunScale, sunScale)
+                canvas.translate(-cx, -cy)
+                activeDr.draw(canvas)
+                canvas.restore()
+            } else if (iconBounceScale != 1f) {
+                canvas.save()
+                canvas.scale(iconBounceScale, iconBounceScale, cx, cy)
+                activeDr.draw(canvas)
+                canvas.restore()
+            } else {
+                activeDr.draw(canvas)
             }
         }
 
@@ -826,6 +1335,7 @@ object IosExpandedOverlay {
                     stretchAnim?.cancel()
                     downY = event.y
                     startProg = progress
+                    lastEdgeBounce = 0
                     parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
@@ -834,6 +1344,15 @@ object IosExpandedOverlay {
                     val raw = startProg + (downY - event.y) / baseH
                     val next = raw.coerceIn(0f, 1f)
                     progress = next
+                    if (next <= 0.005f && lastEdgeBounce != -1) {
+                        lastEdgeBounce = -1
+                        triggerEndpointBounce()
+                    } else if (next >= 0.995f && lastEdgeBounce != 1) {
+                        lastEdgeBounce = 1
+                        triggerEndpointBounce()
+                    } else if (next in 0.04f..0.96f) {
+                        lastEdgeBounce = 0
+                    }
                     val over = when {
                         raw > 1f -> (raw - 1f) * baseH
                         raw < 0f -> raw * baseH
@@ -868,6 +1387,7 @@ object IosExpandedOverlay {
 
         override fun onDetachedFromWindow() {
             stretchAnim?.cancel()
+            bounceAnim?.cancel()
             super.onDetachedFromWindow()
         }
     }

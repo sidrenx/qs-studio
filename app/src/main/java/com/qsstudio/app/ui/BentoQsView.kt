@@ -1471,6 +1471,23 @@ class BentoQsView(
     }
 
     private fun openExpandedMediaPopup(accent: Int, activeIcon: Int) {
+        if (config.isIosStyle) {
+            val pal = currentPalette()
+            IosExpandedOverlay.showMedia(
+                context = context,
+                bridge = bridge,
+                anchorView = mediaCards.firstOrNull() ?: compactMedias.firstOrNull(),
+                isDark = pal.isDark,
+                tinted = config.isGlassTinted,
+                trimLetterbox = config.mediaTrimLetterbox,
+                hapticsEnabled = config.sliderHaptics,
+                onChanged = {
+                    refreshMedia()
+                    refreshSliders()
+                }
+            )
+            return
+        }
         SystemUiDialogs.showExpandedMediaDialog(
             context = context,
             readMedia = { bridge.readMediaState() },
@@ -2573,7 +2590,13 @@ class BentoQsView(
 
         fun attachGlassPress(v: View, scale: Float, glass: IosGlassDrawable) {
             applyIosShadow(v, com.qsstudio.app.config.IosControlSpec.SHADOW_IDLE_ELEV_DP)
-            BentoMotion.attachIosPress(v, scale, { config.sliderHaptics }, onDownHaptic = null) { pressed ->
+            BentoMotion.attachIosPress(
+                v,
+                scale,
+                { config.sliderHaptics },
+                onDownHaptic = null,
+                onPressPoint = { x, y -> glass.setPressPoint(x, y) }
+            ) { pressed ->
                 glass.setPressedHighlight(pressed)
                 applyIosShadow(
                     v,
@@ -3811,7 +3834,10 @@ class BentoQsView(
     }
 
     private fun showIosConnectivityOverlay(anchor: View? = null) {
+        val pal = currentPalette()
         IosExpandedOverlay.showConnectivity(
+            isDark = pal.isDark,
+            tinted = config.isGlassTinted,
             context = context,
             bridge = bridge,
             anchorView = anchor,
@@ -3824,7 +3850,10 @@ class BentoQsView(
     }
 
     private fun showIosSliderExpanded(isVolume: Boolean, anchor: View? = null) {
+        val pal = currentPalette()
         IosExpandedOverlay.showSlider(
+            isDark = pal.isDark,
+            tinted = config.isGlassTinted,
             context = context,
             bridge = bridge,
             isVolume = isVolume,

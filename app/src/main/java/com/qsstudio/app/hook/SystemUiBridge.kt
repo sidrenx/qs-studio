@@ -2227,7 +2227,7 @@ class SystemUiBridge(
     }
 
     fun openPowerMenu() {
-        collapsePanelsOnly()
+        // Keep the QS panel open behind GlobalActions so the power menu floats directly over QS
         // 1) Primary: IWindowManager.showGlobalActions() (native Android power menu)
         val wmOk = runCatching {
             val svcMgr = Class.forName("android.os.ServiceManager")

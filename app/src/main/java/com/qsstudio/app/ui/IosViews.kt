@@ -163,6 +163,14 @@ class IosGlassDrawable(
     private var lastDark = true
     private var pressHighlight = 0f
     private var pressAnim: android.animation.ValueAnimator? = null
+    private var touchX = Float.NaN
+    private var touchY = Float.NaN
+
+    fun setPressPoint(x: Float, y: Float) {
+        touchX = x
+        touchY = y
+        if (pressHighlight > 0.01f) invalidateSelf()
+    }
 
     fun setPressedHighlight(pressed: Boolean) {
         val target = if (pressed) 1f else 0f
@@ -233,9 +241,23 @@ class IosGlassDrawable(
         if (hasRim) {
             canvas.drawPath(path, sheenPaint)
             if (pressHighlight > 0.01f) {
-                val maxA = if (isDark) 44f else 64f
-                pressPaint.color = Color.argb((pressHighlight * maxA).toInt().coerceIn(0, 255), 255, 255, 255)
+                val maxA = if (isDark) 62f else 84f
+                val edgeA = if (isDark) 18f else 28f
+                val cx = if (touchX.isFinite()) touchX.coerceIn(l, r) else (l + r) * 0.5f
+                val cy = if (touchY.isFinite()) touchY.coerceIn(t, bot) else (t + bot) * 0.5f
+                val rad = maxOf(w, h).coerceAtLeast(1f) * 0.78f
+                pressPaint.shader = android.graphics.RadialGradient(
+                    cx, cy, rad,
+                    intArrayOf(
+                        Color.argb((pressHighlight * maxA).toInt().coerceIn(0, 255), 255, 255, 255),
+                        Color.argb((pressHighlight * edgeA).toInt().coerceIn(0, 255), 255, 255, 255),
+                        Color.TRANSPARENT
+                    ),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
                 canvas.drawPath(path, pressPaint)
+                pressPaint.shader = null
             }
             canvas.drawPath(path, rimPaint)
         }
@@ -300,13 +322,31 @@ class IosConnectivityView(
         Cell("saver", BentoIcon.DATA_SAVER, true, RectF())
     )
 
+    private val cellActive = BooleanArray(cells.size)
+    private val cellFillCol = IntArray(cells.size)
+    private val cellIconCol = IntArray(cells.size)
+    private val cellInit = BooleanArray(cells.size)
+    private val cellColorAnim = arrayOfNulls<android.animation.ValueAnimator>(cells.size)
+    private val cellScale = FloatArray(cells.size) { 1f }
+    private val cellScaleAnim = arrayOfNulls<android.animation.ValueAnimator>(cells.size)
+
     private var pressedCell = -1
     private var pressedMiniCluster = false
     private var downX = 0f
     private var downY = 0f
     private var longFired = false
+    private val preSwellRunnable = Runnable {
+        if (!longFired && (pressedCell >= 0 || pressedMiniCluster)) {
+            cardPressed = true
+            invalidate()
+            animate().cancel()
+            animate().scaleX(1.035f).scaleY(1.035f).setDuration(140L).start()
+            applyIosShadow(this, IosControlSpec.SHADOW_PRESSED_ELEV_DP, 80)
+        }
+    }
     private val longRunnable = Runnable {
         longFired = true
+        if (pressedCell in cells.indices) animateCellScale(pressedCell, 1f, 140L)
         if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
         animate().cancel()
         animate().scaleX(1.06f).scaleY(1.06f).setDuration(120L).start()
@@ -319,7 +359,67 @@ class IosConnectivityView(
         applyIosShadow(this, IosControlSpec.SHADOW_IDLE_ELEV_DP)
     }
 
-    fun refresh() {
+    private fun lerpColor(from: Int, to: Int, f: Float): Int {
+        val c = f.coerceIn(0f, 1f)
+        val a = (Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * c).toInt()
+        val r = (Color.red(from) + (Color.red(to) - Color.red(from)) * c).toInt()
+        val g = (Color.green(from) + (Color.green(to) - Color.green(from)) * c).toInt()
+        val b = (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * c).toInt()
+        return Color.argb(a, r, g, b)
+    }
+
+    private fun animateCellScale(idx: Int, target: Float, durationMs: Long, overshoot: Boolean = false) {
+        if (idx !in cells.indices) return
+        cellScaleAnim[idx]?.cancel()
+        val start = cellScale[idx]
+        cellScaleAnim[idx] = android.animation.ValueAnimator.ofFloat(start, target).apply {
+            duration = durationMs
+            interpolator = if (overshoot) {
+                android.view.animation.OvershootInterpolator(2.2f)
+            } else {
+                android.view.animation.DecelerateInterpolator()
+            }
+            addUpdateListener { va ->
+                cellScale[idx] = va.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    fun refresh(animate: Boolean = true) {
+        for (i in cells.indices) {
+            val c = cells[i]
+            val active = runCatching { bridge.readTileState(c.spec).active }.getOrDefault(false)
+            val targetFill = if (active) IosSemanticColors.activeFor(c.spec).fill
+            else IosSemanticColors.inactiveBadge(isDark, tinted)
+            val targetIcon = if (active) IosSemanticColors.activeFor(c.spec).icon
+            else IosSemanticColors.inactiveIcon(isDark)
+            cellActive[i] = active
+
+            if (!cellInit[i] || !animate || !isAttachedToWindow) {
+                cellColorAnim[i]?.cancel()
+                cellColorAnim[i] = null
+                cellFillCol[i] = targetFill
+                cellIconCol[i] = targetIcon
+                cellInit[i] = true
+            } else if (cellFillCol[i] != targetFill || cellIconCol[i] != targetIcon) {
+                cellColorAnim[i]?.cancel()
+                val fFill = cellFillCol[i]
+                val fIcon = cellIconCol[i]
+                cellColorAnim[i] = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 210L
+                    interpolator = android.view.animation.DecelerateInterpolator()
+                    addUpdateListener { va ->
+                        val f = va.animatedValue as Float
+                        cellFillCol[i] = lerpColor(fFill, targetFill, f)
+                        cellIconCol[i] = lerpColor(fIcon, targetIcon, f)
+                        invalidate()
+                    }
+                    start()
+                }
+            }
+        }
         invalidate()
     }
 
@@ -327,7 +427,6 @@ class IosConnectivityView(
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        // Exact 160x160 design space: 14 pad + 58 + 16 gap + 58 + 14 pad = 160
         val scale = min(w, h) / 160f
         val ox = (w - 160f * scale) * 0.5f
         val oy = (h - 160f * scale) * 0.5f
@@ -342,7 +441,6 @@ class IosConnectivityView(
         setCell(0, 14f, 14f, 58f)
         setCell(1, 88f, 14f, 58f)
         setCell(2, 14f, 88f, 58f)
-        // Bottom-right 58x58 block: 26 + 6 + 26 = 58
         setCell(3, 88f, 88f, 26f)
         setCell(4, 120f, 88f, 26f)
         setCell(5, 88f, 120f, 26f)
@@ -388,30 +486,40 @@ class IosConnectivityView(
         drawGlassRim(canvas, cardPath, inset, inset, w - inset, h - inset, tokens, density, isDark)
 
         layoutCells()
-        for (c in cells) {
-            val active = runCatching { bridge.readTileState(c.spec).active }.getOrDefault(false)
-            val fill = if (active) IosSemanticColors.activeFor(c.spec).fill
-            else IosSemanticColors.inactiveBadge(isDark, tinted)
-            val iconColor = if (active) IosSemanticColors.activeFor(c.spec).icon
-            else IosSemanticColors.inactiveIcon(isDark)
+        for (i in cells.indices) {
+            val c = cells[i]
+            if (!cellInit[i]) {
+                val active = runCatching { bridge.readTileState(c.spec).active }.getOrDefault(false)
+                cellActive[i] = active
+                cellFillCol[i] = if (active) IosSemanticColors.activeFor(c.spec).fill
+                else IosSemanticColors.inactiveBadge(isDark, tinted)
+                cellIconCol[i] = if (active) IosSemanticColors.activeFor(c.spec).icon
+                else IosSemanticColors.inactiveIcon(isDark)
+                cellInit[i] = true
+            }
+            val cx = c.rect.centerX()
+            val cy = c.rect.centerY()
+            val sc = cellScale[i]
+
+            canvas.save()
+            if (sc != 1f) canvas.scale(sc, sc, cx, cy)
             path.reset()
             path.addOval(c.rect, Path.Direction.CW)
-            fillPaint.color = fill
+            fillPaint.color = cellFillCol[i]
             canvas.drawPath(path, fillPaint)
-            if (!active) {
+            if (!cellActive[i]) {
                 canvas.drawPath(path, rimPaint)
             }
-
+            val iconColor = cellIconCol[i]
             val icon = iconDrawables.getOrPut(c.icon) { BentoIconDrawable(c.icon, iconColor, density = density) }
             icon.iconTint = iconColor
             val iconSize = c.rect.width() * if (c.small) 0.54f else 0.48f
-            val cx = c.rect.centerX()
-            val cy = c.rect.centerY()
             icon.setBounds(
                 (cx - iconSize / 2f).toInt(), (cy - iconSize / 2f).toInt(),
                 (cx + iconSize / 2f).toInt(), (cy + iconSize / 2f).toInt()
             )
             icon.draw(canvas)
+            canvas.restore()
         }
     }
 
@@ -431,38 +539,48 @@ class IosConnectivityView(
                 longFired = false
                 pressedCell = hitLargeCell(event.x, event.y)
                 pressedMiniCluster = pressedCell < 0 && miniClusterRect.contains(event.x, event.y)
+                handler.removeCallbacks(preSwellRunnable)
                 handler.removeCallbacks(longRunnable)
                 handler.postDelayed(longRunnable, IosControlSpec.LONG_PRESS_MORPH_MS)
-                animate().cancel()
-                cardPressed = true
-                invalidate()
-                animate().scaleX(1.035f).scaleY(1.035f).setDuration(130L).start()
-                applyIosShadow(this, IosControlSpec.SHADOW_PRESSED_ELEV_DP, 80)
+                if (pressedCell >= 0) {
+                    // Authentic iOS: pressing a primary connectivity circle pops only that circle first
+                    animateCellScale(pressedCell, 1.09f, 110L)
+                    handler.postDelayed(preSwellRunnable, 150L)
+                } else {
+                    cardPressed = true
+                    invalidate()
+                    animate().cancel()
+                    animate().scaleX(1.035f).scaleY(1.035f).setDuration(130L).start()
+                    applyIosShadow(this, IosControlSpec.SHADOW_PRESSED_ELEV_DP, 80)
+                }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (hypot((event.x - downX).toDouble(), (event.y - downY).toDouble()) > slop * 1.35) {
+                    handler.removeCallbacks(preSwellRunnable)
                     handler.removeCallbacks(longRunnable)
                 }
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                handler.removeCallbacks(preSwellRunnable)
+                handler.removeCallbacks(longRunnable)
+                val idx = pressedCell
+                if (idx >= 0) animateCellScale(idx, 1f, 240L, overshoot = true)
                 cardPressed = false
                 invalidate()
-                handler.removeCallbacks(longRunnable)
                 animate().cancel()
                 animate().scaleX(1f).scaleY(1f).setDuration(220L).start()
                 applyIosShadow(this, IosControlSpec.SHADOW_IDLE_ELEV_DP)
                 if (!longFired) {
-                    val idx = pressedCell
                     if (idx >= 0) {
                         val spec = cells[idx].spec
                         runCatching { bridge.toggleTileDirect(spec) }
                         if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
-                        postDelayed({ invalidate() }, 160L)
-                        postDelayed({ invalidate() }, 520L)
+                        post { refresh(animate = true) }
+                        postDelayed({ refresh(animate = true) }, 160L)
+                        postDelayed({ refresh(animate = true) }, 520L)
                     } else if (pressedMiniCluster || hitLargeCell(event.x, event.y) < 0) {
-                        // Real iOS: tapping the bottom-right 2x2 cluster or card background expands Connectivity
                         if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
                         onExpand()
                     }
@@ -472,9 +590,11 @@ class IosConnectivityView(
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                handler.removeCallbacks(preSwellRunnable)
+                handler.removeCallbacks(longRunnable)
+                if (pressedCell >= 0) animateCellScale(pressedCell, 1f, 160L)
                 cardPressed = false
                 invalidate()
-                handler.removeCallbacks(longRunnable)
                 animate().cancel()
                 animate().scaleX(1f).scaleY(1f).setDuration(160L).start()
                 applyIosShadow(this, IosControlSpec.SHADOW_IDLE_ELEV_DP)
@@ -487,7 +607,10 @@ class IosConnectivityView(
     }
 
     override fun onDetachedFromWindow() {
+        handler.removeCallbacks(preSwellRunnable)
         handler.removeCallbacks(longRunnable)
+        cellColorAnim.forEach { it?.cancel() }
+        cellScaleAnim.forEach { it?.cancel() }
         super.onDetachedFromWindow()
     }
 }

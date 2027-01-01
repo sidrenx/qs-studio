@@ -166,6 +166,10 @@ class VerticalSliderView(
 
     private var downX = 0f
     private var downY = 0f
+    private var dragStartProg = 0f
+    private var iconBounceScale = 1f
+    private var bounceAnim: ValueAnimator? = null
+    private var lastEdgeBounce = 0
     private var dragging = false
     private var axisRejected = false
     private var lastHapticStep = -1
@@ -181,6 +185,27 @@ class VerticalSliderView(
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
+    private val iosPreSwellRunnable = Runnable {
+        if (iosStyle && !dragging && !iosLongFired) {
+            applyIosShadow(this, IosControlSpec.SHADOW_PRESSED_ELEV_DP, 76)
+            animate().cancel()
+            animate().scaleX(1.045f).scaleY(1.022f).setDuration(150L).start()
+        }
+    }
+
+    private fun triggerEndpointBounce() {
+        bounceAnim?.cancel()
+        bounceAnim = ValueAnimator.ofFloat(1.18f, 1f).apply {
+            duration = 210L
+            interpolator = OvershootInterpolator(2.2f)
+            addUpdateListener { va ->
+                iconBounceScale = va.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
     private val iosLongRunnable = Runnable {
         if (iosStyle && !dragging) {
             iosLongFired = true
@@ -351,13 +376,17 @@ class VerticalSliderView(
         activeDr.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
 
         if (iosIsBrightness) {
-            // Signature iOS dynamic brightness sun: smooth ray rotation + subtle scale with brightness level
             canvas.save()
-            val sunScale = 0.88f + 0.16f * p
+            val sunScale = (0.88f + 0.16f * p) * iconBounceScale
             canvas.translate(cx, cy)
             canvas.rotate(p * 65f)
             canvas.scale(sunScale, sunScale)
             canvas.translate(-cx, -cy)
+            activeDr.draw(canvas)
+            canvas.restore()
+        } else if (iconBounceScale != 1f) {
+            canvas.save()
+            canvas.scale(iconBounceScale, iconBounceScale, cx, cy)
             activeDr.draw(canvas)
             canvas.restore()
         } else {
@@ -551,12 +580,16 @@ class VerticalSliderView(
                 stretchAnim?.cancel()
                 downX = event.x
                 downY = event.y
+                dragStartProg = progress
+                lastEdgeBounce = 0
                 dragging = false
                 axisRejected = false
                 isUserDragging = false
                 iosLongFired = false
                 if (iosStyle) {
+                    iosHandler.removeCallbacks(iosPreSwellRunnable)
                     iosHandler.removeCallbacks(iosLongRunnable)
+                    iosHandler.postDelayed(iosPreSwellRunnable, 145L)
                     iosHandler.postDelayed(iosLongRunnable, IosControlSpec.LONG_PRESS_MORPH_MS)
                 } else if (oneUiStyle && onOneUiLongPress != null) {
                     iosHandler.removeCallbacks(iosLongRunnable)
@@ -581,16 +614,21 @@ class VerticalSliderView(
                         val perp = if (isHorizontal) dy else dx
                         if (perp > touchSlop * 1.05f && perp > along * 1.1f) {
                             axisRejected = true
-                            iosHandler.removeCallbacks(iosLongRunnable)
+                        iosHandler.removeCallbacks(iosPreSwellRunnable)
+                        iosHandler.removeCallbacks(iosLongRunnable)
                             parent?.requestDisallowInterceptTouchEvent(false)
                             return false
                         }
                         if (along > touchSlop * 1.15f && along > perp * 1.2f) {
                             dragging = true
-                            isUserDragging = true
-                            iosHandler.removeCallbacks(iosLongRunnable)
-                            animate().cancel()
-                            if (iosStyle) {
+                        isUserDragging = true
+                        downX = event.x
+                        downY = event.y
+                        dragStartProg = progress
+                        iosHandler.removeCallbacks(iosPreSwellRunnable)
+                        iosHandler.removeCallbacks(iosLongRunnable)
+                        animate().cancel()
+                        if (iosStyle) {
                             applyIosShadow(this, IosControlSpec.SHADOW_PRESSED_ELEV_DP, 72)
                             animate().scaleX(1.035f).scaleY(1.015f).setDuration(110L).start()
                             if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.selection)
@@ -610,6 +648,7 @@ class VerticalSliderView(
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                iosHandler.removeCallbacks(iosPreSwellRunnable)
                 iosHandler.removeCallbacks(iosLongRunnable)
                 animate().cancel()
                 if (iosStyle) {
@@ -658,6 +697,7 @@ class VerticalSliderView(
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                iosHandler.removeCallbacks(iosPreSwellRunnable)
                 iosHandler.removeCallbacks(iosLongRunnable)
                 animate().cancel()
                 if (iosStyle) {
@@ -678,7 +718,13 @@ class VerticalSliderView(
     }
 
     private fun updateFromTouch(x: Float, y: Float, fromUser: Boolean) {
-        val rawP = if (isHorizontal) {
+        val rawP = if (iosStyle) {
+            if (isHorizontal) {
+                dragStartProg + (x - downX) / width.toFloat().coerceAtLeast(1f)
+            } else {
+                dragStartProg + (downY - y) / height.toFloat().coerceAtLeast(1f)
+            }
+        } else if (isHorizontal) {
             x / width.toFloat().coerceAtLeast(1f)
         } else {
             1f - y / height.toFloat().coerceAtLeast(1f)
@@ -697,6 +743,17 @@ class VerticalSliderView(
             translationY = -overStretchPx * 0.35f
         }
         progress = p
+        if (iosStyle) {
+            if (p <= 0.005f && lastEdgeBounce != -1) {
+                lastEdgeBounce = -1
+                triggerEndpointBounce()
+            } else if (p >= 0.995f && lastEdgeBounce != 1) {
+                lastEdgeBounce = 1
+                triggerEndpointBounce()
+            } else if (p in 0.04f..0.96f) {
+                lastEdgeBounce = 0
+            }
+        }
         onProgressChange?.invoke(p, fromUser)
 
         if (hapticsEnabled) {
@@ -742,8 +799,10 @@ class VerticalSliderView(
     }
 
     override fun onDetachedFromWindow() {
+        iosHandler.removeCallbacks(iosPreSwellRunnable)
         iosHandler.removeCallbacks(iosLongRunnable)
         stretchAnim?.cancel()
+        bounceAnim?.cancel()
         super.onDetachedFromWindow()
     }
 }

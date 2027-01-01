@@ -175,6 +175,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
 
     private var iosCardPressed: Boolean = false
     private val iosSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val iosAirPlayWaveDrawable by lazy { IosAirPlayWaveDrawable(density) }
 
     fun applyPlayBtnConfig(cfg: com.qsstudio.app.config.QsConfig) {
         playBtnIconSizePx = dpI(cfg.mediaPlayBtnIconSize.toFloat())
@@ -635,6 +636,9 @@ class MediaCardView(context: Context) : FrameLayout(context) {
 
                 titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.8f)
                 titleView.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+                titleView.ellipsize = TextUtils.TruncateAt.MARQUEE
+                titleView.marqueeRepeatLimit = -1
+                titleView.isSelected = true
                 artistView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
                 titleView.setTextColor(fgCol)
                 artistView.setTextColor(subCol)
@@ -674,7 +678,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 val thumbSz = dpI(48f)
                 thumbView.background = GradientDrawable().apply {
                     setColor(badgeBgCol)
-                    cornerRadius = dp(11f)
+                    cornerRadius = dp(15f)
                 }
                 topRow.addView(thumbView, LinearLayout.LayoutParams(thumbSz, thumbSz))
                 topRow.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
@@ -750,6 +754,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         if (mediaStyle != 6) {
             elevation = 0f
             titleView.typeface = android.graphics.Typeface.DEFAULT
+            titleView.ellipsize = TextUtils.TruncateAt.END
+            titleView.isSelected = false
             BentoMotion.attachSpringPress(this, 0.97f, { false })
             listOf(prevBtn, playBtn, nextBtn).forEach { b ->
                 BentoMotion.attachSpringPress(b, 0.85f, { hapticsEnabled }, BentoMotion.HapticKind.TICK)
@@ -805,7 +811,10 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, fgCol))
                 prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, fgCol))
                 nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, fgCol))
-                outputBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, fgCol))
+                iosAirPlayWaveDrawable.tintColor = fgCol
+                iosAirPlayWaveDrawable.isPlaying = isPlaying
+                outputBtn.setImageDrawable(iosAirPlayWaveDrawable)
+                if (isPlaying) kickWaveAnimation()
                 val artScale = if (isPlaying) 1f else 0.85f
                 if (isAttachedToWindow) {
                     thumbView.animate().cancel()
@@ -952,7 +961,13 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         }
         prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, fg))
         nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, fg))
-        outputBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, fg))
+        if (isIosGlass) {
+            iosAirPlayWaveDrawable.tintColor = fg
+            iosAirPlayWaveDrawable.isPlaying = isPlaying
+            outputBtn.setImageDrawable(iosAirPlayWaveDrawable)
+        } else {
+            outputBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, fg))
+        }
         if (currentPackageName.isNullOrBlank()) {
             appIconBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, fg))
         }
@@ -996,8 +1011,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         val proc = processedArt
         if (mediaStyle == 6) {
             thumbView.background = GradientDrawable().apply {
-                setColor(Color.argb(46, 255, 255, 255))
-                cornerRadius = dp(10f)
+                setColor(if (iosDark) Color.argb(46, 255, 255, 255) else Color.argb(28, 28, 28, 30))
+                cornerRadius = dp(15f)
             }
         }
         if (proc != null && !proc.croppedThumb.isRecycled) {
@@ -1447,5 +1462,95 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         if (showSeekBar && isPlaying && seekBarView.visibility == View.VISIBLE) {
             seekBarView.invalidate()
         }
+        if (mediaStyle == 6 && isPlaying && isAttachedToWindow && isShown) {
+            outputBtn.invalidate()
+            outputBtn.postOnAnimation {
+                if (mediaStyle == 6 && isPlaying && isAttachedToWindow && isShown) {
+                    iosAirPlayWaveDrawable.invalidateSelf()
+                    outputBtn.invalidate()
+                    kickWaveAnimation()
+                }
+            }
+        }
+    }
+
+    /** Authentic iOS AirPlay icon (when paused) morphing into a live 3-bar audio waveform (when playing). */
+    private class IosAirPlayWaveDrawable(private val d: Float) : Drawable() {
+        var tintColor: Int = Color.WHITE
+            set(value) { field = value; invalidateSelf() }
+        var isPlaying: Boolean = false
+            set(value) { field = value; invalidateSelf() }
+
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val arcRect = RectF()
+        private val triPath = Path()
+        private val barRect = RectF()
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            val sz = minOf(b.width(), b.height()).toFloat()
+            if (sz <= 0f) return
+            val cx = b.exactCenterX()
+            val cy = b.exactCenterY()
+
+            if (isPlaying) {
+                fillPaint.color = tintColor
+                val t = (SystemClock.uptimeMillis() % 1200L) / 1200f * (2f * PI.toFloat())
+                val barW = (sz * 0.16f).coerceAtLeast(1.8f * d)
+                val gap = sz * 0.12f
+                val totalW = barW * 3f + gap * 2f
+                val startX = cx - totalW * 0.5f
+                val phases = floatArrayOf(0f, 1.9f, 3.6f)
+                val maxH = sz * 0.78f
+                val minH = sz * 0.24f
+                for (i in 0..2) {
+                    val wave = 0.5f + 0.5f * sin(t + phases[i])
+                    val bh = minH + (maxH - minH) * wave
+                    val l = startX + i * (barW + gap)
+                    barRect.set(l, cy - bh * 0.5f, l + barW, cy + bh * 0.5f)
+                    canvas.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, fillPaint)
+                }
+                return
+            }
+
+            // Authentic iOS AirPlay concentric arcs + bottom triangle
+            val u = sz / 24f
+            strokePaint.color = tintColor
+            strokePaint.strokeWidth = (1.85f * u).coerceAtLeast(1.3f * d * 0.65f)
+            fillPaint.color = tintColor
+            val arcCy = cy + 0.8f * u
+            val radii = floatArrayOf(8.6f * u, 5.4f * u, 2.5f * u)
+            for (r in radii) {
+                arcRect.set(cx - r, arcCy - r, cx + r, arcCy + r)
+                canvas.drawArc(arcRect, -210f, 240f, false, strokePaint)
+            }
+            triPath.reset()
+            triPath.moveTo(cx, cy + 3.8f * u)
+            triPath.lineTo(cx - 4.4f * u, cy + 9.2f * u)
+            triPath.lineTo(cx + 4.4f * u, cy + 9.2f * u)
+            triPath.close()
+            canvas.drawPath(triPath, fillPaint)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            strokePaint.alpha = alpha
+            fillPaint.alpha = alpha
+            invalidateSelf()
+        }
+
+        override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
+            strokePaint.colorFilter = colorFilter
+            fillPaint.colorFilter = colorFilter
+            invalidateSelf()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
     }
 }

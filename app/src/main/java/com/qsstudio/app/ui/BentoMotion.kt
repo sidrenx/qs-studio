@@ -61,6 +61,7 @@ object BentoMotion {
         pressScale: Float = 1.05f,
         hapticsEnabled: () -> Boolean = { true },
         onDownHaptic: IosHapticKind? = IosHapticKind.light,
+        onPressPoint: ((Float, Float) -> Unit)? = null,
         onPressStateChanged: ((Boolean) -> Unit)? = null
     ) {
         val downInterp = PathInterpolator(0.20f, 0.90f, 0.25f, 1f)
@@ -75,8 +76,12 @@ object BentoMotion {
                         .setDuration(135L)
                         .setInterpolator(downInterp)
                         .start()
+                    onPressPoint?.invoke(event.x, event.y)
                     onPressStateChanged?.invoke(true)
                     if (onDownHaptic != null && hapticsEnabled()) performIosHaptic(v, onDownHaptic)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    onPressPoint?.invoke(event.x, event.y)
                 }
                 MotionEvent.ACTION_UP -> {
                     v.animate().cancel()
