@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -45,11 +46,11 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Companion app crafted after authentic Android 16/17 PixelOS Settings (M3 Expressive):
- *  - Borderless tonal segmented item groups (22dp outer / 4dp inner corners, 2dp seams)
- *  - Instant Surface Style switch: Tonal (no border) | Outline (1dp hairline) | Flat (canvas dividers)
- *  - Grounded M3 bottom navigation bar (Home | Style | System), zero floating pill clutter
- *  - Restrained neutral palette, calm typography, tabular slider readouts, zero redundant icon badges
+ * Clean, style-aware QS Studio companion app:
+ * - Single cohesive Material 3 Expressive tonal surface language (no wireframe toggles or bloat)
+ * - 3 focused tabs: Home (Style picker + Preview + Presets) | Customize (Style-aware) | System (Updates + Backup + Safety)
+ * - Hides irrelevant Bento-only knobs when One UI or iOS Control is active so every control works cleanly
+ * - Tucks developer/debug tools neatly inside a single "Developer & diagnostics" sheet
  */
 class MainActivity : Activity() {
 
@@ -68,11 +69,9 @@ class MainActivity : Activity() {
     )
     private val navItems = mutableListOf<NavItem>()
 
-    private var activeTab = 0 // 0=Home, 1=Style, 2=System
+    private var activeTab = 0 // 0=Home, 1=Customize, 2=System
     private var savedScrollY = 0
-    private var savedPresetScrollX = 0
-    private var surfaceStyle = SurfaceStyle.TONAL
-    private var activePresetName: String = "Bento Classic"
+    private var activePresetName: String = "One UI"
     private var previewExpanded = true
     private var previewQqs = false
     private var previewLandscape = false
@@ -89,19 +88,17 @@ class MainActivity : Activity() {
     private val density by lazy { resources.displayMetrics.density }
     private fun dp(v: Int): Int = (v * density).roundToInt()
     private fun dpF(v: Int): Float = v * density
-
     private fun tokens(): M3Tokens = M3Tokens.of(config.isDarkResolved(this))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         config = ConfigStore.loadConfig(this)
-        surfaceStyle = SurfaceStyle.fromIndex(appPrefs.getInt("app_surface_style", SurfaceStyle.TONAL.index))
-        activePresetName = appPrefs.getString("active_preset_name", "Bento Classic").orEmpty().ifBlank { "Custom" }
+        activePresetName = appPrefs.getString("active_preset_name", inferStyleName(config)).orEmpty().ifBlank { "Custom" }
         if (activePresetName != "Custom" &&
             QsConfig.presets.none { it.first == activePresetName } &&
             PresetStore.loadAll(this).none { it.name == activePresetName }
         ) {
-            setActivePreset("Custom")
+            setActivePreset(inferStyleName(config))
         }
         syncConfigIfAppUpdated()
         AppUpdater.cleanupStaleApk(this)
@@ -149,16 +146,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun inferStyleName(cfg: QsConfig): String = when {
+        cfg.isOneUiStyle -> "One UI"
+        cfg.isIosStyle -> "iOS Control"
+        !cfg.panelTranslucentMode && cfg.themeMode == 1 -> "Solid Dark"
+        else -> "Bento Classic"
+    }
+
     private fun isLandscape(): Boolean =
         resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
             resources.displayMetrics.widthPixels > resources.displayMetrics.heightPixels
-
-    private fun setSurfaceStyle(style: SurfaceStyle) {
-        if (surfaceStyle == style) return
-        surfaceStyle = style
-        appPrefs.edit().putInt("app_surface_style", style.index).apply()
-        buildShell()
-    }
 
     private fun setActivePreset(name: String) {
         activePresetName = name
@@ -174,7 +171,10 @@ class MainActivity : Activity() {
     ) {
         val oldDark = lastIsDark
         if (!fromPreset && activePresetName != "Custom" && newCfg != config) {
-            setActivePreset("Custom")
+            // Keep preset name when toggling simple theme/behavior switches on One UI or iOS
+            if (newCfg.themeStyle != config.themeStyle) {
+                setActivePreset(inferStyleName(newCfg))
+            }
         }
         config = newCfg
         livePreview?.config = newCfg
@@ -199,9 +199,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildShell() {
-        if (::contentScroll.isInitialized) {
-            savedScrollY = contentScroll.scrollY
-        }
+        if (::contentScroll.isInitialized) savedScrollY = contentScroll.scrollY
         val t = tokens()
         lastIsDark = t.isDark
         lastIsLandscape = isLandscape()
@@ -227,18 +225,18 @@ class MainActivity : Activity() {
             }
         }
 
-        // ---- CALM, SPACIOUS PIXEL SETTINGS HEADER ----
+        // ---- CLEAN HEADER ----
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(if (lastIsLandscape) 12 else 20), dp(16), dp(if (lastIsLandscape) 8 else 12))
+            setPadding(dp(20), dp(if (lastIsLandscape) 12 else 18), dp(16), dp(if (lastIsLandscape) 8 else 10))
         }
         val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleCol.addView(TextView(this).apply {
             text = "QS Studio"
             setTextColor(t.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (lastIsLandscape) 20f else 25f)
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (lastIsLandscape) 20f else 24f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             letterSpacing = -0.015f
         })
         statusLine = TextView(this).apply {
@@ -246,18 +244,17 @@ class MainActivity : Activity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setPadding(0, dp(2), 0, 0)
             maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
         titleCol.addView(statusLine)
         topBar.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        // Quiet tonal Restart UI action (no 1dp border box!)
         val restartBtn = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
-            val outlineW = if (surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0
-            background = m3Ripple(t.bgCard, t.ripple, 999f, outlineW, t.stroke)
+            background = m3Ripple(t.bgCard, t.ripple, 999f)
             setPadding(dp(12), dp(8), dp(14), dp(8))
             addView(UiIconView(this@MainActivity, "refresh", t.textPrimary), LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(6) })
             addView(TextView(this@MainActivity).apply {
@@ -271,7 +268,6 @@ class MainActivity : Activity() {
         topBar.addView(restartBtn)
         rootContainer.addView(topBar)
 
-        // Subtle scroll-aware hairline under the header (fades in once scrolled)
         val topDivider = View(this).apply {
             setBackgroundColor(t.divider)
             alpha = 0f
@@ -288,7 +284,7 @@ class MainActivity : Activity() {
         }
         contentColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(4), dp(16), dp(24))
+            setPadding(dp(16), dp(6), dp(16), dp(28))
         }
         contentScroll.addView(contentColumn)
 
@@ -308,12 +304,7 @@ class MainActivity : Activity() {
             rootContainer.addView(contentScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         }
 
-        // ---- GROUNDED, BORDERLESS M3 BOTTOM NAVIGATION BAR ----
-        val navDivider = View(this).apply {
-            setBackgroundColor(if (surfaceStyle == SurfaceStyle.FLAT) t.divider else Color.TRANSPARENT)
-        }
-        rootContainer.addView(navDivider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)))
-
+        // ---- GROUNDED 3-TAB BOTTOM NAV ----
         val navBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -322,7 +313,7 @@ class MainActivity : Activity() {
         }
         listOf(
             Triple("Home", "home", 0),
-            Triple("Style", "style", 1),
+            Triple("Customize", "style", 1),
             Triple("System", "system", 2)
         ).forEach { (title, iconName, idx) ->
             val wrap = LinearLayout(this).apply {
@@ -403,12 +394,7 @@ class MainActivity : Activity() {
             if (sel && animatePill) {
                 item.pill.scaleX = 0.72f
                 item.pill.alpha = 0.6f
-                item.pill.animate()
-                    .scaleX(1f)
-                    .alpha(1f)
-                    .setDuration(180L)
-                    .setInterpolator(BentoMotion.emphasizedDecel)
-                    .start()
+                item.pill.animate().scaleX(1f).alpha(1f).setDuration(180L).setInterpolator(BentoMotion.emphasizedDecel).start()
             } else {
                 item.pill.scaleX = 1f
                 item.pill.alpha = 1f
@@ -426,18 +412,13 @@ class MainActivity : Activity() {
         val isSafe = lower.contains("safe mode")
         val time = if (ts > 0L) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts)) else ""
         statusLine.text = when {
-            !config.enabled -> "Disabled · v${BuildConfig.VERSION_NAME}"
-            config.forceBypass -> "Stock QS bypass active · v${BuildConfig.VERSION_NAME}"
+            !config.enabled -> "Paused · v${BuildConfig.VERSION_NAME}"
+            config.forceBypass -> "Stock QS active · v${BuildConfig.VERSION_NAME}"
             isSafe -> "Safe Mode active — reset below"
             lower.contains("active") -> "Active" + (if (time.isNotEmpty()) " since $time" else "") + " · v${BuildConfig.VERSION_NAME}"
             else -> "v${BuildConfig.VERSION_NAME}"
         }
-        statusLine.setTextColor(
-            when {
-                isSafe || config.forceBypass -> t.warn
-                else -> t.textSecondary
-            }
-        )
+        statusLine.setTextColor(if (isSafe || config.forceBypass) t.warn else t.textSecondary)
     }
 
     private fun renderActiveTab(animate: Boolean = false) {
@@ -445,18 +426,13 @@ class MainActivity : Activity() {
         contentColumn.removeAllViews()
         when (activeTab) {
             0 -> buildHomeTab()
-            1 -> buildStyleTab()
+            1 -> buildCustomizeTab()
             else -> buildSystemTab()
         }
         if (animate) {
             contentColumn.alpha = 0f
             contentColumn.translationY = 8f * density
-            contentColumn.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(160L)
-                .setInterpolator(BentoMotion.emphasizedDecel)
-                .start()
+            contentColumn.animate().alpha(1f).translationY(0f).setDuration(160L).setInterpolator(BentoMotion.emphasizedDecel).start()
         } else {
             contentColumn.alpha = 1f
             contentColumn.translationY = 0f
@@ -464,7 +440,7 @@ class MainActivity : Activity() {
     }
 
     // =========================================================================
-    // TAB 0 — HOME
+    // TAB 0 — HOME (Status · Style Picker · Live Preview · Quick Actions)
     // =========================================================================
     private fun buildHomeTab() {
         val t = tokens()
@@ -474,7 +450,7 @@ class MainActivity : Activity() {
         if (inSafeMode) {
             val warnCard = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = m3Rounded(t.warnBg, dpF(22), if (surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0, t.warn)
+                background = m3Rounded(t.warnBg, dpF(22))
                 setPadding(dp(18), dp(16), dp(18), dp(16))
             }
             warnCard.addView(TextView(this).apply {
@@ -510,7 +486,7 @@ class MainActivity : Activity() {
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             })
             updCard.addView(TextView(this).apply {
-                text = "Installed v${BuildConfig.VERSION_NAME}" + if (sz.isNotEmpty()) "  ·  $sz" else ""
+                text = "Installed v${BuildConfig.VERSION_NAME}" + if (sz.isNotEmpty()) " · $sz" else ""
                 setTextColor(t.onAccentContainer)
                 alpha = 0.78f
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
@@ -527,28 +503,28 @@ class MainActivity : Activity() {
             addBlock(updCard, topDp = 4)
         }
 
-        // Authentic Android 17 "Use Bento QS" master pill switch banner
+        // Master Enable Banner
         val masterBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             val bg = if (config.enabled) t.accentContainer else t.bgCard
-            val sw = if (!config.enabled && surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0
-            background = m3Ripple(bg, t.ripple, dpF(26), sw, t.stroke)
+            background = m3Ripple(bg, t.ripple, dpF(26))
             setPadding(dp(20), dp(18), dp(18), dp(18))
             isClickable = true
         }
         val mTxt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         mTxt.addView(TextView(this).apply {
-            text = "Use Bento Quick Settings"
+            text = "Custom Quick Settings"
             setTextColor(if (config.enabled) t.onAccentContainer else t.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         })
         mTxt.addView(TextView(this).apply {
             val mode = QsConfig.themeModeNames.getOrElse(config.themeMode) { "Auto" }
-            text = "${config.columns} × ${config.qsRowsPerPage} grid  ·  ${config.transparencyIntensity}% glass  ·  $mode"
+            val styleName = inferStyleName(config)
+            text = if (config.enabled) "$styleName · $mode theme" else "Paused — stock Quick Settings active"
             setTextColor(if (config.enabled) t.onAccentContainer else t.textSecondary)
-            alpha = if (config.enabled) 0.78f else 1f
+            alpha = if (config.enabled) 0.80f else 1f
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setPadding(0, dp(2), 0, 0)
         })
@@ -561,97 +537,39 @@ class MainActivity : Activity() {
         masterBar.setOnClickListener { masterSw.toggle(notify = true) }
         addBlock(masterBar, topDp = 4)
 
-        // Primary action group
-        addSectionGroup(null, t) {
-            actionItem("Edit tiles & layout", "Open drag-and-resize editor, or long-press directly in QS", null) {
-                startActivity(Intent(this@MainActivity, TileEditorActivity::class.java))
-            }
-        }
+        // 2x2 Modern Panel Style Cards
+        addSectionHeader("Panel style", t, topDp = 18)
+        buildStyleGrid(t)
 
-        // Collapsible Live Preview in Portrait
+        // Live Preview (Portrait)
         if (!lastIsLandscape) {
             addBlock(buildPreviewSection(t, forLandscape = false), topDp = 16)
         }
 
-        // Presets directly on canvas (no card-inside-card!)
-        addSectionHeader("Presets · $activePresetName", t, topDp = 22)
-        val pScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            setPadding(0, dp(2), 0, dp(4))
-            setOnScrollChangeListener { _, sx, _, _, _ ->
-                savedPresetScrollX = sx
-            }
-        }
-        val pRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        QsConfig.presets.forEachIndexed { idx, (name, presetCfg) ->
-            val sel = activePresetName == name
-            val bg = if (sel) t.accentContainer else t.bgCard
-            val fg = if (sel) t.onAccentContainer else t.textPrimary
-            val outline = if (!sel && surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0
-            val chip = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                isClickable = true
-                isFocusable = true
-                background = m3Ripple(bg, t.ripple, 999f, outline, t.stroke)
-                setPadding(dp(if (sel) 12 else 16), 0, dp(16), 0)
-                if (sel) {
-                    addView(UiIconView(this@MainActivity, "check", fg), LinearLayout.LayoutParams(dp(15), dp(15)).apply {
-                        marginEnd = dp(6)
-                    })
-                }
-                addView(TextView(this@MainActivity).apply {
-                    text = name
-                    setTextColor(fg)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                    typeface = Typeface.create(if (sel) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
-                    maxLines = 1
-                })
-                setOnClickListener {
-                    savedPresetScrollX = pScroll.scrollX
-                    if (::contentScroll.isInitialized) savedScrollY = contentScroll.scrollY
-                    setActivePreset(name)
-                    applyConfig(
-                        presetCfg.copy(
-                            enabled = config.enabled,
-                            crashGuardEnabled = config.crashGuardEnabled,
-                            microLogEnabled = config.microLogEnabled,
-                            forceBypass = config.forceBypass
-                        ),
-                        immediateSave = true,
-                        rebuildThemeIfChanged = true,
-                        rerenderTab = true,
-                        fromPreset = true
-                    )
-                    toast("Applied $name")
-                }
-            }
-            pRow.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)).apply {
-                if (idx < QsConfig.presets.size - 1) marginEnd = dp(8)
-            })
-        }
-        pScroll.addView(pRow)
-        contentColumn.addView(pScroll)
-        val restoreX = savedPresetScrollX
-        if (restoreX > 0) {
-            pScroll.post { pScroll.scrollTo(restoreX, 0) }
-        }
-
-        // Custom Presets Builder & Share group
+        // Clean 2-Item Quick Actions
         val customPresets = PresetStore.loadAll(this)
-        addSectionGroup("Preset studio", t) {
-            actionItem(
-                "Save current as preset",
-                "Snapshot your current panel style and layout to reuse or share",
-                null
-            ) {
-                showSavePresetDialog()
+        addSectionGroup("Quick actions", t) {
+            if (config.isOneUiStyle) {
+                actionItem(
+                    "Edit layout & toggles",
+                    "Tap the pencil icon inside Quick Settings to customize cards, toggles & 1-Swipe",
+                    null
+                ) {
+                    showOneUiEditHelpDialog()
+                }
+            } else {
+                actionItem(
+                    "Edit tiles & layout",
+                    "Arrange, resize and customize Full & Short Quick Settings",
+                    null
+                ) {
+                    startActivity(Intent(this@MainActivity, TileEditorActivity::class.java))
+                }
             }
             actionItem(
-                "Manage & share presets",
-                if (customPresets.isEmpty()) "Import a friend's preset JSON or browse saved ones"
-                else "${customPresets.size} saved · Apply, export JSON, share or delete",
+                "Saved presets",
+                if (customPresets.isEmpty()) "Save your setup or import a shared preset"
+                else "${customPresets.size} saved · Apply, share or import",
                 if (customPresets.isEmpty()) null else "${customPresets.size}"
             ) {
                 showPresetsManagerDialog()
@@ -659,237 +577,412 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun shareText(title: String, text: String) {
-        runCatching {
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, title)
-                putExtra(Intent.EXTRA_TEXT, text)
+    private fun buildStyleGrid(t: M3Tokens) {
+        data class StyleMeta(val desc: String, val dotColor: Int)
+        fun metaFor(name: String): StyleMeta = when (name) {
+            "One UI" -> StyleMeta("5 frosted cards · In-shade editor", Color.parseColor("#1B76FF"))
+            "iOS Control" -> StyleMeta("Liquid Glass · Semantic controls", Color.parseColor("#0A84FF"))
+            "Solid Dark" -> StyleMeta("Opaque high-contrast Bento", Color.parseColor("#546E7A"))
+            else -> StyleMeta("M3 Expressive · 2D custom grid", Color.parseColor("#67B7F7"))
+        }
+
+        val currentStyleName = inferStyleName(config)
+        val presets = QsConfig.presets
+        var idx = 0
+        while (idx < presets.size) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 0 until 2) {
+                val entry = presets.getOrNull(idx + c)
+                if (entry != null) {
+                    val (name, presetCfg) = entry
+                    val meta = metaFor(name)
+                    val sel = activePresetName == name || (activePresetName == "Custom" && currentStyleName == name)
+                    val bg = if (sel) t.accentContainer else t.bgCard
+                    val titleCol = if (sel) t.onAccentContainer else t.textPrimary
+                    val subCol = if (sel) t.onAccentContainer else t.textSecondary
+
+                    val card = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        isClickable = true
+                        isFocusable = true
+                        background = m3Ripple(bg, t.ripple, dpF(20))
+                        setPadding(dp(14), dp(13), dp(14), dp(13))
+                        setOnClickListener {
+                            if (::contentScroll.isInitialized) savedScrollY = contentScroll.scrollY
+                            setActivePreset(name)
+                            applyConfig(
+                                presetCfg.copy(
+                                    enabled = config.enabled,
+                                    themeMode = if (name == "Solid Dark") 1 else config.themeMode,
+                                    crashGuardEnabled = config.crashGuardEnabled,
+                                    microLogEnabled = config.microLogEnabled,
+                                    forceBypass = config.forceBypass
+                                ),
+                                immediateSave = true,
+                                rebuildThemeIfChanged = true,
+                                rerenderTab = true,
+                                fromPreset = true
+                            )
+                            toast("Switched to $name")
+                        }
+                    }
+
+                    val topRow = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    topRow.addView(View(this).apply {
+                        background = m3Rounded(meta.dotColor, 999f)
+                    }, LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(8) })
+                    topRow.addView(TextView(this).apply {
+                        text = name
+                        setTextColor(titleCol)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    if (sel) {
+                        topRow.addView(UiIconView(this, "check", titleCol), LinearLayout.LayoutParams(dp(15), dp(15)))
+                    }
+                    card.addView(topRow)
+
+                    card.addView(TextView(this).apply {
+                        text = meta.desc
+                        setTextColor(subCol)
+                        alpha = if (sel) 0.78f else 1f
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(0, dp(5), 0, 0)
+                    })
+
+                    row.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                        if (c == 0) marginEnd = dp(8)
+                    })
+                } else {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                }
             }
-            startActivity(Intent.createChooser(intent, title))
-        }.onFailure {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText(title, text))
-            toast("Copied preset JSON to clipboard")
+            contentColumn.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                if (idx > 0) topMargin = dp(8)
+            })
+            idx += 2
         }
     }
 
-    private fun showSavePresetDialog() {
+    private fun showOneUiEditHelpDialog() {
         val t = tokens()
-        val nameEt = EditText(this).apply {
-            hint = "Preset name (e.g. Clean Glass)"
-            setTextColor(t.textPrimary)
-            setHintTextColor(t.textTertiary)
-            setSingleLine(true)
-        }
-        val authorEt = EditText(this).apply {
-            hint = "Author (optional)"
-            setTextColor(t.textPrimary)
-            setHintTextColor(t.textTertiary)
-            setSingleLine(true)
-        }
-        val descEt = EditText(this).apply {
-            hint = "Short note (optional)"
-            setTextColor(t.textPrimary)
-            setHintTextColor(t.textTertiary)
-            setSingleLine(true)
-        }
-        val wrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(8), dp(22), 0)
-            addView(nameEt)
-            addView(authorEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-            addView(descEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-        }
         styleAndShow(
             AlertDialog.Builder(this)
-                .setTitle("Save current preset")
-                .setView(wrap)
-                .setPositiveButton("Save") { _, _ ->
-                    val name = nameEt.text?.toString()?.trim().orEmpty()
-                    if (name.isEmpty()) {
-                        toast("Enter a preset name")
-                        return@setPositiveButton
-                    }
-                    if (QsConfig.isReservedPresetName(name)) {
-                        toast("\"$name\" is a built-in preset name — pick a custom name")
-                        return@setPositiveButton
-                    }
-                    PresetStore.save(
-                        this,
-                        name = name,
-                        author = authorEt.text?.toString().orEmpty(),
-                        description = descEt.text?.toString().orEmpty(),
-                        config = config
-                    )
-                    setActivePreset(name)
-                    renderActiveTab()
-                    toast("Saved \"$name\"")
-                }
-                .setNegativeButton("Cancel", null),
+                .setTitle("Editing One UI Quick Panel")
+                .setMessage(
+                    "One UI includes its own native 3-tab editor directly inside the shade:\n\n" +
+                        "1. Pull down Quick Settings fully.\n" +
+                        "2. Tap the pencil (✏) icon at the top right.\n" +
+                        "3. Switch between Cards, Toggles, and 1-Swipe to reorder, show/hide, or drag tiles."
+                )
+                .setPositiveButton("Got it", null),
             t
         )
     }
 
-    private fun showImportPresetDialog() {
+    // =========================================================================
+    // TAB 1 — CUSTOMIZE (100% Style-Aware — Only Working Settings Shown!)
+    // =========================================================================
+    private fun buildCustomizeTab() {
         val t = tokens()
-        val input = EditText(this).apply {
-            hint = "Paste QS Studio preset JSON..."
-            setTextColor(t.textPrimary)
-            setHintTextColor(t.textTertiary)
-            minLines = 5
-        }
-        val wrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(8), dp(22), 0)
-            addView(input)
-        }
-        styleAndShow(
-            AlertDialog.Builder(this)
-                .setTitle("Import preset JSON")
-                .setView(wrap)
-                .setPositiveButton("Import") { _, _ ->
-                    val parsed = CustomPreset.parseImport(input.text?.toString().orEmpty())
-                    if (parsed == null) {
-                        toast("Invalid preset JSON")
-                        return@setPositiveButton
-                    }
-                    val safePreset = if (QsConfig.isReservedPresetName(parsed.name)) {
-                        parsed.copy(name = "${parsed.name} Custom")
-                    } else parsed
-                    PresetStore.addImported(this, safePreset)
-                    renderActiveTab()
-                    toast("Imported \"${safePreset.name}\"")
-                }
-                .setNegativeButton("Cancel", null),
-            t
-        )
-    }
+        val isOneUi = config.isOneUiStyle
+        val isIos = config.isIosStyle
+        val isBento = !isOneUi && !isIos
 
-    private fun showRenamePresetDialog(preset: CustomPreset) {
-        val t = tokens()
-        val input = EditText(this).apply {
-            setText(preset.name)
-            setTextColor(t.textPrimary)
-            setHintTextColor(t.textTertiary)
-            setSingleLine(true)
+        // Subtle banner telling the user which style they're tuning
+        val pill = TextView(this).apply {
+            text = "Customizing ${inferStyleName(config)} · showing only options for this style"
+            setTextColor(t.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            background = m3Rounded(t.bgCard, dpF(16))
         }
-        val wrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(8), dp(22), 0)
-            addView(input)
-        }
-        styleAndShow(
-            AlertDialog.Builder(this)
-                .setTitle("Rename preset")
-                .setView(wrap)
-                .setPositiveButton("Save") { _, _ ->
-                    val next = input.text?.toString()?.trim().orEmpty()
-                    if (next.isEmpty()) {
-                        toast("Enter a preset name")
-                        return@setPositiveButton
-                    }
-                    if (QsConfig.isReservedPresetName(next)) {
-                        toast("\"$next\" is a built-in preset name — pick another")
-                        return@setPositiveButton
-                    }
-                    if (PresetStore.rename(this, preset.id, next)) {
-                        if (activePresetName == preset.name) setActivePreset(next)
-                        renderActiveTab()
-                        toast("Renamed to \"$next\"")
-                    }
-                }
-                .setNegativeButton("Cancel", null),
-            t
-        )
-    }
+        addBlock(pill, topDp = 2)
 
-    private fun showPresetsManagerDialog() {
-        val t = tokens()
-        val list = PresetStore.loadAll(this)
-        showSheetDialog("Your presets") {
-            actionItem("Import preset JSON", "Paste a shared preset from clipboard", null, titleColor = t.accent) {
-                showImportPresetDialog()
+        // 1) APPEARANCE
+        addSectionGroup("Appearance", t) {
+            segmentedItem("Theme", QsConfig.themeModeNames, config.themeMode) { idx ->
+                applyConfig(config.copy(themeMode = idx), immediateSave = true, rebuildThemeIfChanged = true)
             }
-            if (list.isEmpty()) {
-                customItem {
-                    TextView(this@MainActivity).apply {
-                        text = "No saved presets yet. Use \"Save current as preset\" on Home to build your first one."
-                        setTextColor(t.textSecondary)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                        setPadding(dp(18), dp(16), dp(18), dp(16))
-                    }
+            if (isOneUi) {
+                switchItem("Dynamic wallpaper accent", "Use Monet color instead of Samsung Blue", config.useMonetAccent) {
+                    applyConfig(config.copy(useMonetAccent = it), immediateSave = true)
+                }
+                switchItem("Clock & date in panel", "Show extra clock below the status bar", config.showHeaderDate) {
+                    applyConfig(config.copy(showHeaderDate = it), immediateSave = true)
+                }
+            } else if (isIos) {
+                segmentedItem("Liquid Glass finish", listOf("Clear", "Tinted"), config.glassTintMode) { idx ->
+                    applyConfig(config.copy(glassTintMode = idx), immediateSave = true)
                 }
             } else {
-                list.forEach { preset ->
-                    val meta = buildString {
-                        if (preset.author.isNotBlank()) append("by ${preset.author}")
-                        if (preset.description.isNotBlank()) {
-                            if (isNotEmpty()) append(" · ")
-                            append(preset.description)
-                        }
-                        if (isEmpty()) append("Custom preset · Tap for options")
+                sliderItem(
+                    "Glass transparency",
+                    config.transparencyIntensity, 0, 100, "%",
+                    quickChips = listOf("Solid" to 0, "Frost" to 45, "Glass" to 65, "Clear" to 85)
+                ) { v ->
+                    applyConfig(config.copy(transparencyIntensity = v, panelTranslucentMode = v > 0))
+                }
+                switchItem("Dynamic wallpaper accent", "Follow system Monet palette", config.useMonetAccent) {
+                    applyConfig(config.copy(useMonetAccent = it), rerenderTab = true)
+                }
+                switchItem("Adaptive frost tint", "Blend neutral glass when blur is enabled", config.useAxionGlassTint) {
+                    applyConfig(config.copy(useAxionGlassTint = it))
+                }
+                actionItem(
+                    "Custom colors",
+                    if (config.useMonetAccent) "Monet accent active" else "Accent, surfaces, icons and tint",
+                    null
+                ) {
+                    showCustomColorsDialog()
+                }
+            }
+        }
+
+        // 2) BEHAVIOR & SHORT QS
+        addSectionGroup("Quick Settings behavior", t) {
+            switchItem("1-Swipe Compact strip", "Show custom quick controls above notifications", config.showBentoQqs) {
+                applyConfig(config.copy(showBentoQqs = it), immediateSave = true, rerenderTab = true)
+            }
+            if (config.showBentoQqs) {
+                switchItem("Remove empty notification gap", "Pull notifications snugly below Compact QS", config.qqsCollapseEmptySpace) {
+                    applyConfig(config.copy(qqsCollapseEmptySpace = it), immediateSave = true)
+                }
+                sliderItem("Notification gap", config.qqsBottomGap, 0, 36, "dp") { v ->
+                    applyConfig(config.copy(qqsBottomGap = v))
+                }
+            }
+            switchItem("Landscape split-shade", "QS on left, notifications on right (Restart UI)", config.landscapeSplitShade) {
+                applyConfig(config.copy(landscapeSplitShade = it), immediateSave = true)
+            }
+            switchItem("Haptic feedback", "Subtle tactile ticks on toggles and sliders", config.sliderHaptics) {
+                applyConfig(config.copy(sliderHaptics = it), immediateSave = true)
+            }
+        }
+
+        // 3) MEDIA & FLASHLIGHT
+        addSectionGroup("Media & flashlight", t) {
+            if (isBento) {
+                switchItem("Show media card", "Album artwork and playback controls", config.showMediaCard) {
+                    applyConfig(config.copy(showMediaCard = it), rerenderTab = true)
+                }
+                if (config.showMediaCard) {
+                    scrollableChoiceItem("Media card style", QsConfig.mediaStyleNames, config.mediaStyle) { idx ->
+                        applyConfig(config.copy(mediaStyle = idx), immediateSave = true)
                     }
-                    actionItem(preset.name, meta, null) {
-                        val options = arrayOf("Apply", "Rename", "Copy JSON", "Share preset", "Delete")
-                        styleAndShow(
-                            AlertDialog.Builder(this@MainActivity)
-                                .setTitle(preset.name)
-                                .setItems(options) { _, which ->
-                                    when (which) {
-                                        0 -> {
-                                            val cfg = preset.toConfigOrNull()
-                                            if (cfg != null) {
-                                                setActivePreset(preset.name)
-                                                applyConfig(
-                                                    cfg.copy(
-                                                        enabled = config.enabled,
-                                                        crashGuardEnabled = config.crashGuardEnabled,
-                                                        microLogEnabled = config.microLogEnabled,
-                                                        forceBypass = config.forceBypass
-                                                    ),
-                                                    immediateSave = true,
-                                                    rebuildThemeIfChanged = true,
-                                                    rerenderTab = true,
-                                                    fromPreset = true
-                                                )
-                                                toast("Applied \"${preset.name}\"")
-                                            }
-                                        }
-                                        1 -> showRenamePresetDialog(preset)
-                                        2 -> {
-                                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            cm.setPrimaryClip(ClipData.newPlainText("QS Studio Preset", preset.toShareJson()))
-                                            toast("Copied \"${preset.name}\" JSON")
-                                        }
-                                        3 -> shareText("QS Studio preset: ${preset.name}", preset.toShareJson())
-                                        4 -> {
-                                            PresetStore.delete(this@MainActivity, preset.id)
-                                            if (activePresetName == preset.name) setActivePreset("Custom")
-                                            renderActiveTab()
-                                            toast("Deleted \"${preset.name}\"")
-                                        }
-                                    }
-                                }
-                                .setNegativeButton("Close", null),
-                            t
-                        )
+                    switchItem("Show timeline seek bar", "Draggable playback scrubber", config.mediaShowSeekBar) {
+                        applyConfig(config.copy(mediaShowSeekBar = it))
                     }
+                }
+            }
+            switchItem("Auto-crop video black bars", "Trim letterbox bars on YouTube & video art", config.mediaTrimLetterbox) {
+                applyConfig(config.copy(mediaTrimLetterbox = it), immediateSave = true)
+            }
+            switchItem("Long-press media to expand", "Tap opens app · long-press opens expanded player", config.mediaPopupOnLongPress) {
+                applyConfig(config.copy(mediaPopupOnLongPress = it), immediateSave = true)
+            }
+            sliderItem("Flashlight default brightness", config.torchIntensityPercent, 10, 100, "%") { v ->
+                applyConfig(config.copy(torchIntensityPercent = v))
+            }
+            actionItem(
+                "Test flashlight popup",
+                "Preview ${inferStyleName(config)} intensity slider live",
+                null
+            ) {
+                previewTorchDialog()
+            }
+        }
+
+        // 4) BENTO LAYOUT & SHAPES (ONLY shown for Bento Classic / Solid Dark)
+        if (isBento) {
+            addSectionGroup("Grid & tile shapes", t) {
+                segmentedItem("Columns", listOf("4 columns", "5 columns"), if (config.columns == 5) 1 else 0) { idx ->
+                    applyConfig(config.copy(columns = if (idx == 1) 5 else 4), immediateSave = true)
+                }
+                switchItem("Horizontal paged swipe", "Swipe pages left/right instead of vertical scroll", config.qsHorizontalPaging) {
+                    applyConfig(config.copy(qsHorizontalPaging = it))
+                }
+                sliderItem("Rows per page", config.qsRowsPerPage, 3, 7, "") { v ->
+                    applyConfig(config.copy(qsRowsPerPage = v))
+                }
+                segmentedItem("Slider style", QsConfig.sliderStyleNames, config.sliderStyle) { idx ->
+                    applyConfig(config.copy(sliderStyle = idx), immediateSave = true)
+                }
+                sliderItem("Tile corner shape", config.tileRadius.coerceAtMost(60), 0, 60, "dp", circleAt = 56) { v ->
+                    applyConfig(config.copy(tileRadius = if (v >= 56) 999 else v))
+                }
+                switchItem("Labels on 1×1 tiles", "Show text under single icons", config.tileShowLabel) {
+                    applyConfig(config.copy(tileShowLabel = it))
+                }
+                switchItem("Subtitles on 2×1 pills", "Wi-Fi network & Bluetooth device name", config.pillShowSubtitle) {
+                    applyConfig(config.copy(pillShowSubtitle = it))
+                }
+                actionItem("Density & spacing", "Side margins, gaps and pill height", null) {
+                    showCompactSpacingDialog()
                 }
             }
         }
     }
 
+    // =========================================================================
+    // TAB 2 — SYSTEM (Updates · Backup & Reset · Safety & Developer Sheet)
+    // =========================================================================
+    private fun buildSystemTab() {
+        val t = tokens()
+
+        addSectionGroup("Updates", t) {
+            customItem {
+                val wrap = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(18), dp(15), dp(18), dp(15))
+                }
+                wrap.addView(TextView(this@MainActivity).apply {
+                    text = "QS Studio v${BuildConfig.VERSION_NAME}"
+                    setTextColor(t.textPrimary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                })
+                wrap.addView(TextView(this@MainActivity).apply {
+                    text = "Build ${BuildConfig.VERSION_CODE} · Direct GitHub APK updates"
+                    setTextColor(t.textSecondary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setPadding(0, dp(2), 0, dp(12))
+                })
+                val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(makePillButton(if (checkingUpdate) "Checking…" else "Check for updates", t.accent, t.accentInk, t) {
+                    runUpdateCheck(manual = true)
+                }, LinearLayout.LayoutParams(0, dp(40), 1.35f).apply { marginEnd = dp(8) })
+                row.addView(makePillButton("Releases", t.bgHigh, t.textPrimary, t) {
+                    openReleasesInBrowser(AppUpdater.RELEASES_PAGE_URL)
+                }, LinearLayout.LayoutParams(0, dp(40), 0.75f))
+                wrap.addView(row)
+                wrap
+            }
+            switchItem("Auto-check every 6 hours", "Check for new releases when opening app", AppUpdater.isAutoCheckEnabled(this@MainActivity)) {
+                AppUpdater.setAutoCheckEnabled(this@MainActivity, it)
+            }
+        }
+
+        addSectionGroup("Backup & reset", t) {
+            actionItem("Export config JSON", "Copy your full settings & layout to clipboard", null) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("QS Studio Config", config.toJson()))
+                toast("Config copied to clipboard")
+            }
+            actionItem("Import config JSON", "Restore settings from a copied backup", null) {
+                showImportDialog()
+            }
+            actionItem("Reset current style", "Restore clean defaults for ${inferStyleName(config)}", null, titleColor = t.warn) {
+                val targetName = inferStyleName(config)
+                val targetPreset = QsConfig.presets.firstOrNull { it.first == targetName }?.second ?: QsConfig()
+                styleAndShow(
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Reset $targetName?")
+                        .setMessage("Restores default layout and settings for $targetName.")
+                        .setPositiveButton("Reset") { _, _ ->
+                            setActivePreset(targetName)
+                            applyConfig(
+                                targetPreset.copy(
+                                    enabled = config.enabled,
+                                    crashGuardEnabled = config.crashGuardEnabled,
+                                    microLogEnabled = config.microLogEnabled,
+                                    forceBypass = config.forceBypass
+                                ),
+                                immediateSave = true,
+                                rebuildThemeIfChanged = true,
+                                rerenderTab = true,
+                                fromPreset = true
+                            )
+                            toast("Restored $targetName defaults")
+                        }
+                        .setNegativeButton("Cancel", null),
+                    t
+                )
+            }
+        }
+
+        addSectionGroup("Safety & tools", t) {
+            switchItem(
+                "Temporarily use stock QS",
+                if (config.forceBypass) "Bypass active — custom QS paused" else "Switch back to system Quick Settings without disabling module",
+                config.forceBypass,
+                titleColor = if (config.forceBypass) t.warn else null
+            ) {
+                applyConfig(config.copy(forceBypass = it), immediateSave = true, rerenderTab = true)
+            }
+            switchItem("Accidental touch guard", "Lock slider axis and ignore stray touches during swipe", config.accidentalTouchGuard) {
+                applyConfig(config.copy(accidentalTouchGuard = it), immediateSave = true)
+            }
+            val kb = MicroLogger.fileSizeBytes(this@MainActivity) / 1024L
+            actionItem(
+                "Developer & diagnostics",
+                "Crash watchdog, hook health, micro-trace logs & Safe Mode",
+                if (kb > 0L) "${kb} KB" else null
+            ) {
+                showDeveloperToolsDialog()
+            }
+        }
+    }
+
+    private fun showDeveloperToolsDialog() {
+        val t = tokens()
+        val kb = MicroLogger.fileSizeBytes(this) / 1024L
+        val tokenSet = AppUpdater.getToken(this).isNotEmpty()
+        showSheetDialog("Developer & diagnostics") {
+            switchItem("Crash-loop watchdog", "Auto-pause module after 3 crashes in 30s", config.crashGuardEnabled) {
+                applyConfig(config.copy(crashGuardEnabled = it), immediateSave = true)
+            }
+            switchItem("Micro-trace logging", "Record layout, expansion & touch events", config.microLogEnabled) {
+                MicroLogger.setEnabled(it)
+                applyConfig(config.copy(microLogEnabled = it), immediateSave = true)
+            }
+            actionItem("Hook diagnostics", "View SystemUI hook health & dimensions", null) {
+                showDiagnosticsDialog()
+            }
+            actionItem("Micro-trace logs", "Filter, inspect or copy recorded events", "${kb} KB") {
+                showMicroLogsDialog()
+            }
+            actionItem("Reset Safe Mode", "Clear CrashGuard lock and re-enable QS", null) {
+                resetSafeMode()
+            }
+            actionItem("GitHub token", if (tokenSet) "Saved locally" else "Optional (only for private repos)", null) {
+                showPrivateRepoTokenDialog()
+            }
+        }
+    }
+
+    private fun showCompactSpacingDialog() {
+        val t = tokens()
+        showSheetDialog("Density & spacing") {
+            sliderItem("Side margins", config.outerPaddingH, 8, 32, "dp") { applyConfig(config.copy(outerPaddingH = it)) }
+            sliderItem("Grid gap", config.gapH, 6, 22, "dp") { applyConfig(config.copy(gapH = it, gapV = it)) }
+            sliderItem("Pill height", config.pillHeight, 56, 96, "dp") { applyConfig(config.copy(pillHeight = it)) }
+            actionItem("Restore defaults", "Reset margins, gap and pill height", null, titleColor = t.accent) {
+                val d = QsConfig()
+                applyConfig(
+                    config.copy(outerPaddingH = d.outerPaddingH, gapH = d.gapH, gapV = d.gapV, pillHeight = d.pillHeight),
+                    immediateSave = true,
+                    rerenderTab = true
+                )
+                toast("Spacing restored")
+            }
+        }
+    }
+
+    // =========================================================================
+    // LIVE PREVIEW CARD
+    // =========================================================================
     private fun buildPreviewSection(t: M3Tokens, forLandscape: Boolean): View {
-        val outlineW = if (surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = m3Rounded(
-                if (surfaceStyle == SurfaceStyle.FLAT) Color.TRANSPARENT else t.bgCard,
-                dpF(22),
-                outlineW,
-                t.stroke
-            )
+            background = m3Rounded(t.bgCard, dpF(22))
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         val bar = LinearLayout(this).apply {
@@ -898,9 +991,9 @@ class MainActivity : Activity() {
             setPadding(dp(4), 0, dp(2), if (previewExpanded || forLandscape) dp(10) else 0)
         }
         val title = TextView(this).apply {
-            text = "Preview"
+            text = "Live preview"
             setTextColor(t.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             if (!forLandscape) {
                 setOnClickListener {
@@ -912,23 +1005,11 @@ class MainActivity : Activity() {
         bar.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
         if (previewExpanded || forLandscape) {
-            val modeToggle = makeConnectedSegments(
-                listOf("Full", "Short"),
-                if (previewQqs) 1 else 0,
-                t,
-                heightDp = 30,
-                compact = true
-            ) { idx ->
+            val modeToggle = makeConnectedSegments(listOf("Full", "1-Swipe"), if (previewQqs) 1 else 0, t, heightDp = 30, compact = true) { idx ->
                 previewQqs = idx == 1
                 livePreview?.previewQqs = previewQqs
             }
-            val orientToggle = makeConnectedSegments(
-                listOf("Port", "Land"),
-                if (previewLandscape) 1 else 0,
-                t,
-                heightDp = 30,
-                compact = true
-            ) { idx ->
+            val orientToggle = makeConnectedSegments(listOf("Port", "Land"), if (previewLandscape) 1 else 0, t, heightDp = 30, compact = true) { idx ->
                 previewLandscape = idx == 1
                 livePreview?.previewLandscape = previewLandscape
             }
@@ -958,10 +1039,7 @@ class MainActivity : Activity() {
         if (previewExpanded || forLandscape) {
             val pScroll = ScrollView(this).apply {
                 isVerticalScrollBarEnabled = false
-                background = m3Rounded(
-                    if (t.isDark) Color.parseColor("#0D1012") else Color.parseColor("#DCE3EA"),
-                    dpF(16)
-                )
+                background = m3Rounded(if (t.isDark) Color.parseColor("#0D1012") else Color.parseColor("#DCE3EA"), dpF(16))
                 clipToOutline = true
             }
             val pv = BentoPreviewView(this).apply {
@@ -976,7 +1054,7 @@ class MainActivity : Activity() {
                 pScroll,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
-                    if (forLandscape) 0 else dp(224),
+                    if (forLandscape) 0 else dp(232),
                     if (forLandscape) 1f else 0f
                 )
             )
@@ -985,241 +1063,12 @@ class MainActivity : Activity() {
     }
 
     // =========================================================================
-    // TAB 1 — STYLE
-    // =========================================================================
-    private fun buildStyleTab() {
-        val t = tokens()
-
-        addSectionGroup("App appearance", t) {
-            segmentedItem("Theme", QsConfig.themeModeNames, config.themeMode) { idx ->
-                applyConfig(config.copy(themeMode = idx), immediateSave = true, rebuildThemeIfChanged = true)
-            }
-            segmentedItem("Surface & border", SurfaceStyle.values().map { it.label }, surfaceStyle.index) { idx ->
-                setSurfaceStyle(SurfaceStyle.fromIndex(idx))
-            }
-        }
-
-        addSectionGroup("Panel glass", t) {
-            sliderItem("Transparency", config.transparencyIntensity, 0, 100, "%", quickChips = listOf("Solid" to 0, "Frost" to 45, "Glass" to 65, "Clear" to 85)) { v ->
-                applyConfig(config.copy(transparencyIntensity = v, panelTranslucentMode = v > 0))
-            }
-            sliderItem("Scrim tint depth", config.panelTintAlpha, 0, 255, "") { v ->
-                applyConfig(config.copy(panelTintAlpha = v))
-            }
-            switchItem("Dynamic Monet accent", "Follow wallpaper colors in light and dark mode", config.useMonetAccent) {
-                applyConfig(config.copy(useMonetAccent = it), rerenderTab = true)
-            }
-            switchItem("Adaptive Axion frost", "Neutral glass tint when blur is active", config.useAxionGlassTint) {
-                applyConfig(config.copy(useAxionGlassTint = it))
-            }
-            actionItem(
-                "Custom colors",
-                if (config.useMonetAccent) "Using wallpaper palette (Monet on)" else "Override accent, icons, surfaces and tracks",
-                null
-            ) {
-                showCustomColorsDialog()
-            }
-        }
-
-        addSectionGroup("Media player", t) {
-            switchItem("Show media card", "Album artwork and playback controls", config.showMediaCard) {
-                applyConfig(config.copy(showMediaCard = it), rerenderTab = true)
-            }
-            if (config.showMediaCard) {
-                scrollableChoiceItem("Card style", QsConfig.mediaStyleNames, config.mediaStyle) { idx ->
-                    applyConfig(config.copy(mediaStyle = idx), immediateSave = true)
-                }
-                sliderItem("Artwork dim", config.mediaArtDim, 0, 90, "%") { v ->
-                    applyConfig(config.copy(mediaArtDim = v))
-                }
-                switchItem("Show seek bar", "Progress bar and playback timestamps", config.mediaShowSeekBar) {
-                    applyConfig(config.copy(mediaShowSeekBar = it))
-                }
-                switchItem("Auto-crop black bars", "Trim letterbox bars on videos and thumbnails", config.mediaTrimLetterbox) {
-                    applyConfig(config.copy(mediaTrimLetterbox = it))
-                }
-                switchItem("Long-press for popup", "Tap opens app, long-press expands media", config.mediaPopupOnLongPress) {
-                    applyConfig(config.copy(mediaPopupOnLongPress = it))
-                }
-                actionItem("Play/pause button", "Size, corner radius, border and position", null) {
-                    showPlayButtonTuningDialog()
-                }
-            }
-        }
-
-        addSectionGroup("Tiles & sliders", t) {
-            switchItem("Volume & brightness sliders", "Vertical capsule sliders in the grid", config.showVerticalSliders) {
-                applyConfig(config.copy(showVerticalSliders = it))
-            }
-            segmentedItem("Slider style", QsConfig.sliderStyleNames, config.sliderStyle) { idx ->
-                applyConfig(config.copy(sliderStyle = idx), immediateSave = true)
-            }
-            sliderItem("Tile corner shape", config.tileRadius.coerceAtMost(60), 0, 60, "dp", circleAt = 56) { v ->
-                applyConfig(config.copy(tileRadius = if (v >= 56) 999 else v))
-            }
-            switchItem("Labels on 1×1 tiles", "Show text under circular icons", config.tileShowLabel) {
-                applyConfig(config.copy(tileShowLabel = it))
-            }
-            switchItem("Subtitles on 2×1 pills", "Wi-Fi network name and Bluetooth status", config.pillShowSubtitle) {
-                applyConfig(config.copy(pillShowSubtitle = it))
-            }
-            switchItem("Haptic feedback", "Subtle ticks on taps and sliders", config.sliderHaptics) {
-                applyConfig(config.copy(sliderHaptics = it))
-            }
-            switchItem("Press scale physics", "Tactile squeeze matching tile size", config.areaPressScale) {
-                applyConfig(config.copy(areaPressScale = it))
-            }
-        }
-    }
-
-    // =========================================================================
-    // TAB 2 — SYSTEM
-    // =========================================================================
-    private fun buildSystemTab() {
-        val t = tokens()
-
-        addSectionGroup("Short QS (single swipe)", t) {
-            switchItem("Customize Short QS", "Show Bento widgets on single shade pull", config.showBentoQqs) {
-                applyConfig(config.copy(showBentoQqs = it), rerenderTab = true)
-            }
-            if (config.showBentoQqs) {
-                switchItem("Pull notifications up", "Fit notification shade snugly below Short QS", config.qqsCollapseEmptySpace) {
-                    applyConfig(config.copy(qqsCollapseEmptySpace = it))
-                }
-                switchItem("Extra icon row", "Add a quick circular row below widgets", config.qqsShowIconRow) {
-                    applyConfig(config.copy(qqsShowIconRow = it))
-                }
-                sliderItem("Notification gap", config.qqsBottomGap, 0, 48, "dp") { v ->
-                    applyConfig(config.copy(qqsBottomGap = v))
-                }
-            }
-        }
-
-        addSectionGroup("Grid & landscape", t) {
-            switchItem("Horizontal paged Full QS", "Swipe pages left/right instead of vertical scroll", config.qsHorizontalPaging) {
-                applyConfig(config.copy(qsHorizontalPaging = it))
-            }
-            sliderItem("Rows per page", config.qsRowsPerPage, 3, 7, "") { v ->
-                applyConfig(config.copy(qsRowsPerPage = v))
-            }
-            segmentedItem("Columns", listOf("4 columns", "5 columns"), if (config.columns == 5) 1 else 0) { idx ->
-                applyConfig(config.copy(columns = if (idx == 1) 5 else 4), immediateSave = true)
-            }
-            switchItem("Landscape split-shade", "QS on left, notifications on right (restart UI)", config.landscapeSplitShade) {
-                applyConfig(config.copy(landscapeSplitShade = it), immediateSave = true)
-            }
-            actionItem("Header & spacing", "Header row, gaps, padding and widget heights", null) {
-                showHeaderAndSpacingDialog()
-            }
-        }
-
-        addSectionGroup("Torch popup", t) {
-            switchItem("Themed torch slider", "System-matched brightness intensity popup", config.customTorchDialog) {
-                applyConfig(config.copy(customTorchDialog = it), immediateSave = true)
-            }
-            sliderItem("Default brightness", config.torchIntensityPercent, 10, 100, "%") { v ->
-                applyConfig(config.copy(torchIntensityPercent = v))
-            }
-            actionItem("Preview torch popup", "Test flashlight brightness slider live", null) {
-                previewTorchDialog()
-            }
-        }
-
-        addSectionGroup("Updates", t) {
-            val tokenSet = AppUpdater.getToken(this@MainActivity).isNotEmpty()
-            customItem {
-                val wrap = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(18), dp(15), dp(18), dp(15))
-                }
-                wrap.addView(TextView(this@MainActivity).apply {
-                    text = "Version ${BuildConfig.VERSION_NAME}"
-                    setTextColor(t.textPrimary)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-                })
-                wrap.addView(TextView(this@MainActivity).apply {
-                    text = "Build ${BuildConfig.VERSION_CODE} · " + if (tokenSet) "Private token saved" else "Public APK mirror"
-                    setTextColor(t.textSecondary)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                    setPadding(0, dp(2), 0, dp(12))
-                })
-                val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
-                row.addView(makePillButton(if (checkingUpdate) "Checking…" else "Check for updates", t.accent, t.accentInk, t) {
-                    runUpdateCheck(manual = true)
-                }, LinearLayout.LayoutParams(0, dp(40), 1.35f).apply { marginEnd = dp(8) })
-                row.addView(makePillButton("Releases", t.bgHigh, t.textPrimary, t) {
-                    openReleasesInBrowser(AppUpdater.RELEASES_PAGE_URL)
-                }, LinearLayout.LayoutParams(0, dp(40), 0.75f))
-                wrap.addView(row)
-                wrap
-            }
-            switchItem("Auto-check every 6 hours", "Check GitHub Releases when opening app", AppUpdater.isAutoCheckEnabled(this@MainActivity)) {
-                AppUpdater.setAutoCheckEnabled(this@MainActivity, it)
-            }
-            actionItem("GitHub token", if (tokenSet) "Configured locally" else "Optional, only for private repos", null) {
-                showPrivateRepoTokenDialog()
-            }
-        }
-
-        addSectionGroup("Backup", t) {
-            customItem {
-                val row = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(dp(18), dp(14), dp(18), dp(14))
-                }
-                row.addView(makePillButton("Export JSON", t.bgHigh, t.textPrimary, t) {
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("QS Studio Config", config.toJson()))
-                    toast("Config copied to clipboard")
-                }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(8) })
-                row.addView(makePillButton("Import JSON", t.bgHigh, t.textPrimary, t) {
-                    showImportDialog()
-                }, LinearLayout.LayoutParams(0, dp(40), 1f))
-                row
-            }
-        }
-
-        addSectionGroup("Troubleshooting", t) {
-            switchItem("Accidental touch guard", "Lock slider axis and ignore stray taps", config.accidentalTouchGuard) {
-                applyConfig(config.copy(accidentalTouchGuard = it), immediateSave = true)
-            }
-            switchItem("Crash-loop watchdog", "Auto-pause after 3 crashes in 30s", config.crashGuardEnabled) {
-                applyConfig(config.copy(crashGuardEnabled = it))
-            }
-            switchItem(
-                "Force stock QS",
-                if (config.forceBypass) "Bypass active — Bento QS paused" else "Temporarily bypass Bento QS",
-                config.forceBypass,
-                titleColor = if (config.forceBypass) t.warn else null
-            ) {
-                applyConfig(config.copy(forceBypass = it), immediateSave = true, rerenderTab = true)
-            }
-            switchItem("Micro-trace logging", "Record UI, layout and touch events", config.microLogEnabled) {
-                MicroLogger.setEnabled(it)
-                applyConfig(config.copy(microLogEnabled = it), immediateSave = true)
-            }
-            actionItem("Diagnostics", "Hook health, dimensions and state snapshot", null) {
-                showDiagnosticsDialog()
-            }
-            val kb = MicroLogger.fileSizeBytes(this@MainActivity) / 1024L
-            actionItem("Micro-trace logs", "Filter and copy recorded events", "${kb} KB") {
-                showMicroLogsDialog()
-            }
-            actionItem("Reset Safe Mode", "Clear CrashGuard lock and restore Bento QS", null) {
-                resetSafeMode()
-            }
-        }
-    }
-
-    // =========================================================================
-    // ANDROID 17 M3 EXPRESSIVE SEGMENTED GROUP DSL
+    // MATERIAL 3 EXPRESSIVE GROUP DSL (BORDERLESS TONAL)
     // =========================================================================
     private inner class GroupScope(private val ctx: Context, private val t: M3Tokens) {
         val items = mutableListOf<View>()
 
-        fun customItem(factory: () -> View) {
-            items.add(factory())
-        }
+        fun customItem(factory: () -> View) { items.add(factory()) }
 
         fun actionItem(
             title: String,
@@ -1233,20 +1082,20 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 isClickable = true
                 isFocusable = true
-                setPadding(dp(18), dp(15), dp(16), dp(15))
+                setPadding(dp(18), dp(14), dp(16), dp(14))
                 setOnClickListener { onClick() }
             }
             val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
             col.addView(TextView(ctx).apply {
                 text = title
                 setTextColor(titleColor ?: t.textPrimary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.2f)
             })
             if (subtitle.isNotEmpty()) {
                 col.addView(TextView(ctx).apply {
                     text = subtitle
                     setTextColor(t.textSecondary)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
                     setLineSpacing(2f * density, 1f)
                     setPadding(0, dp(2), 0, 0)
                 })
@@ -1256,7 +1105,7 @@ class MainActivity : Activity() {
                 row.addView(TextView(ctx).apply {
                     text = trailingValue
                     setTextColor(t.textSecondary)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
                     fontFeatureSettings = "tnum"
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = dp(6)
@@ -1278,19 +1127,19 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 isClickable = true
                 isFocusable = true
-                setPadding(dp(18), dp(14), dp(16), dp(14))
+                setPadding(dp(18), dp(13), dp(16), dp(13))
             }
             val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
             col.addView(TextView(ctx).apply {
                 text = title
                 setTextColor(titleColor ?: t.textPrimary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.2f)
             })
             if (subtitle.isNotEmpty()) {
                 col.addView(TextView(ctx).apply {
                     text = subtitle
                     setTextColor(t.textSecondary)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
                     setLineSpacing(2f * density, 1f)
                     setPadding(0, dp(2), 0, 0)
                 })
@@ -1318,7 +1167,7 @@ class MainActivity : Activity() {
             fun fmt(v: Int) = if (circleAt > 0 && v >= circleAt) "Circle" else "$v$unit"
             val wrap = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(18), dp(14), dp(18), dp(12))
+                setPadding(dp(18), dp(13), dp(18), dp(11))
             }
             val top = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1328,12 +1177,12 @@ class MainActivity : Activity() {
             top.addView(TextView(ctx).apply {
                 text = label
                 setTextColor(t.textPrimary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.2f)
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             val readout = TextView(ctx).apply {
                 text = fmt(value)
                 setTextColor(t.textSecondary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 fontFeatureSettings = "tnum"
             }
@@ -1394,12 +1243,12 @@ class MainActivity : Activity() {
         fun segmentedItem(label: String, options: List<String>, activeIdx: Int, onSelect: (Int) -> Unit) {
             val wrap = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(18), dp(14), dp(18), dp(14))
+                setPadding(dp(18), dp(13), dp(18), dp(13))
             }
             wrap.addView(TextView(ctx).apply {
                 text = label
                 setTextColor(t.textPrimary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.2f)
                 setPadding(0, 0, 0, dp(10))
             })
             wrap.addView(
@@ -1412,12 +1261,12 @@ class MainActivity : Activity() {
         fun scrollableChoiceItem(label: String, options: List<String>, activeIdx: Int, onSelect: (Int) -> Unit) {
             val wrap = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(18), dp(14), dp(18), dp(14))
+                setPadding(dp(18), dp(13), dp(18), dp(13))
             }
             wrap.addView(TextView(ctx).apply {
                 text = label
                 setTextColor(t.textPrimary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.2f)
                 setPadding(0, 0, 0, dp(10))
             })
             val scroll = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false }
@@ -1456,13 +1305,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun addSectionHeader(title: String, t: M3Tokens, topDp: Int = 20) {
+    private fun addSectionHeader(title: String, t: M3Tokens, topDp: Int = 18) {
         contentColumn.addView(TextView(this).apply {
             text = title
             setTextColor(t.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setPadding(dp(12), dp(topDp), dp(12), dp(8))
+            setPadding(dp(10), dp(topDp), dp(10), dp(7))
         })
     }
 
@@ -1476,66 +1325,24 @@ class MainActivity : Activity() {
         val scope = GroupScope(this, t)
         scope.block()
         if (scope.items.isEmpty()) return
-
-        if (title != null) {
-            addSectionHeader(title, t, topDp = 20)
-        } else {
-            contentColumn.addView(View(this), LinearLayout.LayoutParams(1, dp(12)))
-        }
+        if (title != null) addSectionHeader(title, t, topDp = 18)
+        else contentColumn.addView(View(this), LinearLayout.LayoutParams(1, dp(10)))
 
         val count = scope.items.size
         val outerR = dpF(22)
         val innerR = dpF(4)
-
-        when (surfaceStyle) {
-            SurfaceStyle.TONAL -> {
-                scope.items.forEachIndexed { idx, view ->
-                    val radii = m3ItemRadii(idx, count, outerR, innerR)
-                    view.background = m3ShapeRipple(t.bgCard, t.ripple, radii)
-                    contentColumn.addView(
-                        view,
-                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                            if (idx < count - 1) bottomMargin = dp(2)
-                        }
-                    )
+        scope.items.forEachIndexed { idx, view ->
+            val radii = m3ItemRadii(idx, count, outerR, innerR)
+            view.background = m3ShapeRipple(t.bgCard, t.ripple, radii)
+            contentColumn.addView(
+                view,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    if (idx < count - 1) bottomMargin = dp(2)
                 }
-            }
-            SurfaceStyle.OUTLINE -> {
-                val container = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = m3Rounded(t.bgCard, outerR, dp(1), t.stroke)
-                    clipToOutline = true
-                }
-                scope.items.forEachIndexed { idx, view ->
-                    view.background = m3Ripple(Color.TRANSPARENT, t.ripple, 0f)
-                    container.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-                    if (idx < count - 1) {
-                        val line = View(this).apply { setBackgroundColor(t.divider) }
-                        container.addView(line, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply {
-                            marginStart = dp(18)
-                            marginEnd = dp(18)
-                        })
-                    }
-                }
-                contentColumn.addView(container, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            }
-            SurfaceStyle.FLAT -> {
-                scope.items.forEachIndexed { idx, view ->
-                    view.background = m3Ripple(Color.TRANSPARENT, t.ripple, dpF(14))
-                    contentColumn.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-                    if (idx < count - 1) {
-                        val line = View(this).apply { setBackgroundColor(t.divider) }
-                        contentColumn.addView(line, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply {
-                            marginStart = dp(18)
-                            marginEnd = dp(18)
-                        })
-                    }
-                }
-            }
+            )
         }
     }
 
-    /** Android 16/17 M3 Expressive connected horizontal segment buttons. */
     private fun makeConnectedSegments(
         options: List<String>,
         activeIdx: Int,
@@ -1553,8 +1360,7 @@ class MainActivity : Activity() {
         fun styleAt(i: Int, sel: Boolean, b: Button) {
             val radii = if (sel) floatArrayOf(outerR, outerR, outerR, outerR, outerR, outerR, outerR, outerR)
             else m3SegmentRadii(i, count, outerR, innerR)
-            val outline = if (!sel && surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0
-            b.background = m3ShapeRipple(if (sel) t.accentContainer else t.bgHigh, t.ripple, radii, outline, t.stroke)
+            b.background = m3ShapeRipple(if (sel) t.accentContainer else t.bgHigh, t.ripple, radii)
             b.setTextColor(if (sel) t.onAccentContainer else t.textSecondary)
             b.typeface = Typeface.create(if (sel) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
         }
@@ -1600,11 +1406,10 @@ class MainActivity : Activity() {
         }
 
     // =========================================================================
-    // CLEAN DRILL-DOWN DIALOGS
+    // DIALOGS & SHEETS
     // =========================================================================
     private fun applyDialogChrome(dialog: AlertDialog, t: M3Tokens) {
-        val outlineW = if (surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0
-        dialog.window?.setBackgroundDrawable(m3Rounded(t.bgCard, dpF(28), outlineW, t.stroke))
+        dialog.window?.setBackgroundDrawable(m3Rounded(t.bgCard, dpF(28)))
         val titleId = resources.getIdentifier("alertTitle", "id", "android")
         if (titleId != 0) {
             dialog.findViewById<TextView>(titleId)?.apply {
@@ -1612,8 +1417,7 @@ class MainActivity : Activity() {
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             }
         }
-        val msgView = dialog.findViewById<TextView>(android.R.id.message)
-        msgView?.setTextColor(t.textSecondary)
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(t.textSecondary)
         listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL).forEach { which ->
             dialog.getButton(which)?.apply {
                 setTextColor(t.accent)
@@ -1645,48 +1449,12 @@ class MainActivity : Activity() {
         val count = scope.items.size
         val outerR = dpF(18)
         val innerR = dpF(4)
-        when (surfaceStyle) {
-            SurfaceStyle.TONAL -> {
-                scope.items.forEachIndexed { idx, view ->
-                    val radii = m3ItemRadii(idx, count, outerR, innerR)
-                    view.background = m3ShapeRipple(t.bgRoot, t.ripple, radii)
-                    col.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        if (idx < count - 1) bottomMargin = dp(2)
-                    })
-                }
-            }
-            SurfaceStyle.OUTLINE -> {
-                val box = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = m3Rounded(Color.TRANSPARENT, outerR, dp(1), t.stroke)
-                    clipToOutline = true
-                }
-                scope.items.forEachIndexed { idx, view ->
-                    view.background = m3Ripple(Color.TRANSPARENT, t.ripple, 0f)
-                    box.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-                    if (idx < count - 1) {
-                        val line = View(this).apply { setBackgroundColor(t.divider) }
-                        box.addView(line, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply {
-                            marginStart = dp(18)
-                            marginEnd = dp(18)
-                        })
-                    }
-                }
-                col.addView(box, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            }
-            SurfaceStyle.FLAT -> {
-                scope.items.forEachIndexed { idx, view ->
-                    view.background = m3Ripple(Color.TRANSPARENT, t.ripple, dpF(14))
-                    col.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-                    if (idx < count - 1) {
-                        val line = View(this).apply { setBackgroundColor(t.divider) }
-                        col.addView(line, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply {
-                            marginStart = dp(18)
-                            marginEnd = dp(18)
-                        })
-                    }
-                }
-            }
+        scope.items.forEachIndexed { idx, view ->
+            val radii = m3ItemRadii(idx, count, outerR, innerR)
+            view.background = m3ShapeRipple(t.bgRoot, t.ripple, radii)
+            col.addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                if (idx < count - 1) bottomMargin = dp(2)
+            })
         }
         scroll.addView(col)
         styleAndShow(
@@ -1734,15 +1502,12 @@ class MainActivity : Activity() {
                 styleAndShow(
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle(label)
-                        .setMessage("Enter hex color (e.g. #A9CEEE)")
+                        .setMessage("Enter hex color (e.g. #1B76FF)")
                         .setView(wrap)
                         .setPositiveButton("Apply") { _, _ ->
                             val next = input.text.toString().trim()
-                            if (runCatching { Color.parseColor(next) }.isSuccess) {
-                                onSave(next)
-                            } else {
-                                toast("Invalid hex color")
-                            }
+                            if (runCatching { Color.parseColor(next) }.isSuccess) onSave(next)
+                            else toast("Invalid hex color")
                         }
                         .setNegativeButton("Cancel", null),
                     t
@@ -1763,79 +1528,183 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showPlayButtonTuningDialog() {
-        val t = tokens()
-        showSheetDialog("Play/pause button") {
-            scrollableChoiceItem("Position", QsConfig.mediaPlayBtnPosNames, config.mediaPlayBtnPos) { idx ->
-                applyConfig(config.copy(mediaPlayBtnPos = idx), immediateSave = true)
+    private fun shareText(title: String, text: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                putExtra(Intent.EXTRA_TEXT, text)
             }
-            sliderItem("Icon size", config.mediaPlayBtnIconSize, 10, 28, "dp") { applyConfig(config.copy(mediaPlayBtnIconSize = it)) }
-            sliderItem("Width", config.mediaPlayBtnWidth, 24, 64, "dp") { applyConfig(config.copy(mediaPlayBtnWidth = it)) }
-            sliderItem("Height", config.mediaPlayBtnHeight, 22, 56, "dp") { applyConfig(config.copy(mediaPlayBtnHeight = it)) }
-            sliderItem("Corner radius", config.mediaPlayBtnRadius.coerceAtMost(32), 0, 32, "dp", circleAt = 28) {
-                applyConfig(config.copy(mediaPlayBtnRadius = if (it >= 28) 999 else it))
-            }
-            sliderItem("Border width", config.mediaPlayBtnBorderWidth, 0, 4, "dp") { applyConfig(config.copy(mediaPlayBtnBorderWidth = it)) }
-            sliderItem("Border opacity", config.mediaPlayBtnBorderAlpha, 0, 255, "") { applyConfig(config.copy(mediaPlayBtnBorderAlpha = it)) }
-            hexItem("Border color", config.mediaPlayBtnBorderColor, t) { applyConfig(config.copy(mediaPlayBtnBorderColor = it), immediateSave = true) }
-            sliderItem("Offset X", config.mediaPlayBtnOffsetX, -60, 60, "dp") { applyConfig(config.copy(mediaPlayBtnOffsetX = it)) }
-            sliderItem("Offset Y", config.mediaPlayBtnOffsetY, -60, 60, "dp") { applyConfig(config.copy(mediaPlayBtnOffsetY = it)) }
+            startActivity(Intent.createChooser(intent, title))
+        }.onFailure {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText(title, text))
+            toast("Copied preset JSON to clipboard")
         }
     }
 
-    private fun showHeaderAndSpacingDialog() {
+    private fun showSavePresetDialog() {
         val t = tokens()
-        showSheetDialog("Header & spacing") {
-            switchItem("Show header buttons", "Edit, Settings and More row in portrait", config.showHeader) { applyConfig(config.copy(showHeader = it)) }
-            switchItem("Show date label", "Compact date beside header buttons", config.showHeaderDate) { applyConfig(config.copy(showHeaderDate = it)) }
-            switchItem("Auto-clear status bar", "Push automatically below clock bar", config.autoClearHeader) { applyConfig(config.copy(autoClearHeader = it)) }
-            sliderItem("Outer padding (L/R)", config.outerPaddingH, 6, 32, "dp") { applyConfig(config.copy(outerPaddingH = it)) }
-            sliderItem("Horizontal gap", config.gapH, 4, 24, "dp") { applyConfig(config.copy(gapH = it)) }
-            sliderItem("Vertical gap", config.gapV, 4, 24, "dp") { applyConfig(config.copy(gapV = it)) }
-            sliderItem("Extra top offset", config.extraTopOffset, 0, 48, "dp") { applyConfig(config.copy(extraTopOffset = it)) }
-            sliderItem("Media card height", config.mediaHeight, 120, 240, "dp") { applyConfig(config.copy(mediaHeight = it)) }
-            sliderItem("Pill height", config.pillHeight, 56, 110, "dp") { applyConfig(config.copy(pillHeight = it)) }
-            sliderItem("Slider height", config.sliderHeight, 120, 260, "dp") { applyConfig(config.copy(sliderHeight = it)) }
-            sliderItem("Short QS top padding", config.qqsTopPadding, 24, 96, "dp") { applyConfig(config.copy(qqsTopPadding = it)) }
-            sliderItem("Short QS extra row height", config.qqsTileHeight, 48, 84, "dp") { applyConfig(config.copy(qqsTileHeight = it)) }
-            actionItem("Reset spacing defaults", "Restore default header, gaps and widget heights", null, titleColor = t.accent) {
-                styleAndShow(
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Reset spacing defaults?")
-                        .setMessage("Resets header toggles, padding, gaps, and widget heights. Your tiles and colors stay unchanged.")
-                        .setPositiveButton("Reset") { _, _ ->
-                            val d = QsConfig()
-                            applyConfig(
-                                config.copy(
-                                    showHeader = d.showHeader,
-                                    showHeaderDate = d.showHeaderDate,
-                                    autoClearHeader = d.autoClearHeader,
-                                    outerPaddingH = d.outerPaddingH,
-                                    gapH = d.gapH,
-                                    gapV = d.gapV,
-                                    extraTopOffset = d.extraTopOffset,
-                                    mediaHeight = d.mediaHeight,
-                                    pillHeight = d.pillHeight,
-                                    sliderHeight = d.sliderHeight,
-                                    qqsTopPadding = d.qqsTopPadding,
-                                    qqsTileHeight = d.qqsTileHeight
-                                ),
-                                immediateSave = true,
-                                rerenderTab = true
-                            )
-                            toast("Spacing defaults restored")
-                        }
-                        .setNegativeButton("Cancel", null),
-                    t
-                )
+        val nameEt = EditText(this).apply {
+            hint = "Preset name (e.g. My Clean One UI)"
+            setTextColor(t.textPrimary); setHintTextColor(t.textTertiary); setSingleLine(true)
+        }
+        val descEt = EditText(this).apply {
+            hint = "Short note (optional)"
+            setTextColor(t.textPrimary); setHintTextColor(t.textTertiary); setSingleLine(true)
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), 0)
+            addView(nameEt)
+            addView(descEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        }
+        styleAndShow(
+            AlertDialog.Builder(this)
+                .setTitle("Save current preset")
+                .setView(wrap)
+                .setPositiveButton("Save") { _, _ ->
+                    val name = nameEt.text?.toString()?.trim().orEmpty()
+                    if (name.isEmpty()) { toast("Enter a preset name"); return@setPositiveButton }
+                    if (QsConfig.isReservedPresetName(name)) { toast("\"$name\" is a built-in name — pick another"); return@setPositiveButton }
+                    PresetStore.save(this, name = name, author = "", description = descEt.text?.toString().orEmpty(), config = config)
+                    setActivePreset(name)
+                    renderActiveTab()
+                    toast("Saved \"$name\"")
+                }
+                .setNegativeButton("Cancel", null),
+            t
+        )
+    }
+
+    private fun showImportPresetDialog() {
+        val t = tokens()
+        val input = EditText(this).apply {
+            hint = "Paste QS Studio preset JSON..."
+            setTextColor(t.textPrimary); setHintTextColor(t.textTertiary); minLines = 5
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), 0)
+            addView(input)
+        }
+        styleAndShow(
+            AlertDialog.Builder(this)
+                .setTitle("Import preset JSON")
+                .setView(wrap)
+                .setPositiveButton("Import") { _, _ ->
+                    val parsed = CustomPreset.parseImport(input.text?.toString().orEmpty())
+                    if (parsed == null) { toast("Invalid preset JSON"); return@setPositiveButton }
+                    val safePreset = if (QsConfig.isReservedPresetName(parsed.name)) parsed.copy(name = "${parsed.name} Custom") else parsed
+                    PresetStore.addImported(this, safePreset)
+                    renderActiveTab()
+                    toast("Imported \"${safePreset.name}\"")
+                }
+                .setNegativeButton("Cancel", null),
+            t
+        )
+    }
+
+    private fun showRenamePresetDialog(preset: CustomPreset) {
+        val t = tokens()
+        val input = EditText(this).apply {
+            setText(preset.name); setTextColor(t.textPrimary); setHintTextColor(t.textTertiary); setSingleLine(true)
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), 0); addView(input)
+        }
+        styleAndShow(
+            AlertDialog.Builder(this)
+                .setTitle("Rename preset")
+                .setView(wrap)
+                .setPositiveButton("Save") { _, _ ->
+                    val next = input.text?.toString()?.trim().orEmpty()
+                    if (next.isEmpty()) { toast("Enter a preset name"); return@setPositiveButton }
+                    if (QsConfig.isReservedPresetName(next)) { toast("\"$next\" is a built-in name"); return@setPositiveButton }
+                    if (PresetStore.rename(this, preset.id, next)) {
+                        if (activePresetName == preset.name) setActivePreset(next)
+                        renderActiveTab()
+                        toast("Renamed to \"$next\"")
+                    }
+                }
+                .setNegativeButton("Cancel", null),
+            t
+        )
+    }
+
+    private fun showPresetsManagerDialog() {
+        val t = tokens()
+        val list = PresetStore.loadAll(this)
+        showSheetDialog("Saved presets") {
+            actionItem("Save current setup", "Snapshot your active panel & toggles", null, titleColor = t.accent) {
+                showSavePresetDialog()
+            }
+            actionItem("Import preset JSON", "Paste a shared preset from clipboard", null) {
+                showImportPresetDialog()
+            }
+            if (list.isEmpty()) {
+                customItem {
+                    TextView(this@MainActivity).apply {
+                        text = "No saved presets yet."
+                        setTextColor(t.textSecondary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                        setPadding(dp(18), dp(14), dp(18), dp(14))
+                    }
+                }
+            } else {
+                list.forEach { preset ->
+                    val meta = preset.description.ifBlank { "Custom preset · Tap for options" }
+                    actionItem(preset.name, meta, null) {
+                        val options = arrayOf("Apply", "Rename", "Copy JSON", "Share preset", "Delete")
+                        styleAndShow(
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle(preset.name)
+                                .setItems(options) { _, which ->
+                                    when (which) {
+                                        0 -> {
+                                            preset.toConfigOrNull()?.let { cfg ->
+                                                setActivePreset(preset.name)
+                                                applyConfig(
+                                                    cfg.copy(
+                                                        enabled = config.enabled,
+                                                        crashGuardEnabled = config.crashGuardEnabled,
+                                                        microLogEnabled = config.microLogEnabled,
+                                                        forceBypass = config.forceBypass
+                                                    ),
+                                                    immediateSave = true,
+                                                    rebuildThemeIfChanged = true,
+                                                    rerenderTab = true,
+                                                    fromPreset = true
+                                                )
+                                                toast("Applied \"${preset.name}\"")
+                                            }
+                                        }
+                                        1 -> showRenamePresetDialog(preset)
+                                        2 -> {
+                                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText("QS Studio Preset", preset.toShareJson()))
+                                            toast("Copied \"${preset.name}\" JSON")
+                                        }
+                                        3 -> shareText("QS Studio preset: ${preset.name}", preset.toShareJson())
+                                        4 -> {
+                                            PresetStore.delete(this@MainActivity, preset.id)
+                                            if (activePresetName == preset.name) setActivePreset(inferStyleName(config))
+                                            renderActiveTab()
+                                            toast("Deleted \"${preset.name}\"")
+                                        }
+                                    }
+                                }
+                                .setNegativeButton("Close", null),
+                            t
+                        )
+                    }
+                }
             }
         }
     }
 
     private fun readSystemTileSpecs(): List<String> {
-        val raw = runCatching {
-            Settings.Secure.getString(contentResolver, "sysui_qs_tiles")
-        }.getOrNull().orEmpty()
+        val raw = runCatching { Settings.Secure.getString(contentResolver, "sysui_qs_tiles") }.getOrNull().orEmpty()
         return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
@@ -1859,15 +1728,15 @@ class MainActivity : Activity() {
             config = this@MainActivity.config
         }
         scroll.addView(bigPreview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        val label = (if (previewQqs) "Short QS" else "Full QS") + (if (previewLandscape) " · Landscape" else " · Portrait")
-        styleAndShow(
-            AlertDialog.Builder(this)
-                .setTitle("$label preview")
-                .setView(wrap)
-                .setPositiveButton("Edit tiles") { _, _ -> startActivity(Intent(this, TileEditorActivity::class.java)) }
-                .setNegativeButton("Close", null),
-            t
-        )
+        val label = (if (previewQqs) "1-Swipe" else "Full QS") + (if (previewLandscape) " · Landscape" else " · Portrait")
+        val builder = AlertDialog.Builder(this)
+            .setTitle("${inferStyleName(config)} · $label")
+            .setView(wrap)
+            .setNegativeButton("Close", null)
+        if (!config.isOneUiStyle) {
+            builder.setPositiveButton("Edit tiles") { _, _ -> startActivity(Intent(this, TileEditorActivity::class.java)) }
+        }
+        styleAndShow(builder, t)
     }
 
     private fun showDiagnosticsDialog() {
@@ -1892,7 +1761,7 @@ class MainActivity : Activity() {
         })
         styleAndShow(
             AlertDialog.Builder(this)
-                .setTitle("Diagnostics")
+                .setTitle("Hook diagnostics")
                 .setView(wrap)
                 .setPositiveButton("Copy") { _, _ ->
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -1924,13 +1793,8 @@ class MainActivity : Activity() {
         root.addView(metaTv)
 
         val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val chipScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(chipRow)
-        }
-        root.addView(chipScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(8)
-        })
+        val chipScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chipRow) }
+        root.addView(chipScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
 
         val logTv = TextView(this).apply {
             typeface = Typeface.MONOSPACE
@@ -1959,23 +1823,16 @@ class MainActivity : Activity() {
                 b.typeface = Typeface.create(if (sel) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
             }
             val shownCount = if (activeCat == "ALL") allLines.size else allLines.count { it.contains("[$activeCat]") }
-            metaTv.text = "$shownCount / ${allLines.size} lines · ${totalBytes / 1024L} KB · logging=${config.microLogEnabled}"
+            metaTv.text = "$shownCount / ${allLines.size} lines · ${totalBytes / 1024L} KB"
             logTv.text = filteredText()
             scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         }
 
         categories.forEach { cat ->
             val b = Button(this).apply {
-                text = cat
-                isAllCaps = false
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                setPadding(dp(12), 0, dp(12), 0)
-                minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
-                stateListAnimator = null
-                setOnClickListener {
-                    activeCat = cat
-                    renderFilter()
-                }
+                text = cat; isAllCaps = false; setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(12), 0, dp(12), 0); minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0; stateListAnimator = null
+                setOnClickListener { activeCat = cat; renderFilter() }
             }
             chipBtns.add(cat to b)
             chipRow.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply { marginEnd = dp(6) })
@@ -2006,24 +1863,20 @@ class MainActivity : Activity() {
         val t = tokens()
         val input = EditText(this).apply {
             hint = "{\"columns\":4,...}"
-            setTextColor(t.textPrimary)
-            setHintTextColor(t.textTertiary)
-            minLines = 4
+            setTextColor(t.textPrimary); setHintTextColor(t.textTertiary); minLines = 4
         }
         val wrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(input)
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0); addView(input)
         }
         styleAndShow(
             AlertDialog.Builder(this)
-                .setTitle("Import JSON config")
+                .setTitle("Import config JSON")
                 .setView(wrap)
                 .setPositiveButton("Import") { _, _ ->
                     val imported = QsConfig.fromJsonOrNull(input.text.toString())
-                    if (imported == null) {
-                        toast("Invalid JSON config")
-                    } else {
+                    if (imported == null) toast("Invalid JSON config")
+                    else {
+                        setActivePreset(inferStyleName(imported))
                         applyConfig(imported, immediateSave = true, rebuildThemeIfChanged = true, rerenderTab = true)
                         toast("Imported config")
                     }
@@ -2034,22 +1887,18 @@ class MainActivity : Activity() {
     }
 
     private fun resetSafeMode() {
-        runCatching {
-            sendBroadcast(Intent(QsConfig.ACTION_RESET_SAFE_MODE).setPackage("com.android.systemui"))
-        }
+        runCatching { sendBroadcast(Intent(QsConfig.ACTION_RESET_SAFE_MODE).setPackage("com.android.systemui")) }
         toast("Resetting Safe Mode...")
         Thread {
             val cleared = runCatching {
-                val p = Runtime.getRuntime().exec(
-                    arrayOf("su", "-c", "rm -f /data/user_de/0/com.android.systemui/files/axion_qs_bento_guard.json")
-                )
+                val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "rm -f /data/user_de/0/com.android.systemui/files/axion_qs_bento_guard.json"))
                 val code = p.waitFor()
                 p.destroy()
                 code == 0
             }.getOrDefault(false)
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
-                    toast(if (cleared) "Safe Mode cleared — tap Restart UI if needed" else "Sent Safe Mode reset")
+                    toast(if (cleared) "Safe Mode cleared" else "Sent Safe Mode reset")
                     refreshStatusLine()
                     renderActiveTab()
                 }
@@ -2061,18 +1910,12 @@ class MainActivity : Activity() {
         toast("Restarting SystemUI...")
         Thread {
             val result = runCatching {
-                val p = Runtime.getRuntime().exec(
-                    arrayOf("su", "-c", "rm -f /data/user_de/0/com.android.systemui/files/axion_qs_bento_guard.json; killall com.android.systemui")
-                )
+                val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "rm -f /data/user_de/0/com.android.systemui/files/axion_qs_bento_guard.json; killall com.android.systemui"))
                 val code = p.waitFor()
                 p.destroy()
                 if (code == 0) "SystemUI restarting..." else "Root command failed (code $code)"
-            }.getOrElse {
-                "Grant root permission to restart SystemUI"
-            }
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) toast(result)
-            }
+            }.getOrElse { "Grant root permission to restart SystemUI" }
+            runOnUiThread { if (!isFinishing && !isDestroyed) toast(result) }
         }.start()
     }
 
@@ -2103,9 +1946,7 @@ class MainActivity : Activity() {
                     if (hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK) {
                         camId = id
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            maxLvl = runCatching {
-                                chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
-                            }.getOrDefault(1)
+                            maxLvl = runCatching { chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1 }.getOrDefault(1)
                         }
                         break
                     }
@@ -2129,14 +1970,10 @@ class MainActivity : Activity() {
                     previewCb = cb
                 }
             }
-            SystemUiDialogs.showTorchIntensityDialog(
-                context = this,
-                palette = config.resolvePalette(this),
-                maxLevel = safeMax,
-                initialLevel = initLvl,
-                isCurrentlyOn = { localOn },
-                onSetLevel = { lvl ->
-                    val id = camId ?: return@showTorchIntensityDialog
+
+            val setLevel: (Int) -> Unit = { lvl ->
+                val id = camId
+                if (id != null) {
                     if (lvl <= 0) {
                         localOn = false
                         runCatching { cm?.setTorchMode(id, false) }
@@ -2147,17 +1984,56 @@ class MainActivity : Activity() {
                         } else false
                         if (!ok) runCatching { cm?.setTorchMode(id, true) }
                     }
-                },
-                onSavePreferredPercent = { pct -> applyConfig(config.copy(torchIntensityPercent = pct), immediateSave = true) },
-                hapticsEnabled = config.sliderHaptics,
-                useActivityWindow = true,
-                onDismiss = {
-                    previewCb?.let { cb -> runCatching { cm?.unregisterTorchCallback(cb) } }
-                    previewCb = null
                 }
-            )
+            }
+            val savePct: (Int) -> Unit = { pct -> applyConfig(config.copy(torchIntensityPercent = pct), immediateSave = true) }
+            val cleanup: () -> Unit = {
+                previewCb?.let { cb -> runCatching { cm?.unregisterTorchCallback(cb) } }
+                previewCb = null
+            }
+
+            val pal = config.resolvePalette(this)
+            when {
+                config.isOneUiStyle -> OneUiExpandedOverlay.showTorchDialog(
+                    context = this,
+                    anchorView = null,
+                    isDark = pal.isDark,
+                    accentColor = pal.accent,
+                    maxLevel = safeMax,
+                    initialLevel = initLvl,
+                    isCurrentlyOn = { localOn },
+                    onSetLevel = setLevel,
+                    onSavePreferredPercent = savePct,
+                    hapticsEnabled = config.sliderHaptics,
+                    useActivityWindow = true,
+                    onDismiss = cleanup
+                )
+                config.isIosStyle -> IosTorchOverlay.show(
+                    context = this,
+                    maxLevel = safeMax,
+                    initialLevel = initLvl,
+                    isCurrentlyOn = { localOn },
+                    onSetLevel = setLevel,
+                    onSavePreferredPercent = savePct,
+                    hapticsEnabled = config.sliderHaptics,
+                    useActivityWindow = true,
+                    onDismiss = cleanup
+                )
+                else -> SystemUiDialogs.showTorchIntensityDialog(
+                    context = this,
+                    palette = pal,
+                    maxLevel = safeMax,
+                    initialLevel = initLvl,
+                    isCurrentlyOn = { localOn },
+                    onSetLevel = setLevel,
+                    onSavePreferredPercent = savePct,
+                    hapticsEnabled = config.sliderHaptics,
+                    useActivityWindow = true,
+                    onDismiss = cleanup
+                )
+            }
         }.onFailure {
-            toast("Unable to open Torch dialog: ${it.message}")
+            toast("Unable to open flashlight popup: ${it.message}")
         }
     }
 
@@ -2188,15 +2064,10 @@ class MainActivity : Activity() {
                 is AppUpdater.CheckResult.AuthRequired -> {
                     if (manual) {
                         renderActiveTab()
-                        val msg = if (result.hasToken) {
-                            "GitHub returned HTTP ${result.httpCode}. Saved token may be expired for ${AppUpdater.REPO_OWNER}/${AppUpdater.REPO_NAME}."
-                        } else {
-                            "Repository ${AppUpdater.REPO_OWNER}/${AppUpdater.REPO_NAME} is private (HTTP ${result.httpCode})."
-                        }
                         styleAndShow(
                             AlertDialog.Builder(this)
                                 .setTitle("GitHub access required")
-                                .setMessage(msg)
+                                .setMessage("HTTP ${result.httpCode} for ${AppUpdater.REPO_OWNER}/${AppUpdater.REPO_NAME}.")
                                 .setPositiveButton("Set token") { _, _ -> showPrivateRepoTokenDialog() }
                                 .setNeutralButton("Open releases") { _, _ -> openReleasesInBrowser(AppUpdater.RELEASES_PAGE_URL) }
                                 .setNegativeButton("Close", null),
@@ -2222,13 +2093,11 @@ class MainActivity : Activity() {
         }
         val sz = AppUpdater.formatBytes(info.sizeBytes)
         bodyCol.addView(TextView(this).apply {
-            text = "v${BuildConfig.VERSION_NAME} → ${info.tagName}" + (if (sz.isNotEmpty()) "  ·  $sz" else "") +
-                (if (!info.sha256Hex.isNullOrBlank()) "\nSHA-256 verified automatically" else "")
+            text = "v${BuildConfig.VERSION_NAME} → ${info.tagName}" + (if (sz.isNotEmpty()) " · $sz" else "")
             setTextColor(t.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setPadding(0, 0, 0, dp(10))
         })
-
         val notesScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(180))
         }
@@ -2241,25 +2110,17 @@ class MainActivity : Activity() {
         bodyCol.addView(notesScroll)
 
         val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(12)
-            }
+            max = 100; progress = 0; visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
         }
         val progressTv = TextView(this).apply {
-            visibility = View.GONE
-            setTextColor(t.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(0, dp(4), 0, 0)
+            visibility = View.GONE; setTextColor(t.textSecondary); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f); setPadding(0, dp(4), 0, 0)
         }
         bodyCol.addView(progressBar)
         bodyCol.addView(progressTv)
 
         var readyToInstall = false
         var downloading = false
-
         val dialog = AlertDialog.Builder(this)
             .setTitle(info.title)
             .setView(bodyCol)
@@ -2284,13 +2145,9 @@ class MainActivity : Activity() {
                 }
                 if (downloading) return@setOnClickListener
                 downloading = true
-                posBtn.isEnabled = false
-                posBtn.text = "Downloading…"
-                neuBtn.isEnabled = false
-                progressBar.visibility = View.VISIBLE
-                progressTv.visibility = View.VISIBLE
-                progressBar.isIndeterminate = info.sizeBytes <= 0L
-                progressTv.text = "Connecting…"
+                posBtn.isEnabled = false; posBtn.text = "Downloading…"; neuBtn.isEnabled = false
+                progressBar.visibility = View.VISIBLE; progressTv.visibility = View.VISIBLE
+                progressBar.isIndeterminate = info.sizeBytes <= 0L; progressTv.text = "Connecting…"
 
                 AppUpdater.downloadUpdate(
                     context = this,
@@ -2299,12 +2156,10 @@ class MainActivity : Activity() {
                         if (isFinishing || isDestroyed || !dialog.isShowing) return@downloadUpdate
                         if (total > 0L) {
                             val pct = ((got * 100L) / total).toInt().coerceIn(0, 100)
-                            progressBar.isIndeterminate = false
-                            progressBar.progress = pct
-                            progressTv.text = "$pct%  ·  ${AppUpdater.formatBytes(got)} / ${AppUpdater.formatBytes(total)}"
+                            progressBar.isIndeterminate = false; progressBar.progress = pct
+                            progressTv.text = "$pct% · ${AppUpdater.formatBytes(got)} / ${AppUpdater.formatBytes(total)}"
                         } else {
-                            progressBar.isIndeterminate = true
-                            progressTv.text = AppUpdater.formatBytes(got)
+                            progressBar.isIndeterminate = true; progressTv.text = AppUpdater.formatBytes(got)
                         }
                     },
                     onComplete = { res ->
@@ -2312,20 +2167,13 @@ class MainActivity : Activity() {
                         if (isFinishing || isDestroyed) return@downloadUpdate
                         when (res) {
                             is AppUpdater.DownloadResult.Ready -> {
-                                readyToInstall = true
-                                progressBar.isIndeterminate = false
-                                progressBar.progress = 100
-                                progressTv.text = if (!info.sha256Hex.isNullOrBlank()) "Ready · SHA-256 verified" else "Ready to install"
-                                posBtn.isEnabled = true
-                                posBtn.text = "Install now"
+                                readyToInstall = true; progressBar.isIndeterminate = false; progressBar.progress = 100
+                                progressTv.text = "Ready to install"; posBtn.isEnabled = true; posBtn.text = "Install now"
                                 if (!AppUpdater.launchInstaller(this)) toast("Allow 'Install unknown apps', then tap Install now")
                             }
                             is AppUpdater.DownloadResult.Error -> {
-                                progressBar.isIndeterminate = false
-                                progressTv.text = "Error: ${res.message}"
-                                posBtn.isEnabled = true
-                                posBtn.text = "Retry"
-                                neuBtn.isEnabled = true
+                                progressBar.isIndeterminate = false; progressTv.text = "Error: ${res.message}"
+                                posBtn.isEnabled = true; posBtn.text = "Retry"; neuBtn.isEnabled = true
                                 toast("Download failed: ${res.message}")
                             }
                         }
@@ -2338,23 +2186,18 @@ class MainActivity : Activity() {
 
     private fun showPrivateRepoTokenDialog() {
         val t = tokens()
-        val current = AppUpdater.getToken(this)
         val input = EditText(this).apply {
             hint = "github_pat_..."
-            setText(current)
-            setTextColor(t.textPrimary)
-            setHintTextColor(t.textTertiary)
+            setText(AppUpdater.getToken(this@MainActivity))
+            setTextColor(t.textPrimary); setHintTextColor(t.textTertiary)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
         }
         val wrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(10), dp(20), dp(4))
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(10), dp(20), dp(4))
             addView(TextView(this@MainActivity).apply {
                 text = "Only needed for private repos. Stored locally on device."
-                setTextColor(t.textSecondary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setPadding(0, 0, 0, dp(8))
+                setTextColor(t.textSecondary); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f); setPadding(0, 0, 0, dp(8))
             })
             addView(input)
         }
@@ -2365,12 +2208,10 @@ class MainActivity : Activity() {
                 .setPositiveButton("Save") { _, _ ->
                     AppUpdater.setToken(this, input.text?.toString().orEmpty())
                     AppUpdater.clearSkippedTag(this)
-                    if (activeTab == 2) renderActiveTab()
                     toast(if (AppUpdater.getToken(this).isNotEmpty()) "Token saved" else "Token cleared")
                 }
                 .setNeutralButton("Clear") { _, _ ->
                     AppUpdater.setToken(this, "")
-                    if (activeTab == 2) renderActiveTab()
                     toast("Token cleared")
                 }
                 .setNegativeButton("Cancel", null),
@@ -2383,6 +2224,5 @@ class MainActivity : Activity() {
             .onFailure { toast("Unable to open browser: ${it.message}") }
     }
 
-    private fun toast(msg: String) =
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 }

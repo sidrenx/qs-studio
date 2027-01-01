@@ -262,11 +262,63 @@ class OneUiPanelView(
         addView(outerCol, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
+    private fun horizontalInsets(): Pair<Int, Int> = runCatching {
+        val wi = rootWindowInsets ?: return@runCatching 0 to 0
+        val isLand = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val typeMask = if (isLand) {
+            android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()
+        } else {
+            android.view.WindowInsets.Type.navigationBars()
+        }
+        val ins = wi.getInsets(typeMask)
+        ins.left to ins.right
+    }.getOrDefault(0 to 0)
+
+    private fun computeSafeHorizontalPads(totalWidthPx: Int, isLand: Boolean, isSplitLand: Boolean): Pair<Int, Int> {
+        val (iL, iR) = horizontalInsets()
+        val selfLeft = if (isAttachedToWindow) {
+            getLocationOnScreen(selfLoc)
+            selfLoc[0].coerceAtLeast(0)
+        } else 0
+        if (isSplitLand) {
+            val dmW = resources.displayMetrics.widthPixels
+            val realScreenHalf = (dmW + iL + iR) / 2
+            val padL = maxOf((12f * density).roundToInt(), (iL - selfLeft).coerceAtLeast(0) + (8f * density).roundToInt())
+            // Keep Column 4 tiles (Location, Night light, Screen record) strictly left of PixelOS NSSL touch zone!
+            val rightOverflow = (selfLeft + totalWidthPx) - (realScreenHalf - (18f * density).roundToInt())
+            val padR = maxOf((28f * density).roundToInt(), rightOverflow.coerceAtLeast(0))
+            return padL to padR
+        }
+        if (isLand) {
+            val padL = maxOf((16f * density).roundToInt(), (iL - selfLeft).coerceAtLeast(0) + (10f * density).roundToInt())
+            val padR = maxOf((16f * density).roundToInt(), iR + (10f * density).roundToInt())
+            return padL to padR
+        }
+        val base = (16f * density).roundToInt()
+        return (base + iL) to (base + iR)
+    }
+
     fun setTopClearancePx(topPx: Int) {
         if (topPx <= 0 || topPx == externalTopClearancePx) return
         externalTopClearancePx = topPx
         if (outerCol.paddingTop != topPx) {
             outerCol.setPadding(0, topPx, 0, 0)
+        }
+    }
+
+    fun syncLandscapeBounds(topPx: Int) {
+        if (topPx > 0) setTopClearancePx(topPx)
+        val w = if (width > 0) width else lastBuiltW
+        if (w <= 0) return
+        val isLand = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val isSplitLand = isLand && config.landscapeSplitShade
+        val (padL, padR) = computeSafeHorizontalPads(w, isLand, isSplitLand)
+        if (headerSlot.paddingLeft != padL || headerSlot.paddingRight != padR ||
+            bodyCol.paddingLeft != padL || bodyCol.paddingRight != padR
+        ) {
+            headerSlot.setPadding(padL, headerSlot.paddingTop, padR, headerSlot.paddingBottom)
+            editActionSlot.setPadding(padL, editActionSlot.paddingTop, padR, editActionSlot.paddingBottom)
+            bodyCol.setPadding(padL, bodyCol.paddingTop, padR, bodyCol.paddingBottom)
         }
     }
 
@@ -568,9 +620,10 @@ class OneUiPanelView(
         super.onDetachedFromWindow()
     }
 
-    fun updateConfig(newCfg: QsConfig, force: Boolean = false) {
+    fun updateConfig(newCfg: QsConfig, force: Boolean = false, skipRebuild: Boolean = false) {
         if (isEditing && !force) return
         config = newCfg
+        if (skipRebuild) return
         val w = if (width > 0) width else resources.displayMetrics.widthPixels
         if (w > 0) rebuild(w)
     }
@@ -776,12 +829,13 @@ class OneUiPanelView(
         val isLand = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val isSplitLand = isLand && config.landscapeSplitShade
         val dm = resources.displayMetrics
-        val baseWidthDp = if (isLand && !isSplitLand) {
-            (minOf(dm.widthPixels, dm.heightPixels) / density)
-        } else {
-            (totalWidthPx / density)
+        val (padL, padR) = computeSafeHorizontalPads(totalWidthPx, isLand, isSplitLand)
+        val usableWidthDp = ((totalWidthPx - padL - padR).coerceAtLeast((220f * density).roundToInt())) / density
+        scaleFactor = when {
+            isSplitLand -> (usableWidthDp / 390f).coerceIn(0.76f, 0.94f)
+            isLand -> (minOf(dm.widthPixels, dm.heightPixels) / density / 390f).coerceIn(0.78f, 0.96f)
+            else -> (totalWidthPx / density / 390f).coerceIn(0.80f, 1.24f)
         }
-        scaleFactor = (baseWidthDp / 390f).coerceIn(0.76f, 1.28f)
 
         val insetTop = runCatching {
             rootWindowInsets?.getInsets(
@@ -792,16 +846,15 @@ class OneUiPanelView(
             rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
         }.getOrDefault(0)
 
-        val fallbackTop = if (isSplitLand) sdp(10f) else maxOf(sdp(if (isLand) 14f else 104f), insetTop + sdp(56f))
+        val fallbackTop = if (isSplitLand) sdp(8f) else maxOf(sdp(if (isLand) 12f else 104f), insetTop + sdp(56f))
         val padTop = if (externalTopClearancePx > 0) externalTopClearancePx else fallbackTop
-        val padH = if (isSplitLand) sdp(12f) else sdp(16f)
         val padBot = maxOf(sdp(if (isLand) 16f else 28f), insetBot + sdp(16f))
-        val cardGap = sdp(12f)
+        val cardGap = sdp(if (isLand) 10f else 12f)
 
         outerCol.setPadding(0, padTop, 0, 0)
-        headerSlot.setPadding(padH, 0, padH, sdp(if (isEditing) 8f else 10f))
-        editActionSlot.setPadding(padH, 0, padH, sdp(8f))
-        bodyCol.setPadding(padH, 0, padH, padBot)
+        headerSlot.setPadding(padL, 0, padR, sdp(if (isEditing) 8f else if (isLand) 6f else 10f))
+        editActionSlot.setPadding(padL, 0, padR, sdp(8f))
+        bodyCol.setPadding(padL, 0, padR, padBot)
 
         if (isEditing) {
             editActionSlot.visibility = View.VISIBLE
@@ -850,6 +903,7 @@ class OneUiPanelView(
             }
         }
 
+        setExpansionProgress(1f)
         refreshAllStates()
     }
 

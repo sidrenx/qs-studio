@@ -1482,7 +1482,7 @@ class BentoQsView(
             iosDots.visibility = View.GONE
             val existing = oneUiPanelView
             val panel = if (existing != null && existing.parent === this) {
-                existing.also { it.updateConfig(config, force = true) }
+                existing.also { it.updateConfig(config, force = true, skipRebuild = true) }
             } else {
                 existing?.let { (it.parent as? ViewGroup)?.removeView(it) }
                 OneUiPanelView(context, bridge, config) { updatedCfg, openStyleAfter ->
@@ -3206,7 +3206,7 @@ class BentoQsView(
         val isSplitLand = isLand && config.landscapeSplitShade
         val targetTop = resolveTopPaddingPx(isLand) + if (isSplitLand) dp(2) else 0
         if (config.isOneUiStyle) {
-            oneUiPanelView?.setTopClearancePx(targetTop)
+            oneUiPanelView?.syncLandscapeBounds(targetTop)
         }
         if (outerColumn.paddingTop != targetTop) {
             outerColumn.setPadding(0, targetTop, 0, 0)

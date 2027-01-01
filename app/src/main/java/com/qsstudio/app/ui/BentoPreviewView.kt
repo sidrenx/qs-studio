@@ -147,6 +147,7 @@ class BentoPreviewView(context: Context) : View(context) {
     private fun refWidthDp(): Float = if (previewLandscape) 860f else 432f
 
     private fun computeDesiredHeightPx(wPx: Int): Int {
+        if (config.isOneUiStyle) return computeOneUiDesiredHeightPx(wPx)
         val s = wPx / refWidthDp()
         val cfg = config
         val isSplitLand = previewLandscape && cfg.landscapeSplitShade
@@ -250,6 +251,11 @@ class BentoPreviewView(context: Context) : View(context) {
             }
         }
         canvas.restore()
+
+        if (cfg.isOneUiStyle) {
+            drawOneUiPreview(canvas, w, h, s, pal)
+            return
+        }
 
         val isSplitLand = previewLandscape && cfg.landscapeSplitShade
         val qsAreaW = if (isSplitLand) w * 0.50f else w
@@ -1013,6 +1019,294 @@ class BentoPreviewView(context: Context) : View(context) {
             subTextPaint.textSize = (if (style != null && style.subtitleSizeSp > 0) style.subtitleSizeSp.toFloat() else 11f) * s
             subTextPaint.color = secondaryText
             canvas.drawText(if (active) "On" else "Off", left + pad, top + h - pad + 1f * s, subTextPaint)
+        }
+    }
+
+    private fun resolveOneUiPreviewCards(): Pair<List<String>, List<String>> {
+        val decoded = BentoItem.decodeList(config.qsLayoutJson)
+        val cards = decoded.map { it.id }.filter { it.startsWith("oneui:") }.distinct()
+            .ifEmpty { OneUiPanelView.ALL_CARDS }
+        val toggles = decoded
+            .filter { item ->
+                val k = BentoItem.canonicalKey(item.id)
+                !item.id.startsWith("oneui:") && !item.isWidget && k != "wifi" && k != "bt"
+            }
+            .map { it.id }
+            .distinctBy { BentoItem.canonicalKey(it) }
+            .ifEmpty { OneUiPanelView.DEFAULT_TOGGLES }
+        return cards to toggles
+    }
+
+    private fun resolveOneUiCompactSpecs(): List<String> {
+        val qqs = config.resolvedQqsLayout()
+            .filter { item ->
+                val k = BentoItem.canonicalKey(item.id)
+                !item.isWidget && k != "wifi" && k != "bt"
+            }
+            .map { it.id }
+        return (qqs + OneUiPanelView.DEFAULT_COMPACT_TOGGLES)
+            .distinctBy { BentoItem.canonicalKey(it) }
+            .take(4)
+    }
+
+    private fun computeOneUiDesiredHeightPx(wPx: Int): Int {
+        val s = wPx / refWidthDp()
+        val isSplitLand = previewLandscape && config.landscapeSplitShade
+        if (previewQqs) {
+            // 16 top + 64 pills + 10 gap + 128 card + 16 bottom
+            return (236f * s).roundToInt().coerceAtLeast((110f * s).roundToInt())
+        }
+        val (cards, _) = resolveOneUiPreviewCards()
+        fun cardH(id: String): Float = when (id) {
+            OneUiPanelView.CARD_CONNECTIVITY -> 64f
+            OneUiPanelView.CARD_TOGGLES -> 214f
+            OneUiPanelView.CARD_MEDIA -> 82f
+            OneUiPanelView.CARD_SLIDERS -> 114f
+            else -> 48f
+        }
+        val gap = 11f
+        val bodyH = if (previewLandscape && !isSplitLand && cards.size >= 2) {
+            val left = cards.take(2).fold(0f) { acc, id -> acc + cardH(id) + gap }
+            val right = cards.drop(2).fold(0f) { acc, id -> acc + cardH(id) + gap }
+            maxOf(left, right)
+        } else {
+            cards.fold(0f) { acc, id -> acc + cardH(id) + gap }
+        }
+        return ((54f + bodyH + 16f) * s).roundToInt().coerceAtLeast((140f * s).roundToInt())
+    }
+
+    private fun drawOneUiPreview(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        s: Float,
+        pal: com.qsstudio.app.config.QsPalette
+    ) {
+        val dark = pal.isDark
+        val accent = pal.accent
+        val cardCol = com.qsstudio.app.config.OneUiSemanticColors.cardFill(dark)
+        val circleOff = com.qsstudio.app.config.OneUiSemanticColors.inactiveTileFill(dark)
+        val primary = com.qsstudio.app.config.OneUiSemanticColors.primaryText(dark)
+        val secondary = com.qsstudio.app.config.OneUiSemanticColors.secondaryText(dark)
+        val sliderTrack = com.qsstudio.app.config.OneUiSemanticColors.sliderTrack(dark)
+        val sliderFill = com.qsstudio.app.config.OneUiSemanticColors.sliderFill(dark, accent)
+        val onFillInk = if (QsConfig.isLightColor(sliderFill)) Color.parseColor("#1A1E24") else Color.WHITE
+
+        val isSplitLand = previewLandscape && config.landscapeSplitShade
+        val qsW = if (isSplitLand) w * 0.50f else w
+        val padH = 16f * s
+        val padR = if (isSplitLand) 10f * s else padH
+        val gap = 11f * s
+        val usableW = (qsW - padH - padR).coerceAtLeast(80f)
+
+        // Mock notifications on right half when Split-Shade Landscape is enabled
+        if (isSplitLand) {
+            val nL = qsW + 14f * s
+            val nR = w - padH
+            var ny = 18f * s
+            textPaint.color = secondary
+            textPaint.textSize = 11f * s
+            canvas.drawText("Notifications", nL, ny + 12f * s, textPaint)
+            ny += 24f * s
+            listOf("Messages" to "New chat · now", "System UI" to "One UI panel active").forEach { (app, body) ->
+                val nh = 54f * s
+                if (ny + nh > h - 10f * s) return@forEach
+                rect.set(nL, ny, nR, ny + nh)
+                cardPaint.color = cardCol
+                canvas.drawRoundRect(rect, 18f * s, 18f * s, cardPaint)
+                textPaint.color = primary; textPaint.textSize = 12f * s
+                canvas.drawText(app, nL + 14f * s, ny + 22f * s, textPaint)
+                subTextPaint.color = secondary; subTextPaint.textSize = 10f * s
+                canvas.drawText(body, nL + 14f * s, ny + 39f * s, subTextPaint)
+                ny += nh + 10f * s
+            }
+        }
+
+        fun drawStadiumPill(x: Float, y: Float, pw: Float, ph: Float, icon: BentoIcon, title: String, sub: String, on: Boolean) {
+            rect.set(x, y, x + pw, y + ph)
+            cardPaint.color = cardCol
+            canvas.drawRoundRect(rect, ph * 0.5f, ph * 0.5f, cardPaint)
+            val bSz = ph * 0.68f
+            val bCx = x + ph * 0.5f
+            val bCy = y + ph * 0.5f
+            badgeBgPaint.color = if (on) accent else circleOff
+            canvas.drawCircle(bCx, bCy, bSz * 0.5f, badgeBgPaint)
+            drawIcon(canvas, icon, bCx, bCy, bSz * 0.48f, if (on) Color.WHITE else primary)
+            val tx = bCx + bSz * 0.5f + 9f * s
+            val maxTw = (x + pw - tx - 10f * s).coerceAtLeast(16f)
+            textPaint.color = primary; textPaint.textSize = 12f * s
+            canvas.drawText(ellipsize(title, textPaint, maxTw), tx, y + ph * 0.45f, textPaint)
+            subTextPaint.color = secondary; subTextPaint.textSize = 10f * s
+            canvas.drawText(ellipsize(sub, subTextPaint, maxTw), tx, y + ph * 0.72f, subTextPaint)
+        }
+
+        fun drawSliderRow(x: Float, y: Float, rw: Float, rh: Float, prog: Float, icon: BentoIcon, subIcon: BentoIcon, subActive: Boolean) {
+            val subSz = rh * 0.82f
+            val slW = (rw - subSz - 8f * s).coerceAtLeast(40f)
+            val r = rh * 0.5f
+            rect.set(x, y, x + slW, y + rh)
+            cardPaint.color = sliderTrack
+            canvas.drawRoundRect(rect, r, r, cardPaint)
+            val fillW = (rh + (slW - rh) * prog).coerceIn(rh, slW)
+            rect.set(x, y, x + fillW, y + rh)
+            cardPaint.color = sliderFill
+            canvas.drawRoundRect(rect, r, r, cardPaint)
+            drawIcon(canvas, icon, x + r, y + r, rh * 0.46f, onFillInk)
+            val subCx = x + slW + 8f * s + subSz * 0.5f
+            badgeBgPaint.color = if (subActive) accent else circleOff
+            canvas.drawCircle(subCx, y + r, subSz * 0.5f, badgeBgPaint)
+            drawIcon(canvas, subIcon, subCx, y + r, subSz * 0.5f, if (subActive) Color.WHITE else primary)
+        }
+
+        if (previewQqs) {
+            var y = 16f * s
+            val pillH = 64f * s
+            val halfW = (usableW - 10f * s) * 0.5f
+            drawStadiumPill(padH, y, halfW, pillH, BentoIcon.WIFI, "Wi-Fi", "Connected", true)
+            drawStadiumPill(padH + halfW + 10f * s, y, halfW, pillH, BentoIcon.BLUETOOTH, "Bluetooth", "On", true)
+            y += pillH + 10f * s
+
+            val cardH = 128f * s
+            rect.set(padH, y, padH + usableW, y + cardH)
+            cardPaint.color = cardCol
+            canvas.drawRoundRect(rect, 28f * s, 28f * s, cardPaint)
+
+            val specs = resolveOneUiCompactSpecs()
+            val cSz = 48f * s
+            val step = (usableW - 24f * s) / 4f
+            specs.forEachIndexed { i, sp ->
+                val cx = padH + 12f * s + step * i + step * 0.5f
+                val cy = y + 14f * s + cSz * 0.5f
+                val on = isMockActive(sp) || i == 0
+                badgeBgPaint.color = if (on) com.qsstudio.app.config.OneUiSemanticColors.activeCircleColor(sp, accent) else circleOff
+                canvas.drawCircle(cx, cy, cSz * 0.5f, badgeBgPaint)
+                drawIcon(canvas, iconForSpec(sp), cx, cy, cSz * 0.46f, if (on) Color.WHITE else primary)
+            }
+            drawSliderRow(padH + 12f * s, y + 74f * s, usableW - 24f * s, 42f * s, 0.72f, BentoIcon.BRIGHTNESS, BentoIcon.AUTO_BRIGHTNESS, true)
+            return
+        }
+
+        // Full One UI Preview
+        var topY = 14f * s
+        if (config.showHeaderDate) {
+            textPaint.color = primary; textPaint.textSize = 13f * s
+            canvas.drawText("10:30 · Fri, Jan 1", padH, topY + 18f * s, textPaint)
+        }
+        val icSz = 16f * s
+        val iy = topY + 15f * s
+        drawIcon(canvas, BentoIcon.SETTINGS, qsW - padR - 14f * s, iy, icSz, primary)
+        drawIcon(canvas, BentoIcon.EDIT, qsW - padR - 46f * s, iy, icSz, primary)
+        topY += 34f * s
+
+        val (cards, toggles) = resolveOneUiPreviewCards()
+
+        fun drawCardAt(cardId: String, x: Float, y: Float, cw: Float): Float {
+            return when (cardId) {
+                OneUiPanelView.CARD_CONNECTIVITY -> {
+                    val ph = 64f * s
+                    val hw = (cw - 10f * s) * 0.5f
+                    drawStadiumPill(x, y, hw, ph, BentoIcon.WIFI, "Wi-Fi", "Connected", true)
+                    drawStadiumPill(x + hw + 10f * s, y, hw, ph, BentoIcon.BLUETOOTH, "Bluetooth", "On", true)
+                    ph
+                }
+                OneUiPanelView.CARD_TOGGLES -> {
+                    val ch = 214f * s
+                    rect.set(x, y, x + cw, y + ch)
+                    cardPaint.color = cardCol
+                    canvas.drawRoundRect(rect, 28f * s, 28f * s, cardPaint)
+                    val shown = toggles.take(12)
+                    val colW = (cw - 16f * s) / 4f
+                    val rowH = (ch - 20f * s) / 3f
+                    val cSz = minOf(46f * s, colW * 0.72f)
+                    shown.forEachIndexed { i, sp ->
+                        val col = i % 4
+                        val row = i / 4
+                        val cx = x + 8f * s + col * colW + colW * 0.5f
+                        val cy = y + 12f * s + row * rowH + cSz * 0.5f
+                        val on = isMockActive(sp) || i == 0 || i == 1 || i == 4
+                        badgeBgPaint.color = if (on) com.qsstudio.app.config.OneUiSemanticColors.activeCircleColor(sp, accent) else circleOff
+                        canvas.drawCircle(cx, cy, cSz * 0.5f, badgeBgPaint)
+                        drawIcon(canvas, iconForSpec(sp), cx, cy, cSz * 0.46f, if (on) Color.WHITE else primary)
+                        subTextPaint.color = primary; subTextPaint.textSize = 9.2f * s
+                        val lbl = ellipsize(if (sp == "sound") "Sound" else BentoItem.friendlyName(sp), subTextPaint, colW - 4f * s)
+                        canvas.drawText(lbl, cx - subTextPaint.measureText(lbl) * 0.5f, cy + cSz * 0.5f + 12f * s, subTextPaint)
+                    }
+                    ch
+                }
+                OneUiPanelView.CARD_MEDIA -> {
+                    val ch = 82f * s
+                    rect.set(x, y, x + cw, y + ch)
+                    cardPaint.color = cardCol
+                    canvas.drawRoundRect(rect, 28f * s, 28f * s, cardPaint)
+                    val art = 52f * s
+                    rect.set(x + 14f * s, y + (ch - art) * 0.5f, x + 14f * s + art, y + (ch + art) * 0.5f)
+                    badgeBgPaint.color = Color.parseColor("#4B5B78")
+                    canvas.drawRoundRect(rect, 12f * s, 12f * s, badgeBgPaint)
+                    drawIcon(canvas, BentoIcon.MUSIC, rect.centerX(), rect.centerY(), 20f * s, Color.WHITE)
+                    val tx = rect.right + 11f * s
+                    textPaint.color = primary; textPaint.textSize = 12f * s
+                    canvas.drawText(ellipsize("Midnight Echoes", textPaint, cw - art - 92f * s), tx, y + 28f * s, textPaint)
+                    subTextPaint.color = secondary; subTextPaint.textSize = 10f * s
+                    canvas.drawText("Artist", tx, y + 42f * s, subTextPaint)
+                    // Media output pill
+                    rect.set(x + cw - 76f * s, y + 16f * s, x + cw - 12f * s, y + 36f * s)
+                    badgeBgPaint.color = circleOff
+                    canvas.drawRoundRect(rect, 999f, 999f, badgeBgPaint)
+                    subTextPaint.color = primary; subTextPaint.textSize = 8.5f * s
+                    canvas.drawText("Output", rect.centerX() - 14f * s, rect.centerY() + 3f * s, subTextPaint)
+                    // Controls + scrubber
+                    val cy = y + ch - 20f * s
+                    drawIcon(canvas, BentoIcon.PREV, tx + 8f * s, cy, 13f * s, primary)
+                    drawIcon(canvas, BentoIcon.PAUSE, tx + 32f * s, cy, 15f * s, primary)
+                    drawIcon(canvas, BentoIcon.NEXT, tx + 56f * s, cy, 13f * s, primary)
+                    val barL = tx + 74f * s
+                    val barR = x + cw - 14f * s
+                    if (barR > barL + 12f * s) {
+                        badgeBgPaint.color = sliderTrack
+                        rect.set(barL, cy - 1.5f * s, barR, cy + 1.5f * s)
+                        canvas.drawRoundRect(rect, 999f, 999f, badgeBgPaint)
+                        badgeBgPaint.color = primary
+                        rect.set(barL, cy - 1.5f * s, barL + (barR - barL) * 0.55f, cy + 1.5f * s)
+                        canvas.drawRoundRect(rect, 999f, 999f, badgeBgPaint)
+                    }
+                    ch
+                }
+                OneUiPanelView.CARD_SLIDERS -> {
+                    val ch = 114f * s
+                    rect.set(x, y, x + cw, y + ch)
+                    cardPaint.color = cardCol
+                    canvas.drawRoundRect(rect, 28f * s, 28f * s, cardPaint)
+                    drawSliderRow(x + 12f * s, y + 12f * s, cw - 24f * s, 40f * s, 0.78f, BentoIcon.BRIGHTNESS, BentoIcon.AUTO_BRIGHTNESS, true)
+                    drawSliderRow(x + 12f * s, y + 62f * s, cw - 24f * s, 40f * s, 0.45f, BentoIcon.VOLUME, BentoIcon.VOLUME, false)
+                    ch
+                }
+                else -> {
+                    val ph = 48f * s
+                    val hw = (cw - 10f * s) * 0.5f
+                    fun drawUtil(ux: Float, icon: BentoIcon, lbl: String) {
+                        rect.set(ux, y, ux + hw, y + ph)
+                        cardPaint.color = cardCol
+                        canvas.drawRoundRect(rect, ph * 0.5f, ph * 0.5f, cardPaint)
+                        drawIcon(canvas, icon, ux + hw * 0.24f, y + ph * 0.5f, 16f * s, primary)
+                        textPaint.color = primary; textPaint.textSize = 11f * s
+                        canvas.drawText(lbl, ux + hw * 0.35f, y + ph * 0.5f + 4f * s, textPaint)
+                    }
+                    drawUtil(x, BentoIcon.HOME_CONTROLS, "Device Control")
+                    drawUtil(x + hw + 10f * s, BentoIcon.CAST, "Smart View")
+                    ph
+                }
+            }
+        }
+
+        if (previewLandscape && !isSplitLand && cards.size >= 2) {
+            val colW = (usableW - gap) * 0.5f
+            var ly = topY
+            cards.take(2).forEach { id -> ly += drawCardAt(id, padH, ly, colW) + gap }
+            var ry = topY
+            cards.drop(2).forEach { id -> ry += drawCardAt(id, padH + colW + gap, ry, colW) + gap }
+        } else {
+            var cy = topY
+            cards.forEach { id -> cy += drawCardAt(id, padH, cy, usableW) + gap }
         }
     }
 

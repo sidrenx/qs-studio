@@ -729,15 +729,11 @@ class SystemUiBridge(
                 TileUiState(spec, nativeSnap?.label ?: "Hotspot", sub, active = on, available = true)
             }
             s == "rotation" -> {
-                val auto = runCatching {
-                    Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
-                }.getOrDefault(nativeSnap?.active == true)
+                val auto = isAutoRotateLive()
                 TileUiState(spec, nativeSnap?.label ?: "Auto-rotate", if (auto) "On" else "Off", active = auto, available = true)
             }
             s == "dark" -> {
-                val night = (context.resources.configuration.uiMode and
-                    android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-                    android.content.res.Configuration.UI_MODE_NIGHT_YES
+                val night = isDarkModeLive()
                 TileUiState(spec, nativeSnap?.label ?: "Dark theme", if (night) "On" else "Off", active = night, available = true)
             }
             s == "location" -> {
@@ -752,15 +748,24 @@ class SystemUiBridge(
                 val auto = isAutoBrightnessEnabled()
                 TileUiState(spec, nativeSnap?.label ?: "Auto brightness", if (auto) "On" else "Off", active = auto, available = true)
             }
-            s == "night" -> {
-                val on = runCatching { Settings.Secure.getInt(context.contentResolver, "night_display_activated", 0) == 1 }
-                    .getOrDefault(nativeSnap?.active == true)
+            s == "night" || s == "night_display" -> {
+                val on = isNightDisplayLive()
                 TileUiState(spec, nativeSnap?.label ?: "Night light", if (on) "On" else "Off", active = on, available = true)
             }
             s == "reduce_brightness" -> {
-                val on = runCatching { Settings.Secure.getInt(context.contentResolver, "reduce_bright_colors_activated", 0) == 1 }
-                    .getOrDefault(nativeSnap?.active == true)
+                val on = isReduceBrightColorsLive()
                 TileUiState(spec, nativeSnap?.label ?: "Extra dim", if (on) "On" else "Off", active = on, available = true)
+            }
+            s == "nfc" -> {
+                val adapter = runCatching { android.nfc.NfcAdapter.getDefaultAdapter(context) }.getOrNull()
+                val avail = adapter != null
+                val on = runCatching { adapter?.isEnabled == true }.getOrDefault(nativeSnap?.active == true)
+                TileUiState(spec, nativeSnap?.label ?: "NFC", if (!avail) "Unavailable" else if (on) "On" else "Off", active = on, available = avail)
+            }
+            s == "sync" -> {
+                val on = runCatching { android.content.ContentResolver.getMasterSyncAutomatically() }
+                    .getOrDefault(nativeSnap?.active == true)
+                TileUiState(spec, nativeSnap?.label ?: "Auto-sync", if (on) "On" else "Off", active = on, available = true)
             }
             s == "sound" || s == "ringer" -> {
                 val rm = getRingerModeIndex()
@@ -959,6 +964,186 @@ class SystemUiBridge(
             "sound", "ringer" -> {
                 val next = (getRingerModeIndex() + 1) % 3
                 setRingerModeIndex(next)
+            }
+            "night", "night_display" -> {
+                val next = !isNightDisplayLive()
+                val okCdm = colorDisplayManager()?.let { cdm ->
+                    runCatching {
+                        cdm.javaClass.getMethod("setNightDisplayActivated", Boolean::class.javaPrimitiveType)
+                            .invoke(cdm, next) as? Boolean ?: true
+                    }.getOrDefault(false)
+                } ?: false
+                if (!okCdm) {
+                    val okSec = writeSecureIntForCurrentUser("night_display_activated", if (next) 1 else 0)
+                    if (!okSec) invokeTileClick(spec, "click")
+                }
+                invalidateTileCache("night")
+                invalidateTileCache("night_display")
+                onTileStateChanged?.invoke("night")
+            }
+            "reduce_brightness" -> {
+                val next = !isReduceBrightColorsLive()
+                val okCdm = colorDisplayManager()?.let { cdm ->
+                    runCatching {
+                        cdm.javaClass.getMethod("setReduceBrightColorsActivated", Boolean::class.javaPrimitiveType)
+                            .invoke(cdm, next) as? Boolean ?: true
+                    }.getOrDefault(false)
+                } ?: false
+                if (!okCdm) {
+                    val okSec = writeSecureIntForCurrentUser("reduce_bright_colors_activated", if (next) 1 else 0)
+                    if (!okSec) invokeTileClick(spec, "click")
+                }
+                invalidateTileCache("reduce_brightness")
+                onTileStateChanged?.invoke("reduce_brightness")
+            }
+            "dark" -> {
+                val next = !isDarkModeLive()
+                val uiMgr = context.getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager
+                val okMgr = uiMgr?.let {
+                    runCatching {
+                        val m = it.javaClass.getMethod("setNightModeActivated", Boolean::class.javaPrimitiveType)
+                        m.invoke(it, next) as? Boolean ?: true
+                    }.getOrDefault(false)
+                } ?: false
+                if (!okMgr) invokeTileClick(spec, "click")
+                invalidateTileCache("dark")
+                onTileStateChanged?.invoke("dark")
+            }
+            "rotation" -> {
+                val currentlyAuto = isAutoRotateLive()
+                val ctrlOk = SystemUiRegistry.rotationControllerRef?.get()?.let { ctrl ->
+                    runCatching {
+                        val m1 = ctrl.javaClass.methods.firstOrNull {
+                            it.name == "setRotationLocked" && it.parameterCount == 2 &&
+                                it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+                        }
+                        if (m1 != null) {
+                            m1.invoke(ctrl, currentlyAuto, "QsStudio")
+                            return@runCatching true
+                        }
+                        val m0 = ctrl.javaClass.methods.firstOrNull {
+                            it.name == "setRotationLocked" && it.parameterCount == 1 &&
+                                it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+                        }
+                        if (m0 != null) {
+                            m0.invoke(ctrl, currentlyAuto)
+                            return@runCatching true
+                        }
+                        false
+                    }.getOrDefault(false)
+                } ?: false
+                if (!ctrlOk) {
+                    val wOk = writeSystemIntForCurrentUser(
+                        Settings.System.ACCELEROMETER_ROTATION,
+                        if (currentlyAuto) 0 else 1
+                    )
+                    if (!wOk) invokeTileClick(spec, "click")
+                }
+                invalidateTileCache("rotation")
+                onTileStateChanged?.invoke("rotation")
+            }
+            "battery" -> {
+                val next = !(powerManager?.isPowerSaveMode == true)
+                val ctrlOk = SystemUiRegistry.batteryControllerRef?.get()?.let { c ->
+                    runCatching {
+                        val m = c.javaClass.methods.firstOrNull { it.name == "setPowerSaveMode" && it.parameterCount == 1 }
+                            ?: return@runCatching false
+                        m.invoke(c, next)
+                        true
+                    }.getOrDefault(false)
+                } ?: false
+                if (!ctrlOk) {
+                    val pmOk = powerManager?.let { pm ->
+                        runCatching {
+                            pm.javaClass.getMethod("setPowerSaveModeEnabled", Boolean::class.javaPrimitiveType)
+                                .invoke(pm, next) as? Boolean ?: true
+                        }.getOrDefault(false)
+                    } ?: false
+                    if (!pmOk) invokeTileClick(spec, "click")
+                }
+                invalidateTileCache("battery")
+                onTileStateChanged?.invoke("battery")
+            }
+            "location" -> {
+                val next = !(locationManager?.isLocationEnabled == true)
+                val ctrlOk = SystemUiRegistry.locationControllerRef?.get()?.let { c ->
+                    runCatching {
+                        val m = c.javaClass.methods.firstOrNull { it.name == "setLocationEnabled" && it.parameterCount == 1 }
+                            ?: return@runCatching false
+                        m.invoke(c, next)
+                        true
+                    }.getOrDefault(false)
+                } ?: false
+                if (!ctrlOk) {
+                    val lmOk = locationManager?.let { lm ->
+                        runCatching {
+                            val uh = UserHandle::class.java.getMethod("of", Int::class.javaPrimitiveType).invoke(null, -2) as UserHandle
+                            lm.javaClass.getMethod("setLocationEnabledForUser", Boolean::class.javaPrimitiveType, UserHandle::class.java)
+                                .invoke(lm, next, uh)
+                            true
+                        }.getOrDefault(false)
+                    } ?: false
+                    if (!lmOk) invokeTileClick(spec, "click")
+                }
+                invalidateTileCache("location")
+                onTileStateChanged?.invoke("location")
+            }
+            "hotspot" -> {
+                val curOn = isHotspotLiveEnabled()?.first == true
+                val ctrlOk = SystemUiRegistry.hotspotControllerRef?.get()?.let { c ->
+                    runCatching {
+                        val m = c.javaClass.methods.firstOrNull { it.name == "setHotspotEnabled" && it.parameterCount == 1 }
+                            ?: return@runCatching false
+                        m.invoke(c, !curOn)
+                        true
+                    }.getOrDefault(false)
+                } ?: false
+                if (!ctrlOk) invokeTileClick(spec, "click")
+                invalidateTileCache("hotspot")
+                onTileStateChanged?.invoke("hotspot")
+            }
+            "airplane", "aeroplane" -> {
+                val curOn = runCatching {
+                    Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
+                }.getOrDefault(false)
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                val cmOk = cm?.let {
+                    runCatching {
+                        it.javaClass.getMethod("setAirplaneMode", Boolean::class.javaPrimitiveType).invoke(it, !curOn)
+                        true
+                    }.getOrDefault(false)
+                } ?: false
+                if (!cmOk && !invokeTileClick(spec, "click")) {
+                    runCatching {
+                        Settings.Global.putInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, if (curOn) 0 else 1)
+                        context.sendBroadcast(Intent(Intent.ACTION_AIRPLANE_MODE_CHANGED).putExtra("state", !curOn))
+                    }
+                }
+                invalidateTileCache("airplane")
+                onTileStateChanged?.invoke("airplane")
+            }
+            "nfc" -> {
+                val adapter = runCatching { android.nfc.NfcAdapter.getDefaultAdapter(context) }.getOrNull()
+                val curOn = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
+                val nfcOk = adapter?.let {
+                    runCatching {
+                        val m = it.javaClass.getMethod(if (curOn) "disable" else "enable")
+                        m.invoke(it) as? Boolean ?: true
+                    }.getOrDefault(false)
+                } ?: false
+                if (!nfcOk) invokeTileClick(spec, "click")
+                invalidateTileCache("nfc")
+                onTileStateChanged?.invoke("nfc")
+            }
+            "sync" -> {
+                val curOn = runCatching { android.content.ContentResolver.getMasterSyncAutomatically() }.getOrDefault(false)
+                val ok = runCatching {
+                    android.content.ContentResolver.setMasterSyncAutomatically(!curOn)
+                    true
+                }.getOrDefault(false)
+                if (!ok) invokeTileClick(spec, "click")
+                invalidateTileCache("sync")
+                onTileStateChanged?.invoke("sync")
             }
             "quickshare" -> {
                 openQuickShare()
@@ -1455,6 +1640,90 @@ class SystemUiBridge(
     }
 
     // ---- Brightness & Auto-Brightness (perceptual gamma + USER_CURRENT + temp override cleanup) ----
+
+    private fun colorDisplayManager(): Any? =
+        runCatching { context.getSystemService("color_display") }.getOrNull()
+
+    private fun readSecureIntForCurrentUser(key: String, defaultVal: Int): Int {
+        val forUser = runCatching {
+            val m = Settings.Secure::class.java.getMethod(
+                "getIntForUser",
+                android.content.ContentResolver::class.java,
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            )
+            m.invoke(null, context.contentResolver, key, defaultVal, -2) as? Int
+        }.getOrNull()
+        return forUser ?: runCatching {
+            Settings.Secure.getInt(context.contentResolver, key, defaultVal)
+        }.getOrDefault(defaultVal)
+    }
+
+    private fun writeSecureIntForCurrentUser(key: String, value: Int): Boolean {
+        val okUser = runCatching {
+            val m = Settings.Secure::class.java.getMethod(
+                "putIntForUser",
+                android.content.ContentResolver::class.java,
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            )
+            m.invoke(null, context.contentResolver, key, value, -2) as? Boolean ?: true
+        }.getOrDefault(false)
+        if (okUser) return true
+        return runCatching {
+            Settings.Secure.putInt(context.contentResolver, key, value)
+        }.getOrDefault(false)
+    }
+
+    private fun isNightDisplayLive(): Boolean {
+        val cdm = colorDisplayManager()
+        val fromCdm = cdm?.let {
+            runCatching {
+                it.javaClass.getMethod("isNightDisplayActivated").invoke(it) as? Boolean
+            }.getOrNull()
+        }
+        return fromCdm ?: (readSecureIntForCurrentUser("night_display_activated", 0) == 1)
+    }
+
+    private fun isReduceBrightColorsLive(): Boolean {
+        val cdm = colorDisplayManager()
+        val fromCdm = cdm?.let {
+            runCatching {
+                it.javaClass.getMethod("isReduceBrightColorsActivated").invoke(it) as? Boolean
+            }.getOrNull()
+        }
+        return fromCdm ?: (readSecureIntForCurrentUser("reduce_bright_colors_activated", 0) == 1)
+    }
+
+    private fun isDarkModeLive(): Boolean {
+        val uiMgr = context.getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager
+        val fromMgr = uiMgr?.let {
+            runCatching {
+                when (it.nightMode) {
+                    android.app.UiModeManager.MODE_NIGHT_YES -> true
+                    android.app.UiModeManager.MODE_NIGHT_NO -> false
+                    else -> null
+                }
+            }.getOrNull()
+        }
+        return fromMgr ?: ((context.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES)
+    }
+
+    private fun isAutoRotateLive(): Boolean {
+        val fromCtrl = SystemUiRegistry.rotationControllerRef?.get()?.let { ctrl ->
+            runCatching {
+                val locked = ctrl.javaClass.methods.firstOrNull {
+                    it.name == "isRotationLocked" && it.parameterCount == 0
+                }?.invoke(ctrl) as? Boolean
+                if (locked != null) !locked else null
+            }.getOrNull()
+        }
+        return fromCtrl ?: (readSystemIntForCurrentUser(Settings.System.ACCELEROMETER_ROTATION, 0) == 1)
+    }
 
     private fun readSystemIntForCurrentUser(key: String, defaultVal: Int): Int {
         val forUser = runCatching {

@@ -70,12 +70,17 @@ object OneUiExpandedOverlay {
     private fun showCardDialog(
         context: Context,
         anchorRect: Rect?,
+        useActivityWindow: Boolean = false,
         onDismiss: () -> Unit = {},
         cardBuilder: (dismissWithAnim: () -> Unit) -> View
     ): Dialog? {
         dismissActive()
         val d = context.resources.displayMetrics.density
-        val candidates = intArrayOf(2009, 2020, 2008, 2038)
+        val candidates = if (useActivityWindow) {
+            intArrayOf(WindowManager.LayoutParams.TYPE_APPLICATION)
+        } else {
+            intArrayOf(2009, 2020, 2008, 2038)
+        }
 
         for (winType in candidates) {
             val dialog = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen).apply {
@@ -186,7 +191,7 @@ object OneUiExpandedOverlay {
 
             val ok = runCatching {
                 dialog.setContentView(rootOverlay)
-                dialog.window?.setType(winType)
+                if (!useActivityWindow) dialog.window?.setType(winType)
                 dialog.show()
                 true
             }.getOrDefault(false)
@@ -586,6 +591,7 @@ object OneUiExpandedOverlay {
         onSetLevel: (Int) -> Unit,
         onSavePreferredPercent: (Int) -> Unit = {},
         hapticsEnabled: Boolean = true,
+        useActivityWindow: Boolean = false,
         onDismiss: () -> Unit = {}
     ) {
         val dm = context.resources.displayMetrics
@@ -620,7 +626,7 @@ object OneUiExpandedOverlay {
             }
         } else emptyList()
 
-        showCardDialog(context, anchorRect, onDismiss = onDismiss) { dismissWithAnim ->
+        showCardDialog(context, anchorRect, useActivityWindow = useActivityWindow, onDismiss = onDismiss) { dismissWithAnim ->
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 background = IosGlassDrawable(cardFill, dpF(32f), 0.6f, tokens, d)

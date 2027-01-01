@@ -216,6 +216,10 @@ object QsBentoHook {
                     android.location.LocationManager.MODE_CHANGED_ACTION -> {
                         enqueueTileRefresh("location")
                     }
+
+                    android.nfc.NfcAdapter.ACTION_ADAPTER_STATE_CHANGED -> {
+                        enqueueTileRefresh("nfc")
+                    }
                 }
             }
         }
@@ -1143,6 +1147,7 @@ object QsBentoHook {
                     val bScale = 0.93f + 0.07f * bentoMotion
                     bento.scaleX = bScale
                     bento.scaleY = bScale
+                    bento.setOneUiExpansionProgress(if (editLocked) 1f else bentoMotion)
                 } else {
                     if (bento.height > 0) bento.pivotY = bento.height * 0.16f
                     bento.alpha = bentoAlpha
@@ -1360,6 +1365,7 @@ object QsBentoHook {
                 addAction("android.media.INTERNAL_RINGER_MODE_CHANGED_ACTION")
                 addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
                 addAction(android.location.LocationManager.MODE_CHANGED_ACTION)
+                addAction(android.nfc.NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
             }
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                 ctx.applicationContext.registerReceiver(configReceiver, filter, Context.RECEIVER_EXPORTED)
