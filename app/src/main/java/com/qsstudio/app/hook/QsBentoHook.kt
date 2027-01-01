@@ -67,7 +67,24 @@ object QsBentoHook {
     private var lastRootRef: WeakReference<View>? = null
     private val hookedShadeRootClasses = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var qqsTouchCaptured = false
+    private var qqsGestureLocked = false
+    private var qqsHitVerticalSlider = false
+    private var qqsHitHorizontalControl = false
+    private var qqsDownRawX = 0f
+    private var qqsDownRawY = 0f
+    private var qqsPendingDownEvent: android.view.MotionEvent? = null
+    private var replayingShadeDown = false
     private val qqsScreenLoc = IntArray(2)
+
+    private fun resetQqsTouchState(qqs: BentoQqsBarView? = qqsBarRef?.get()) {
+        qqsTouchCaptured = false
+        qqsGestureLocked = false
+        qqsHitVerticalSlider = false
+        qqsHitHorizontalControl = false
+        qqsPendingDownEvent?.recycle()
+        qqsPendingDownEvent = null
+        qqs?.yieldingToShade = false
+    }
     private var loggedQqsHierarchy = false
     private val pendingTileSpecs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var tileFlushScheduled = false
@@ -622,7 +639,7 @@ object QsBentoHook {
                             tileFlushScheduled = false
                             pendingTileSpecs.clear()
                             lastContainerKey = ""
-                            qqsTouchCaptured = false
+                            resetQqsTouchState()
                             shadeRootRef = null
                             com.qsstudio.app.ui.SystemUiDialogs.dismissActive()
                             setStockMediaHidden(null, false)
@@ -1002,9 +1019,13 @@ object QsBentoHook {
             val m = findMethodInHierarchy(cls, "dispatchTouchEvent", android.view.MotionEvent::class.java) ?: return@runCatching
             XposedBridge.hookMethod(m, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (param.thisObject !== shadeRootRef?.get()) return
+                    if (replayingShadeDown) return
+                    val winRoot = shadeRootRef?.get() ?: return
+                    if (param.thisObject !== winRoot) return
                     runCatching {
                         val ev = param.args.firstOrNull() as? android.view.MotionEvent ?: return@runCatching
+                        val action = ev.actionMasked
+
                         // EDIT MODE LOCK: route ALL shade touches strictly into BentoQsView so SystemUI
                         // can NEVER reveal notifications or dismiss Edit Mode until Done / Back is tapped!
                         val curBento = bentoViewRef?.get()
@@ -1014,20 +1035,76 @@ object QsBentoHook {
                             param.result = true
                             return@runCatching
                         }
+
                         val curQqs = qqsBarRef?.get() ?: run {
-                            qqsTouchCaptured = false
+                            resetQqsTouchState(null)
                             return@runCatching
                         }
-                        val action = ev.actionMasked
+
+                        if (curQqs.yieldingToShade) {
+                            if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                                curQqs.yieldingToShade = false
+                            } else if (action != android.view.MotionEvent.ACTION_DOWN) {
+                                return@runCatching
+                            } else {
+                                curQqs.yieldingToShade = false
+                            }
+                        }
+
                         if (qqsTouchCaptured) {
+                            if (action == android.view.MotionEvent.ACTION_MOVE && !qqsGestureLocked) {
+                                val dx = kotlin.math.abs(ev.rawX - qqsDownRawX)
+                                val dy = kotlin.math.abs(ev.rawY - qqsDownRawY)
+                                val slop = android.view.ViewConfiguration.get(curQqs.context).scaledTouchSlop.toFloat()
+
+                                if (!qqsHitVerticalSlider && dy > slop * 0.85f && dy > dx * 1.15f) {
+                                    // Vertical swipe on QQS -> cancel pressed QQS tile & hand gesture back to SystemUI shade!
+                                    val cancelEv = android.view.MotionEvent.obtain(ev)
+                                    cancelEv.action = android.view.MotionEvent.ACTION_CANCEL
+                                    dispatchToQqsLocal(curQqs, cancelEv)
+                                    cancelEv.recycle()
+
+                                    val savedDown = qqsPendingDownEvent
+                                    qqsPendingDownEvent = null
+                                    qqsTouchCaptured = false
+                                    qqsGestureLocked = false
+                                    curQqs.yieldingToShade = true
+
+                                    if (savedDown != null) {
+                                        try {
+                                            replayingShadeDown = true
+                                            winRoot.dispatchTouchEvent(savedDown)
+                                        } finally {
+                                            replayingShadeDown = false
+                                            savedDown.recycle()
+                                        }
+                                    }
+                                    com.qsstudio.app.config.MicroLogger.log(
+                                        "TOUCH",
+                                        "SHADE_FWD YIELD_VERT dx=${dx.toInt()} dy=${dy.toInt()} -> shade"
+                                    )
+                                    return@runCatching
+                                } else if (qqsHitHorizontalControl && dx > slop * 0.85f && dx >= dy * 1.1f) {
+                                    qqsGestureLocked = true
+                                    qqsPendingDownEvent?.recycle()
+                                    qqsPendingDownEvent = null
+                                } else if (qqsHitVerticalSlider && dy > slop * 0.85f && dy >= dx * 1.1f) {
+                                    qqsGestureLocked = true
+                                    qqsPendingDownEvent?.recycle()
+                                    qqsPendingDownEvent = null
+                                }
+                            }
+
                             dispatchToQqsLocal(curQqs, ev)
                             if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
-                                qqsTouchCaptured = false
+                                resetQqsTouchState(curQqs)
                             }
                             param.result = true
                             return@runCatching
                         }
+
                         if (action != android.view.MotionEvent.ACTION_DOWN) return@runCatching
+                        resetQqsTouchState(curQqs)
                         if (!config.enabled || !config.showBentoQqs || CrashGuard.safeModeActive || editModeBypass || sessionBypass) return@runCatching
                         if (curQqs.visibility != View.VISIBLE || curQqs.alpha <= 0.45f || lastQsExpansion > 0.08f || lastPanelExpansion <= 0.25f) return@runCatching
                         if (!curQqs.isAttachedToWindow || curQqs.width <= 0 || curQqs.height <= 0) return@runCatching
@@ -1040,8 +1117,14 @@ object QsBentoHook {
                             com.qsstudio.app.config.MicroLogger.log("TOUCH", "SHADE_FWD MISS raw=(${ev.rawX.toInt()},${ev.rawY.toInt()}) qqs=(${curQqs.width}x${curQqs.height},a=${"%.2f".format(curQqs.alpha)})")
                             return@runCatching
                         }
-                        com.qsstudio.app.config.MicroLogger.log("TOUCH", "SHADE_FWD CAPTURE raw=(${ev.rawX.toInt()},${ev.rawY.toInt()}) qqs=(${curQqs.width}x${curQqs.height},a=${"%.2f".format(curQqs.alpha)})")
+                        qqsDownRawX = ev.rawX
+                        qqsDownRawY = ev.rawY
+                        qqsHitVerticalSlider = curQqs.hitsVerticalSlider(ev.rawX, ev.rawY)
+                        qqsHitHorizontalControl = curQqs.hitsHorizontalControl(ev.rawX, ev.rawY)
+                        qqsGestureLocked = false
+                        qqsPendingDownEvent = android.view.MotionEvent.obtain(ev)
                         qqsTouchCaptured = true
+                        com.qsstudio.app.config.MicroLogger.log("TOUCH", "SHADE_FWD CAPTURE raw=(${ev.rawX.toInt()},${ev.rawY.toInt()}) hCtrl=$qqsHitHorizontalControl vSl=$qqsHitVerticalSlider")
                         dispatchToQqsLocal(curQqs, ev)
                         param.result = true
                     }
@@ -1194,7 +1277,7 @@ object QsBentoHook {
                     qqs.scaleY = qScale
                 } else {
                     qqsWasShown = false
-                    qqsTouchCaptured = false
+                    resetQqsTouchState(qqs)
                     if (qqs.layerType != View.LAYER_TYPE_NONE) qqs.setLayerType(View.LAYER_TYPE_NONE, null)
                     qqs.elevation = 0f
                     qqs.translationZ = 0f

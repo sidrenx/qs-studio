@@ -200,14 +200,12 @@ class OneUiPanelView(
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startY = ev.y
-                    if (isEditing || canScrollVertically(1) || canScrollVertically(-1) ||
-                        brightSlider?.isUserDragging == true || volSlider?.isUserDragging == true
-                    ) {
+                    if (isEditing || brightSlider?.isUserDragging == true || volSlider?.isUserDragging == true || mediaScrubber?.isDragging == true) {
                         parent?.requestDisallowInterceptTouchEvent(true)
                     }
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (isEditing || brightSlider?.isUserDragging == true || volSlider?.isUserDragging == true) {
+                    if (isEditing || brightSlider?.isUserDragging == true || volSlider?.isUserDragging == true || mediaScrubber?.isDragging == true) {
                         parent?.requestDisallowInterceptTouchEvent(true)
                     } else {
                         val dy = ev.y - startY
@@ -2914,6 +2912,10 @@ class OneUiPanelView(
     /** Compact 3 dp draggable timeline scrubber for One UI Card 3 Media Player. */
     private class OneUiThinScrubber(context: Context, private val dark: Boolean) : View(context) {
         private val d = context.resources.displayMetrics.density
+        private val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+        private var downX = 0f
+        private var downY = 0f
+        private var axisRejected = false
         var progress: Float = 0f
             set(value) {
                 val c = value.coerceIn(0f, 1f)
@@ -2960,24 +2962,48 @@ class OneUiPanelView(
             val usable = (width - pad * 2f).coerceAtLeast(1f)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    isDragging = true
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    progress = ((event.x - pad) / usable).coerceIn(0f, 1f)
+                    downX = event.x
+                    downY = event.y
+                    isDragging = false
+                    axisRejected = false
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    progress = ((event.x - pad) / usable).coerceIn(0f, 1f)
+                    if (axisRejected) return false
+                    if (!isDragging) {
+                        val dx = abs(event.x - downX)
+                        val dy = abs(event.y - downY)
+                        if (dy > slop && dy > dx * 1.15f) {
+                            axisRejected = true
+                            parent?.requestDisallowInterceptTouchEvent(false)
+                            return false
+                        }
+                        if (dx > slop * 0.85f && dx >= dy * 1.1f) {
+                            isDragging = true
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                    }
+                    if (isDragging) {
+                        progress = ((event.x - pad) / usable).coerceIn(0f, 1f)
+                    }
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
-                    progress = ((event.x - pad) / usable).coerceIn(0f, 1f)
+                    if (isDragging) {
+                        progress = ((event.x - pad) / usable).coerceIn(0f, 1f)
+                        onSeek?.invoke(progress)
+                    } else if (!axisRejected && abs(event.x - downX) <= slop && abs(event.y - downY) <= slop) {
+                        progress = ((event.x - pad) / usable).coerceIn(0f, 1f)
+                        onSeek?.invoke(progress)
+                    }
                     isDragging = false
+                    axisRejected = false
                     parent?.requestDisallowInterceptTouchEvent(false)
-                    onSeek?.invoke(progress)
                     return true
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     isDragging = false
+                    axisRejected = false
                     parent?.requestDisallowInterceptTouchEvent(false)
                     return true
                 }

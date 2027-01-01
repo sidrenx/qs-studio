@@ -573,4 +573,12 @@ class OneUiCompactView(
         getLocationOnScreen(loc)
         return rawX >= loc[0] && rawX <= loc[0] + width && rawY >= loc[1] && rawY <= loc[1] + height
     }
+
+    fun hitsHorizontalControl(rawX: Float, rawY: Float): Boolean {
+        val sl = brightSlider ?: return false
+        if (sl.visibility != View.VISIBLE || sl.width <= 0 || sl.height <= 0) return false
+        val loc = IntArray(2)
+        sl.getLocationOnScreen(loc)
+        return rawX >= loc[0] && rawX <= loc[0] + sl.width && rawY >= loc[1] && rawY <= loc[1] + sl.height
+    }
 }

@@ -831,7 +831,7 @@ class BentoQsView(
             when (ev.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
                     startY = ev.y
-                    if (isEditing || canScrollVertically(1) || canScrollVertically(-1) || isChildControlDragging()) {
+                    if (isEditing || isChildControlDragging()) {
                         parent?.requestDisallowInterceptTouchEvent(true)
                     }
                 }

@@ -103,9 +103,12 @@ class BentoQqsBarView(
             rawY >= tmpTouchLoc[1] && rawY <= tmpTouchLoc[1] + v.height
     }
 
+    @Volatile var yieldingToShade: Boolean = false
+
     fun hitsInteractiveChild(rawX: Float, rawY: Float): Boolean {
         if (!isAttachedToWindow || visibility != View.VISIBLE) return false
         if (config.isOneUiStyle) return oneUiCompact?.hitsInteractivePoint(rawX, rawY) == true
+        if (connectivityViews.any { isRawPointIn(it, rawX, rawY) }) return true
         if (volumeSliders.any { isRawPointIn(it, rawX, rawY) }) return true
         if (brightnessSliders.any { isRawPointIn(it, rawX, rawY) }) return true
         if (ringerSliders.any { isRawPointIn(it, rawX, rawY) }) return true
@@ -117,17 +120,36 @@ class BentoQqsBarView(
         return false
     }
 
+    fun hitsVerticalSlider(rawX: Float, rawY: Float): Boolean {
+        if (!isAttachedToWindow || visibility != View.VISIBLE || config.isOneUiStyle) return false
+        return volumeSliders.any { !it.isHorizontalSlider && isRawPointIn(it, rawX, rawY) } ||
+            brightnessSliders.any { !it.isHorizontalSlider && isRawPointIn(it, rawX, rawY) }
+    }
+
+    fun hitsHorizontalControl(rawX: Float, rawY: Float): Boolean {
+        if (!isAttachedToWindow || visibility != View.VISIBLE) return false
+        if (config.isOneUiStyle) return oneUiCompact?.hitsHorizontalControl(rawX, rawY) == true
+        return volumeSliders.any { it.isHorizontalSlider && isRawPointIn(it, rawX, rawY) } ||
+            brightnessSliders.any { it.isHorizontalSlider && isRawPointIn(it, rawX, rawY) } ||
+            ringerSliders.any { isRawPointIn(it, rawX, rawY) } ||
+            mediaCards.any { it.isSeekBarAt(rawX, rawY) }
+    }
+
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (yieldingToShade) return false
         when (ev.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> {
                 val hit = hitsInteractiveChild(ev.rawX, ev.rawY)
-                com.qsstudio.app.config.MicroLogger.log("TOUCH", "QQS DOWN raw=(${ev.rawX.toInt()},${ev.rawY.toInt()}) local=(${ev.x.toInt()},${ev.y.toInt()}) hit=$hit h=$height vis=$visibility")
-                if (hit) {
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                }
+                com.qsstudio.app.config.MicroLogger.log(
+                    "TOUCH",
+                    "QQS DOWN raw=(${ev.rawX.toInt()},${ev.rawY.toInt()}) local=(${ev.x.toInt()},${ev.y.toInt()}) hit=$hit h=$height vis=$visibility"
+                )
             }
             android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                com.qsstudio.app.config.MicroLogger.log("TOUCH", "QQS ${if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) "UP" else "CANCEL"} raw=(${ev.rawX.toInt()},${ev.rawY.toInt()})")
+                com.qsstudio.app.config.MicroLogger.log(
+                    "TOUCH",
+                    "QQS ${if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) "UP" else "CANCEL"} raw=(${ev.rawX.toInt()},${ev.rawY.toInt()})"
+                )
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
         }

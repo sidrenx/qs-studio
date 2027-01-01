@@ -595,7 +595,9 @@ class VerticalSliderView(
                     iosHandler.removeCallbacks(iosLongRunnable)
                     iosHandler.postDelayed(iosLongRunnable, 410L)
                 }
-                parent?.requestDisallowInterceptTouchEvent(true)
+                if (!accidentalTouchGuard || !isHorizontal) {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
                 if (!accidentalTouchGuard) {
                     isUserDragging = true
                     animate().cancel()
