@@ -97,6 +97,12 @@ class MainActivity : Activity() {
         config = ConfigStore.loadConfig(this)
         surfaceStyle = SurfaceStyle.fromIndex(appPrefs.getInt("app_surface_style", SurfaceStyle.TONAL.index))
         activePresetName = appPrefs.getString("active_preset_name", "Bento Classic").orEmpty().ifBlank { "Custom" }
+        if (activePresetName != "Custom" &&
+            QsConfig.presets.none { it.first == activePresetName } &&
+            PresetStore.loadAll(this).none { it.name == activePresetName }
+        ) {
+            setActivePreset("Custom")
+        }
         syncConfigIfAppUpdated()
         AppUpdater.cleanupStaleApk(this)
         buildShell()

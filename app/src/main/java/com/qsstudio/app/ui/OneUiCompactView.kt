@@ -94,13 +94,13 @@ class OneUiCompactView(
         if (w > 0) rebuild(w)
     }
 
-    fun estimatedContentHeightPx(totalWidthPx: Int): Int {
+    fun estimatedContentHeightPx(availableWidthPx: Int): Int {
         val dm = resources.displayMetrics
-        val effW = if (totalWidthPx > 0) totalWidthPx else dm.widthPixels
+        val effW = if (availableWidthPx > 0) availableWidthPx else dm.widthPixels
         val s = (effW / density / 390f).coerceIn(0.80f, 1.32f)
         fun px(v: Float) = (v * density * s).roundToInt()
-        // Row 1 (64) + gap (12) + Row 2 card (14 pad + 52 circles + 12 gap + 44 slider + 14 pad = 136)
-        return px(64f) + px(12f) + px(136f)
+        // Row 1 (68dp stadium pills) + gap (10dp) + Row 2 card (14 pad + 52 circles + 12 gap + 46 slider + 14 pad = 138dp)
+        return px(68f) + px(10f) + px(138f)
     }
 
     fun rebuild(availableWidthPx: Int) {

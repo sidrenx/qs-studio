@@ -541,7 +541,7 @@ object QsBentoHook {
             val unhooks = XposedBridge.hookAllMethods(qsClass, "getQsMinExpansionHeight", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val orig = param.result as? Int ?: return
-                    if (!shouldCollapseQqsSpace()) {
+                    if (orig <= 120 || !shouldCollapseQqsSpace()) {
                         com.qsstudio.app.config.MicroLogger.logIfChanged(
                             "qqs_minh",
                             "QQS",
@@ -575,7 +575,7 @@ object QsBentoHook {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val isQsExpanding = param.args.firstOrNull() as? Boolean ?: false
                     val orig = (param.result as? Number)?.toFloat() ?: return
-                    if (isQsExpanding || !shouldCollapseQqsSpace()) {
+                    if (isQsExpanding || orig <= 120f || !shouldCollapseQqsSpace()) {
                         com.qsstudio.app.config.MicroLogger.logIfChanged(
                             "qqs_tpad",
                             "QQS",
@@ -667,10 +667,7 @@ object QsBentoHook {
         if (qqsBarRef?.get() == null) return false
         val ctx = appContextRef?.get() ?: return false
         if (ctx.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) return false
-        val km = keyguardManager ?: (ctx.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager)
-            ?.also { keyguardManager = it }
-        val locked = runCatching { km?.isKeyguardLocked == true }.getOrDefault(false)
-        return !locked
+        return true
     }
 
     private fun findMethodInHierarchy(start: Class<*>, name: String, vararg params: Class<*>): java.lang.reflect.Method? {

@@ -269,7 +269,7 @@ class BentoQqsBarView(
             compact.rebuild(usableW)
             oneUiCompact = compact
             addView(compact, LayoutParams(usableW, LayoutParams.WRAP_CONTENT))
-            lastPackedHeightPx = compact.estimatedContentHeightPx(totalW)
+            lastPackedHeightPx = compact.estimatedContentHeightPx(usableW)
             cachedGridHeightPx = lastPackedHeightPx
             cachedGridConfigKey = gridHeightCacheKey(4, isLand)
             return
@@ -696,8 +696,15 @@ class BentoQqsBarView(
         if (config.isOneUiStyle) {
             val padTop = resolveQqsTopPaddingPx(isLand)
             val w = if (width > 0) width else resources.displayMetrics.widthPixels
-            val h = oneUiCompact?.estimatedContentHeightPx(w)
-                ?: ((212f * density * (w / density / 390f).coerceIn(0.80f, 1.32f)).roundToInt())
+            val padH = if (isLand) dp(14) else dp(16)
+            val usableW = (w - padH * 2).coerceAtLeast(dp(220))
+            val measured = oneUiCompact?.measuredHeight ?: 0
+            val h = if (measured > dp(80)) {
+                measured
+            } else {
+                oneUiCompact?.estimatedContentHeightPx(usableW)
+                    ?: ((216f * density * (usableW / density / 390f).coerceIn(0.80f, 1.32f)).roundToInt())
+            }
             return padTop + h + dp(config.qqsBottomGap)
         }
         val padTop = resolveQqsTopPaddingPx(isLand)
