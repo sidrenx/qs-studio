@@ -74,6 +74,7 @@ class TileEditorActivity : Activity() {
     private val undoStack = ArrayDeque<EditorSnapshot>()
 
     private var selectedIndex: Int = -1
+    private var copiedStyle: TileStyle? = null
     private var isDirty: Boolean = false
     private var lastGridWidthPx: Int = -1
     private var lastIsDark: Boolean = true
@@ -1522,6 +1523,72 @@ class TileEditorActivity : Activity() {
         sizeScroll.addView(sizeRow)
         inspectorCard.addView(sizeScroll)
 
+        // Row 3b: Bulk Style Copy / Paste / Apply to other tiles
+        val batchScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(0, dp(8), 0, 0)
+        }
+        val batchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        batchRow.addView(TextView(this).apply {
+            text = "Batch"
+            setTextColor(t.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setPadding(0, 0, dp(10), 0)
+        })
+        batchRow.addView(makeChipPill(
+            label = if (hasStyle) "Copy style" else "Copy default",
+            selected = false,
+            t = t,
+            heightDp = 30
+        ) {
+            copiedStyle = (item.style ?: TileStyle()).copy(customLabel = "", page = -1)
+            tick()
+            toast(if (hasStyle) "Copied style from $dispName" else "Copied default style (paste to reset)")
+            renderInspector()
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply { marginEnd = dp(6) })
+
+        val clipStyle = copiedStyle
+        if (clipStyle != null) {
+            val isClipDefault = clipStyle.isEmpty
+            batchRow.addView(makeChipPill(
+                label = if (isClipDefault) "Paste default" else "Paste style",
+                selected = true,
+                t = t,
+                heightDp = 30
+            ) {
+                pushUndo()
+                val merged = mergeVisualStyle(clipStyle, item.style)
+                list[selectedIndex] = item.copy(style = merged)
+                markDirty()
+                tick()
+                renderGrid()
+                renderInspector()
+                toast(if (isClipDefault) "Reset $dispName to default" else "Pasted style onto $dispName")
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply { marginEnd = dp(6) })
+        }
+
+        val anyStyledInTab = list.any { it.style != null && !it.style.isEmpty }
+        if (hasStyle || anyStyledInTab) {
+            batchRow.addView(makeChipPill(
+                label = "Apply to…",
+                selected = false,
+                t = t,
+                heightDp = 30
+            ) {
+                showApplyStyleToOthersDialog(
+                    sourceIndex = selectedIndex,
+                    sourceLabel = dispName,
+                    sourceStyle = item.style ?: TileStyle()
+                )
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)))
+        }
+        batchScroll.addView(batchRow)
+        inspectorCard.addView(batchScroll)
+
         // Row 4: Split 2×2 helpers
         if (item.colSpan == 2 && item.rowSpan == 2) {
             val splitScroll = HorizontalScrollView(this).apply {
@@ -2584,6 +2651,41 @@ class TileEditorActivity : Activity() {
         // ---- 3) PINNED FOOTER ----
         dialogRoot.addView(View(this).apply { setBackgroundColor(t.divider) },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)))
+        val batchStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            background = m3Ripple(t.accentContainer, t.ripple, 0f)
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            addView(UiIconView(this@TileEditorActivity, "tune", t.onAccentContainer),
+                LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(8) })
+            addView(TextView(this@TileEditorActivity).apply {
+                text = "Save & apply this style to other tiles…"
+                setTextColor(t.onAccentContainer)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(UiIconView(this@TileEditorActivity, "chevron", t.onAccentContainer),
+                LinearLayout.LayoutParams(dp(15), dp(15)))
+            setOnClickListener {
+                val newStyle = buildCurrentStyle()
+                pushUndo()
+                list[idx] = item.copy(style = if (newStyle.isEmpty) null else newStyle)
+                copiedStyle = newStyle.copy(customLabel = "", page = -1)
+                markDirty()
+                renderGrid()
+                renderInspector()
+                dlg.dismiss()
+                val lbl = if (newStyle.customLabel.isNotEmpty()) newStyle.customLabel else BentoItem.friendlyName(item.id)
+                showApplyStyleToOthersDialog(
+                    sourceIndex = idx,
+                    sourceLabel = lbl,
+                    sourceStyle = newStyle
+                )
+            }
+        }
+        dialogRoot.addView(batchStrip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val footer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2633,6 +2735,318 @@ class TileEditorActivity : Activity() {
             val isLand = dm.widthPixels > dm.heightPixels
             val targetW = (dm.widthPixels * if (isLand) 0.86f else 0.94f).roundToInt().coerceAtMost(dp(if (isLand) 680 else 440))
             val targetH = (dm.heightPixels * if (isLand) 0.92f else 0.86f).roundToInt()
+            setLayout(targetW, targetH)
+        }
+        dlg.show()
+    }
+
+    /** Copies only visual overrides onto [target], always preserving its own label & page. */
+    private fun mergeVisualStyle(source: TileStyle, target: TileStyle?): TileStyle? {
+        val merged = source.copy(
+            customLabel = target?.customLabel.orEmpty(),
+            page = target?.page ?: -1
+        )
+        return if (merged.isEmpty) null else merged
+    }
+
+    private fun applyStyleToIndices(targetIndices: List<Int>, sourceStyle: TileStyle, summaryLabel: String) {
+        val list = activeList
+        val valid = targetIndices.filter { it in list.indices }.distinct()
+        if (valid.isEmpty()) {
+            toast("No matching tiles to update")
+            return
+        }
+        pushUndo()
+        valid.forEach { i ->
+            val target = list[i]
+            list[i] = target.copy(style = mergeVisualStyle(sourceStyle, target.style))
+        }
+        markDirty()
+        tick()
+        renderGrid()
+        renderInspector()
+        toast(summaryLabel.replace("{n}", valid.size.toString()))
+    }
+
+    private fun showApplyStyleToOthersDialog(
+        sourceIndex: Int,
+        sourceLabel: String,
+        sourceStyle: TileStyle
+    ) {
+        val list = activeList
+        if (sourceIndex !in list.indices) return
+        val src = list[sourceIndex]
+        val t = tokens()
+        val tabName = if (editingQqs) "Short QS" else "Full QS"
+        val visualSource = sourceStyle.copy(customLabel = "", page = -1)
+        val isResetOnly = visualSource.isEmpty
+        copiedStyle = visualSource
+
+        val sameSizeIndices = list.indices.filter { i ->
+            i != sourceIndex &&
+                list[i].colSpan == src.colSpan &&
+                list[i].rowSpan == src.rowSpan &&
+                list[i].isWidget == src.isWidget
+        }
+        val regularIndices = list.indices.filter { i -> i != sourceIndex && !list[i].isWidget }
+        val allOtherIndices = list.indices.filter { it != sourceIndex }
+        val allStyledIndices = list.indices.filter { list[it].style != null && !list[it].style!!.isEmpty }
+
+        val dlg = Dialog(this).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
+        val outlineW = if (surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = m3Rounded(t.bgCard, dpF(26), outlineW, t.stroke)
+            setPadding(dp(18), dp(18), dp(18), dp(14))
+        }
+        card.addView(TextView(this).apply {
+            text = if (isResetOnly) "Apply default style" else "Apply style to others"
+            setTextColor(t.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        })
+        card.addView(TextView(this).apply {
+            text = "From $sourceLabel ($tabName) · keeps each tile's label & page"
+            setTextColor(t.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, dp(3), 0, dp(14))
+        })
+
+        fun addOption(title: String, subtitle: String, enabled: Boolean = true, tintWarn: Boolean = false, onClick: () -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = enabled
+                isFocusable = enabled
+                alpha = if (enabled) 1f else 0.42f
+                background = m3Ripple(if (tintWarn) t.warnBg else t.bgHigh, t.ripple, dpF(18))
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                if (enabled) setOnClickListener {
+                    dlg.dismiss()
+                    onClick()
+                }
+            }
+            val txtCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            txtCol.addView(TextView(this).apply {
+                text = title
+                setTextColor(if (tintWarn) t.warn else t.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            })
+            txtCol.addView(TextView(this).apply {
+                text = subtitle
+                setTextColor(t.textSecondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            })
+            row.addView(txtCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            if (enabled) {
+                row.addView(UiIconView(this, "chevron", if (tintWarn) t.warn else t.textTertiary),
+                    LinearLayout.LayoutParams(dp(16), dp(16)))
+            }
+            card.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            })
+        }
+
+        val kindLbl = if (src.isWidget) "${src.colSpan}×${src.rowSpan} widgets" else "${src.colSpan}×${src.rowSpan} tiles"
+        addOption(
+            title = "Same size ($kindLbl)",
+            subtitle = if (sameSizeIndices.isEmpty()) "No other matching tiles" else "${sameSizeIndices.size} tile${if (sameSizeIndices.size == 1) "" else "s"} in $tabName",
+            enabled = sameSizeIndices.isNotEmpty()
+        ) {
+            applyStyleToIndices(sameSizeIndices, visualSource, "Applied style to {n} matching tile(s)")
+        }
+
+        addOption(
+            title = "All regular tiles",
+            subtitle = if (regularIndices.isEmpty()) "No other regular tiles" else "${regularIndices.size} tiles (skips media, sliders & ringer)",
+            enabled = regularIndices.isNotEmpty()
+        ) {
+            applyStyleToIndices(regularIndices, visualSource, "Applied style to {n} regular tile(s)")
+        }
+
+        addOption(
+            title = "All tiles & widgets in $tabName",
+            subtitle = if (allOtherIndices.isEmpty()) "No other items in $tabName" else "${allOtherIndices.size} items in this tab",
+            enabled = allOtherIndices.isNotEmpty()
+        ) {
+            applyStyleToIndices(allOtherIndices, visualSource, "Applied style to {n} item(s)")
+        }
+
+        addOption(
+            title = "Choose specific tiles…",
+            subtitle = "Pick exactly which tiles should get this style",
+            enabled = allOtherIndices.isNotEmpty()
+        ) {
+            showPickTilesForStyleDialog(sourceIndex, sourceLabel, visualSource)
+        }
+
+        if (allStyledIndices.isNotEmpty()) {
+            addOption(
+                title = "Reset all styles in $tabName",
+                subtitle = "Revert ${allStyledIndices.size} customized item(s) to defaults (keeps labels & pages)",
+                enabled = true,
+                tintWarn = true
+            ) {
+                applyStyleToIndices(allStyledIndices, TileStyle(), "Reset visual style on {n} item(s)")
+            }
+        }
+
+        val foot = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(4), 0, 0)
+        }
+        foot.addView(makeDialogPill("Close", Color.TRANSPARENT, t.textSecondary, t) { dlg.dismiss() },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)))
+        card.addView(foot)
+
+        dlg.setContentView(card)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.55f)
+            val dm = resources.displayMetrics
+            val targetW = (dm.widthPixels * 0.90f).roundToInt().coerceAtMost(dp(400))
+            setLayout(targetW, WindowManager.LayoutParams.WRAP_CONTENT)
+        }
+        dlg.show()
+    }
+
+    private fun showPickTilesForStyleDialog(
+        sourceIndex: Int,
+        sourceLabel: String,
+        visualSource: TileStyle
+    ) {
+        val list = activeList
+        val src = list.getOrNull(sourceIndex) ?: return
+        val candidates = list.indices.filter { it != sourceIndex }
+        if (candidates.isEmpty()) return
+
+        val t = tokens()
+        val selected = candidates.filter { i ->
+            list[i].colSpan == src.colSpan && list[i].rowSpan == src.rowSpan && list[i].isWidget == src.isWidget
+        }.toMutableSet()
+
+        val dlg = Dialog(this).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
+        val outlineW = if (surfaceStyle == SurfaceStyle.OUTLINE) dp(1) else 0
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = m3Rounded(t.bgCard, dpF(26), outlineW, t.stroke)
+            setPadding(dp(18), dp(18), dp(18), dp(12))
+        }
+        card.addView(TextView(this).apply {
+            text = "Choose tiles"
+            setTextColor(t.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        })
+        card.addView(TextView(this).apply {
+            text = "Apply style from $sourceLabel to checked tiles"
+            setTextColor(t.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, dp(3), 0, dp(10))
+        })
+
+        val applyBtn = makeDialogPill("Apply (${selected.size})", t.accent, t.accentInk, t) {
+            if (selected.isEmpty()) {
+                toast("Select at least 1 tile")
+                return@makeDialogPill
+            }
+            dlg.dismiss()
+            applyStyleToIndices(selected.toList(), visualSource, "Applied style to {n} selected tile(s)")
+        }
+        val rowViews = mutableListOf<Pair<Int, Triple<LinearLayout, FrameLayout, UiIconView>>>()
+
+        fun refreshChecks() {
+            applyBtn.text = "Apply (${selected.size})"
+            rowViews.forEach { (idx, views) ->
+                val (row, box, icon) = views
+                val on = idx in selected
+                row.background = m3Ripple(if (on) t.accentContainer else t.bgHigh, t.ripple, dpF(14))
+                box.background = m3Rounded(if (on) t.accent else Color.TRANSPARENT, dpF(6), if (on) 0 else dp(1), t.stroke)
+                icon.visibility = if (on) View.VISIBLE else View.INVISIBLE
+            }
+        }
+
+        val quickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        quickRow.addView(makeChipPill("All", false, t, 28) {
+            selected.addAll(candidates); refreshChecks()
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)).apply { marginEnd = dp(6) })
+        quickRow.addView(makeChipPill("Same size", false, t, 28) {
+            selected.clear()
+            selected.addAll(candidates.filter { list[it].colSpan == src.colSpan && list[it].rowSpan == src.rowSpan && list[it].isWidget == src.isWidget })
+            refreshChecks()
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)).apply { marginEnd = dp(6) })
+        quickRow.addView(makeChipPill("None", false, t, 28) {
+            selected.clear(); refreshChecks()
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)))
+        card.addView(quickRow)
+
+        val scroll = ScrollView(this)
+        val rowsCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        candidates.forEach { idx ->
+            val tile = list[idx]
+            val name = if (tile.style?.customLabel?.isNotEmpty() == true) tile.style.customLabel else BentoItem.friendlyName(tile.id)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            val checkIcon = UiIconView(this, "check", t.accentInk)
+            val checkBox = FrameLayout(this).apply {
+                addView(checkIcon, FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER))
+            }
+            row.addView(checkBox, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(12) })
+            row.addView(TextView(this).apply {
+                text = name
+                setTextColor(t.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(TextView(this).apply {
+                text = "${tile.colSpan}×${tile.rowSpan}"
+                setTextColor(t.textSecondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                fontFeatureSettings = "tnum"
+            })
+            row.setOnClickListener {
+                if (idx in selected) selected.remove(idx) else selected.add(idx)
+                refreshChecks()
+            }
+            rowViews.add(idx to Triple(row, checkBox, checkIcon))
+            rowsCol.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6)
+            })
+        }
+        scroll.addView(rowsCol)
+        card.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val foot = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(10), 0, 0)
+        }
+        foot.addView(makeDialogPill("Cancel", Color.TRANSPARENT, t.textSecondary, t) { dlg.dismiss() },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38)).apply { marginEnd = dp(6) })
+        foot.addView(applyBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38)))
+        card.addView(foot)
+
+        refreshChecks()
+        dlg.setContentView(card)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.55f)
+            val dm = resources.displayMetrics
+            val targetW = (dm.widthPixels * 0.90f).roundToInt().coerceAtMost(dp(400))
+            val targetH = (dm.heightPixels * 0.72f).roundToInt()
             setLayout(targetW, targetH)
         }
         dlg.show()
