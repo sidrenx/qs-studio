@@ -1479,7 +1479,11 @@ class BentoQsView(
                 existing.also { it.updateConfig(config, force = true) }
             } else {
                 existing?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                OneUiPanelView(context, bridge, config, onSaveConfig).also { p ->
+                OneUiPanelView(context, bridge, config) { updatedCfg, openStyleAfter ->
+                    config = updatedCfg
+                    lastConfigJson = updatedCfg.toJson()
+                    onSaveConfig(updatedCfg, openStyleAfter)
+                }.also { p ->
                     p.onEditModeChanged = { ed ->
                         isEditing = ed
                         onEditModeChanged?.invoke(ed)
