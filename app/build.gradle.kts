@@ -11,8 +11,8 @@ android {
         applicationId = "com.qsstudio.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 94
-        versionName = "0.10.1"
+        versionCode = 95
+        versionName = "0.10.2"
     }
 
     val ksFile = System.getenv("KEYSTORE_FILE")?.let { file(it) }

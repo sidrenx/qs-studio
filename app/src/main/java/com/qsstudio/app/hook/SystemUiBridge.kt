@@ -2227,9 +2227,36 @@ class SystemUiBridge(
     }
 
     fun openPowerMenu() {
+        collapsePanelsOnly()
+        // 1) Primary: IWindowManager.showGlobalActions() (native Android power menu)
+        val wmOk = runCatching {
+            val svcMgr = Class.forName("android.os.ServiceManager")
+            val binder = svcMgr.getMethod("getService", String::class.java).invoke(null, "window")
+                ?: return@runCatching false
+            val stub = Class.forName("android.view.IWindowManager\$Stub")
+            val wm = stub.getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)
+                ?: return@runCatching false
+            wm.javaClass.getMethod("showGlobalActions").invoke(wm)
+            true
+        }.getOrDefault(false)
+        if (wmOk) return
+
+        // 2) Fallback: WindowManagerGlobal.getWindowManagerService().showGlobalActions()
+        val wmgOk = runCatching {
+            val wmg = Class.forName("android.view.WindowManagerGlobal")
+            val wm = wmg.getMethod("getWindowManagerService").invoke(null) ?: return@runCatching false
+            wm.javaClass.getMethod("showGlobalActions").invoke(wm)
+            true
+        }.getOrDefault(false)
+        if (wmgOk) return
+
+        // 3) Fallback: IStatusBarService.showGlobalActions() / showPowerMenu()
         runCatching {
             val svc = statusBarService() ?: return
-            svc.javaClass.getMethod("showPowerMenu").invoke(svc)
+            val m = svc.javaClass.methods.firstOrNull {
+                (it.name == "showGlobalActions" || it.name == "showPowerMenu") && it.parameterCount == 0
+            } ?: return
+            m.invoke(svc)
         }
     }
 
