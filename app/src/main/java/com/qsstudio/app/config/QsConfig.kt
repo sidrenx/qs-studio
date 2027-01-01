@@ -35,7 +35,7 @@ data class QsConfig(
     val gapH: Int = 16,               // dp
     val gapV: Int = 15,               // dp
     val themeMode: Int = 0,           // 0 = Auto (Follow System), 1 = Dark, 2 = Light
-    val themeStyle: Int = 0,          // 0 = Classic / Material, 1 = iOS 18–26 Liquid Glass
+    val themeStyle: Int = 0,          // 0 = Classic / Material, 1 = iOS 18–26 Liquid Glass, 2 = Realme UI 7.0 Misty Glass
     val glassTintMode: Int = 0,       // 0 = Clear glass, 1 = Tinted glass
     val panelTranslucentMode: Boolean = true, // let PixelOS 17 live blur show through
     val transparencyIntensity: Int = 55, // 0..100% (0 = Solid, 55 = Frosted Glass, 100 = Ultra Clear)
@@ -243,6 +243,7 @@ data class QsConfig(
     }
 
     val isIosStyle: Boolean get() = themeStyle == 1
+    val isRealmeStyle: Boolean get() = themeStyle == 2
     fun tokens(): ThemeTokens = ThemePresets.of(themeStyle)
     /** True when iOS glass tint should use the stronger tinted fill/blur recipe. */
     val isGlassTinted: Boolean get() = glassTintMode == 1
@@ -323,7 +324,7 @@ data class QsConfig(
                     gapH = j.optInt("gapH", d.gapH).coerceIn(4, 28),
                     gapV = j.optInt("gapV", d.gapV).coerceIn(4, 28),
                     themeMode = j.optInt("themeMode", d.themeMode).coerceIn(0, 2),
-                    themeStyle = j.optInt("themeStyle", d.themeStyle).coerceIn(0, 1),
+                    themeStyle = j.optInt("themeStyle", d.themeStyle).coerceIn(0, 2),
                     glassTintMode = j.optInt("glassTintMode", d.glassTintMode).coerceIn(0, 1),
                     panelTranslucentMode = j.optBoolean("panelTranslucentMode", d.panelTranslucentMode),
                     transparencyIntensity = j.optInt("transparencyIntensity", d.transparencyIntensity).coerceIn(0, 100),
@@ -675,6 +676,41 @@ data class QsConfig(
                     BentoItem(BentoItem.ID_MEDIA, 2, 2)
                 )
             ),
+            "Realme UI" to QsConfig(
+                themeStyle = 2, glassTintMode = 0,
+                columns = 4, qsRowsPerPage = 7,
+                panelTranslucentMode = true, transparencyIntensity = 68, panelTintAlpha = 82,
+                panelTintColor = "#0A0F14",
+                outerPaddingH = 16, gapH = 8, gapV = 8,
+                outerPaddingBottom = 20,
+                showHeader = true, headerBottomGap = 12,
+                headerBtnSize = 36, headerBtnRadius = 999,
+                mediaStyle = 3, mediaHeight = 152, mediaRadius = 24, mediaPadding = 16, mediaArtDim = 42, mediaBgAlpha = 92, mediaPlayBtnPos = 0,
+                pillHeight = 72, pillRadius = 24, pillBadgeSize = 36, pillIconSize = 22, pillTitleSize = 14, pillSubtitleSize = 12, pillShowSubtitle = true,
+                sliderStyle = 0, sliderWidthPercent = 96, sliderHeight = 152, sliderRadius = 36, sliderIconSize = 22, sliderTrackAlpha = 82, sliderHaptics = true,
+                tileSquareLock = true, tileHeight = 72, tileWidthPercent = 96, tileRadius = 16, tileIconSize = 24, tileBgAlpha = 82, tileShowLabel = true,
+                accentColor = "#1A90FF",
+                useMonetAccent = false, useAxionGlassTint = false, areaPressScale = true,
+                qqsTileHeight = 64,
+                qsLayoutJson = layoutJson(
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem("cell", 1, 1), BentoItem("airplane", 1, 1),
+                    BentoItem("hotspot", 1, 1), BentoItem("dark", 1, 1),
+                    BentoItem(BentoItem.ID_MEDIA, 2, 2),
+                    BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2),
+                    BentoItem(BentoItem.ID_VOLUME, 1, 2),
+                    BentoItem("flashlight", 1, 1), BentoItem("rotation", 1, 1),
+                    BentoItem("dnd", 1, 1), BentoItem("location", 1, 1),
+                    BentoItem("screenrecord", 1, 1), BentoItem("nfc", 1, 1),
+                    BentoItem("night", 1, 1), BentoItem("saver", 1, 1)
+                ),
+                qqsLayoutJson = layoutJson(
+                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
+                    BentoItem("cell", 2, 1), BentoItem("flashlight", 2, 1),
+                    BentoItem(BentoItem.ID_BRIGHTNESS, 3, 1), BentoItem(BentoItem.ID_AUTO_BRIGHTNESS, 1, 1),
+                    BentoItem(BentoItem.ID_MEDIA, 4, 1)
+                )
+            ),
             "Bento Classic" to QsConfig(),
             "Frosted Light" to QsConfig(
                 themeMode = 2,
@@ -751,6 +787,37 @@ data class QsPalette(
                     dialogBg = dialogBg,
                     dialogStroke = Color.argb(60, 255, 255, 255),
                     dialogChipBg = Color.argb(46, 255, 255, 255)
+                )
+            }
+
+            if (config.isRealmeStyle) {
+                val panelBase = RealmeSemanticColors.panelScrimColor(dark)
+                val panelAlpha = RealmeSemanticColors.panelScrimAlpha(dark)
+                val tileFill = RealmeSemanticColors.inactiveTileFill(dark)
+                val mediaFill = RealmeSemanticColors.mediaSurface(dark)
+                val sliderFill = RealmeSemanticColors.sliderTrack(dark)
+                val primary = RealmeSemanticColors.primaryText(dark)
+                val secondary = RealmeSemanticColors.secondaryText(dark)
+                val rimStroke = RealmeSemanticColors.glassRimStroke(dark)
+                val dialogBg = if (dark) Color.argb(232, 20, 26, 33) else Color.argb(240, 245, 248, 252)
+                return QsPalette(
+                    isDark = dark,
+                    panelBase = panelBase,
+                    panelAlpha = panelAlpha,
+                    accent = RealmeSemanticColors.REALME_BLUE,
+                    activeIcon = Color.WHITE,
+                    inactiveSurface = tileFill,
+                    mediaSurface = mediaFill,
+                    sliderTrack = sliderFill,
+                    primaryText = primary,
+                    secondaryText = secondary,
+                    inactiveBadge = RealmeSemanticColors.inactiveBadge(dark),
+                    ripple = if (dark) Color.argb(56, 255, 255, 255) else Color.argb(38, 26, 144, 255),
+                    cutoutInactive = if (dark) Color.argb(46, 255, 255, 255) else Color.argb(31, 20, 30, 42),
+                    glassStroke = rimStroke,
+                    dialogBg = dialogBg,
+                    dialogStroke = rimStroke,
+                    dialogChipBg = if (dark) Color.argb(46, 255, 255, 255) else Color.argb(26, 20, 30, 42)
                 )
             }
 

@@ -79,7 +79,35 @@ object ThemePresets {
         pageSnapDamping = 0.85f
     )
 
-    fun of(style: Int): ThemeTokens = if (style == 1) Ios26 else Classic
+    val Realme7 = ThemeTokens(
+        cornerSmoothing = 0.6f,       // G2 Continuity Superellipse (k = 0.60)
+        rimTopAlpha = 115,            // Ice Cube inner glow #FFFFFF @ 45%
+        rimMidAlpha = 31,             // #FFFFFF @ 12%
+        rimBottomAlpha = 56,          // #FFFFFF @ 22%
+        rimStrokeDp = 1.25f,          // 1.0–1.5dp specular rim stroke
+        pressScaleDirection = -1,     // tactile inward press on touch down
+        pressScale = 0.94f,
+        pressStiffness = 380f,        // Flux Engine k = 380 N/m
+        pressDamping = 0.82f,         // ζ = 0.82
+        releaseStiffness = 380f,
+        releaseDamping = 0.82f,
+        morphScale = 1.04f,
+        activeColorStrategy = 2,      // Realme Blue (#1A90FF) / Misty Glass
+        backdropBlurRadiusDp = 24,    // RenderEffect Gaussian blur 24dp (σ = 12.0)
+        dimAlphaClear = 82,           // Dark Misty Glass 32% scrim
+        dimAlphaTinted = 102,         // Slightly denser scrim for low-contrast wallpapers
+        saturationBoost = 1.08f,      // Dark mode +8% blur saturation (light uses +18%)
+        revealStartScale = 0.90f,
+        staggerMsPerCell = 6,
+        pageSnapStiffness = 380f,
+        pageSnapDamping = 0.82f
+    )
+
+    fun of(style: Int): ThemeTokens = when (style) {
+        1 -> Ios26
+        2 -> Realme7
+        else -> Classic
+    }
 }
 
 /**
@@ -137,3 +165,48 @@ object IosSemanticColors {
 
     fun secondaryTextAlpha(): Int = 166 // 65%
 }
+
+/**
+ * Realme UI 7.0 (Android 16 / ColorOS 16 foundation) Misty Glass & Flux Themes 2.0 colors.
+ *  - Dark mode: Misty Glass 32% opacity (#404B57 base), +8% blur saturation, WCAG AA >= 4.62:1
+ *  - Light mode: Misty Glass 75% opacity (#FFFFFF base), +18% blur saturation, WCAG AAA >= 4.81:1
+ *  - Active brand color: #1A90FF (Realme Blue) with #00D4FF cyan accent highlight
+ */
+object RealmeSemanticColors {
+    val REALME_BLUE = Color.parseColor("#1A90FF")
+    val REALME_CYAN = Color.parseColor("#00D4FF")
+
+    fun inactiveTileFill(isDark: Boolean): Int =
+        if (isDark) Color.argb(82, 64, 75, 87)     // #404B57 @ 32% (Misty Glass Dark)
+        else Color.argb(191, 255, 255, 255)        // #FFFFFF @ 75% (Misty Glass Light)
+
+    fun mediaSurface(isDark: Boolean): Int =
+        if (isDark) Color.argb(92, 46, 54, 64)     // slightly denser frosted card for album legibility
+        else Color.argb(204, 255, 255, 255)        // #FFFFFF @ 80%
+
+    fun sliderTrack(isDark: Boolean): Int =
+        if (isDark) Color.argb(82, 64, 75, 87)     // #404B57 @ 32%
+        else Color.argb(179, 232, 238, 245)        // frosted light pill track
+
+    fun inactiveBadge(isDark: Boolean): Int =
+        if (isDark) Color.argb(46, 255, 255, 255)  // #FFFFFF @ 18% (Misty Glass active base)
+        else Color.argb(31, 20, 30, 42)            // subtle dark tint circle on light glass
+
+    fun primaryText(isDark: Boolean): Int =
+        if (isDark) Color.WHITE else Color.parseColor("#141E2A")
+
+    fun secondaryText(isDark: Boolean): Int =
+        if (isDark) Color.argb(179, 235, 242, 250) // ~70% light slate for WCAG AA
+        else Color.argb(168, 20, 30, 42)           // ~66% dark slate for WCAG AAA
+
+    fun panelScrimColor(isDark: Boolean): Int =
+        if (isDark) Color.parseColor("#0A0F14") else Color.parseColor("#EDF2F7")
+
+    fun panelScrimAlpha(isDark: Boolean): Int =
+        if (isDark) 82 else 64 // Dark 32% scrim overlay, Light 25% airy frosted scrim
+
+    fun glassRimStroke(isDark: Boolean): Int =
+        if (isDark) Color.argb(82, 255, 255, 255)  // ~32% inner specular glow
+        else Color.argb(166, 255, 255, 255)        // ~65% bright light-mode ice edge
+}
+

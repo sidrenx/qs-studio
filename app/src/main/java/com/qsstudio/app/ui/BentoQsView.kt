@@ -1289,6 +1289,30 @@ class BentoQsView(
             }
             return
         }
+        if (config.isRealmeStyle) {
+            val tokens = config.tokens()
+            val tint = GradientDrawable().apply {
+                setColor(QsConfig.applyAlpha(base, alpha))
+                if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
+            }
+            val blurPx = dp(tokens.backdropBlurRadiusDp)
+            val blur = tryCreateBackgroundBlur(blurPx)?.also { bd ->
+                if (cardRadiusPx > 0f) {
+                    runCatching {
+                        bd.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(bd, cardRadiusPx)
+                    }
+                }
+            }
+            val rawBg: android.graphics.drawable.Drawable = if (blur != null) {
+                android.graphics.drawable.LayerDrawable(arrayOf(blur, tint))
+            } else tint
+            background = if (isSplitLand) noPadInset(rawBg, dp(4), dp(2), dp(10), dp(10)) else rawBg
+            clipToOutline = false
+            if (paddingLeft != 0 || paddingTop != 0 || paddingRight != 0 || paddingBottom != 0) {
+                setPadding(0, 0, 0, 0)
+            }
+            return
+        }
         if (alpha <= 0) {
             background = null
             clipToOutline = false
@@ -3120,10 +3144,17 @@ class BentoQsView(
         val effActiveBg = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(accent, st.bgAlpha) else accent
         val primaryText = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, pal.primaryText) else pal.primaryText
         val effLabel = if (st?.customLabel?.isNotEmpty() == true) st.customLabel else state.label
-        val borderW = if (st != null && st.borderWidthDp > 0) dp(st.borderWidthDp).coerceAtLeast(1) else 0
+        val borderW = when {
+            st != null && st.borderWidthDp > 0 -> dp(st.borderWidthDp).coerceAtLeast(1)
+            config.isRealmeStyle -> dp(1).coerceAtLeast(1)
+            else -> 0
+        }
         val borderCol = if (borderW > 0) {
-            if (st?.borderHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
-            else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
+            when {
+                st?.borderHex?.isNotEmpty() == true -> QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
+                config.isRealmeStyle -> if (state.active) Color.argb(72, 255, 255, 255) else pal.glassStroke
+                else -> if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
+            }
         } else Color.TRANSPARENT
         val effShowSub = when (st?.showSubtitle ?: -1) {
             1 -> true
