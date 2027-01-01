@@ -163,9 +163,14 @@ data class BentoItem(
             "devicecontrols", "controls" -> "controls"
             "qr", "qr_code_scanner" -> "qr_code_scanner"
             "modes", "dnd" -> "dnd"
+            "quickshare" -> "quickshare"
             else -> if (s.startsWith("custom(")) {
-                val cls = s.substringAfterLast(".").removeSuffix(")")
-                if (cls.isNotBlank()) "custom_cls:$cls" else s
+                if (s.contains("sharingtileservice") || s.contains("nearby.sharing") || s.contains("quickshare")) {
+                    "quickshare"
+                } else {
+                    val cls = s.substringAfterLast(".").removeSuffix(")")
+                    if (cls.isNotBlank()) "custom_cls:$cls" else s
+                }
             } else s
         }
 

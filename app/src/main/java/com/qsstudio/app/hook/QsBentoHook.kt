@@ -440,6 +440,12 @@ object QsBentoHook {
                                 prevLandPull = 0f
                             }
                         }
+                        val curEditExp = if (isSplitShadeLandscape()) minOf(qsExp, panelExp) else qsExp
+                        // If System Back / system gesture collapses Full QS while editing, exit Edit Mode cleanly!
+                        // (Normal vertical scrolling in Edit Mode is blocked by the shade touch forwarder, so qsExp stays 1f.)
+                        if (bentoViewRef?.get()?.isEditing == true && curEditExp <= 0.18f) {
+                            bentoViewRef?.get()?.exitEditMode(save = false)
+                        }
                         lastQsExpansion = qsExp
                         lastPanelExpansion = panelExp
                         applyVisibility()
@@ -459,11 +465,7 @@ object QsBentoHook {
                         val expanded = param.args.firstOrNull() as? Boolean ?: return
                         com.qsstudio.app.config.MicroLogger.log("EXP", "setExpanded($expanded) split=${isSplitShadeLandscape()} qs=${"%.3f".format(lastQsExpansion)} panel=${"%.3f".format(lastPanelExpansion)} prevLand=${"%.3f".format(prevLandPull)}")
                         if (!expanded) {
-                                // While in Edit Mode (unlocked), keep Edit Mode locked until user taps Done or Back!
-                                if (bentoViewRef?.get()?.isEditing == true && bridgeRef?.isDeviceLocked() != true) {
-                                    applyVisibility()
-                                    return@runCatching
-                                }
+                                // System Back / shade collapse exits Edit Mode cleanly so Compact QS & notifications stay responsive
                                 cancelExpandAnimator()
                                 editModeBypass = false
                                 val animateLandClose = isSplitShadeLandscape() && prevLandPull > 0.4f &&
@@ -508,10 +510,6 @@ object QsBentoHook {
                     val visible = param.args.firstOrNull() as? Boolean ?: return
                     com.qsstudio.app.config.MicroLogger.logIfChanged("qs_vis", "EXP", "setQsVisible($visible) split=${isSplitShadeLandscape()}")
                     if (!visible) {
-                            if (bentoViewRef?.get()?.isEditing == true && bridgeRef?.isDeviceLocked() != true) {
-                                applyVisibility()
-                                return
-                            }
                             cancelExpandAnimator()
                             val animateLandClose = isSplitShadeLandscape() && prevLandPull > 0.4f &&
                                 bentoViewRef?.get()?.visibility == View.VISIBLE
@@ -1002,7 +1000,8 @@ object QsBentoHook {
                         // EDIT MODE LOCK: route ALL shade touches strictly into BentoQsView so SystemUI
                         // can NEVER reveal notifications or dismiss Edit Mode until Done / Back is tapped!
                         val curBento = bentoViewRef?.get()
-                        if (curBento != null && curBento.isEditing && curBento.visibility == View.VISIBLE && curBento.isAttachedToWindow) {
+                        val editExpOk = isSplitShadeLandscape() || lastQsExpansion > 0.18f
+                        if (curBento != null && curBento.isEditing && curBento.visibility == View.VISIBLE && curBento.alpha > 0.5f && curBento.isAttachedToWindow && editExpOk) {
                             dispatchToViewLocal(curBento, ev)
                             param.result = true
                             return@runCatching
@@ -1095,11 +1094,11 @@ object QsBentoHook {
         //   Landscape split-shade: Full QS card glides & extends down naturally across the entire 0 -> 1 shade pull
         val qqsEnter = smoothStep((panelExp - 0.08f) / 0.30f)
         val qqsExit = smoothStep(qsExp / 0.28f)
-        val qqsAlpha = if (active && !isSplitLand && config.showBentoQqs && qqs != null) {
+        val qqsAlpha = if (active && !isSplitLand && !bento.isEditing && config.showBentoQqs && qqs != null) {
             (qqsEnter * (1f - qqsExit)).coerceIn(0f, 1f)
         } else 0f
 
-        val editLocked = active && bento.isEditing && bridgeRef?.isDeviceLocked() != true
+        val editLocked = active && bento.isEditing && bridgeRef?.isDeviceLocked() != true && (if (isSplitLand) landPull > 0.18f else qsExp > 0.18f)
         val bentoRaw = if (!active) {
             0f
         } else if (isSplitLand) {

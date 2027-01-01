@@ -214,12 +214,14 @@ class OneUiPanelView(
         isVerticalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_ALWAYS
         isFillViewport = true
+        clipChildren = true
+        clipToPadding = true
     }
 
     private val outerCol = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        clipChildren = false
-        clipToPadding = false
+        clipChildren = true
+        clipToPadding = true
     }
 
     private val headerSlot = FrameLayout(context)
@@ -228,8 +230,8 @@ class OneUiPanelView(
     }
     private val bodyCol = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        clipChildren = false
-        clipToPadding = false
+        clipChildren = true
+        clipToPadding = true
     }
 
     private var lastBuiltW = -1
