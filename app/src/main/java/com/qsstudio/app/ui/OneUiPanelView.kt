@@ -1,6 +1,8 @@
 package com.qsstudio.app.ui
 
+import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -10,11 +12,14 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
@@ -37,18 +42,13 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Pixel-accurate Samsung One UI 7 / 8.5 Modular Quick Panel (Phone 2 & Phone 3 in oneui_img.png):
- * - 390 dp base proportional scaling (24 dp outer side margins -> 342 dp active width, 12 dp card gutters)
- * - Header (342 x 48 dp): Live clock + date on left; 32 dp Power, Settings, Edit buttons on right
- * - Card 1 (342 x 64 dp): Wi-Fi & Bluetooth 165 x 64 dp pills (split-click badge toggle + body popup)
- * - Card 2 (342 x 230 dp, r=28 dp): Frosted 4x3 circular toggle grid (52 dp circles, 24 dp icons, 11 sp labels)
- *   with horizontal paging for >12 tiles & 3-way Sound/Vibrate/Mute cycling
- * - Card 3 (342 x 84 dp, r=24 dp): Compact horizontal Media Player (52 dp art + ambient tint, Media Output pill,
- *   inline Prev/Play/Next + draggable 3 dp timeline scrubber)
- * - Card 4 (342 x 124 dp, r=24 dp): Unified dual-slider card (44 dp Brightness + Auto toggle; 44 dp Volume + Mixer)
- * - Card 5 (342 x 48 dp): Device Control + Smart View horizontal pills
- * - Edit Mode (Phone 3): Reset | Edit Quick Panel | Done header, dashed #1A73E8 @ 40% card outlines,
- *   #FF3B30 '-' remove badges, up/down independent card reordering, and bottom AVAILABLE CONTROLS pool with #34C759 '+' badges
+ * Samsung One UI 7 / 8.5 Modular Quick Panel:
+ * - Borderless velvety frosted cards, full stadium pills, dynamic ShadeHeader clearance
+ * - 5-card architecture: Connectivity, 4x3 Quick Toggles (paged), Media Player, Dual Sliders, Utility Pills
+ * - Clean 3-tab Edit Mode:
+ *   1) Cards   — reorder modular sections with thumb-sized arrows & toggle visibility switches
+ *   2) Toggles — drag-and-drop OR tap-to-move 4x3 toggles + filterable Available Toggles tray
+ *   3) Compact — pick, reorder & replace the 4 quick toggles shown on 1-swipe Compact view
  */
 class OneUiPanelView(
     context: Context,
@@ -70,6 +70,7 @@ class OneUiPanelView(
             "cell", "airplane", "battery", "night",
             "dark", "sync", "nfc", "screenrecord"
         )
+        val DEFAULT_COMPACT_TOGGLES = listOf("sound", "cell", "flashlight", "location")
     }
 
     private val density = context.resources.displayMetrics.density
@@ -81,8 +82,41 @@ class OneUiPanelView(
         private set
     var onEditModeChanged: ((Boolean) -> Unit)? = null
 
-    private val editCardOrder = mutableListOf<String>()
+    // ---- Edit State ----
+    private var editTab = 0 // 0 = Cards, 1 = Toggles, 2 = Compact (1-Swipe)
+    private var editFilter = 0 // 0 = All, 1 = System, 2 = Custom
+    private val editCardOrder = mutableListOf<String>() // ALL 5 cards in display order
+    private val editHiddenCards = mutableSetOf<String>()
     private val editToggles = mutableListOf<String>()
+    private val editCompactToggles = mutableListOf<String>()
+    private var selectedToggleIdx = -1
+    private var selectedCompactIdx = -1
+
+    // ---- Drag-to-Reorder State (for Toggles & Compact tabs) ----
+    private data class DragTarget(val index: Int, val spec: String, val view: View)
+    private val dragTargets = mutableListOf<DragTarget>()
+    private val editTouchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private var dragCandidate: DragTarget? = null
+    private var dragActive = false
+    private var dragIndex = -1
+    private var dragDownRawX = 0f
+    private var dragDownRawY = 0f
+    private var dragLastRawX = 0f
+    private var dragLastRawY = 0f
+    private var dragGrabOffX = 0f
+    private var dragGrabOffY = 0f
+    private var lastSwapMs = 0L
+    private var lastAutoScrollMs = 0L
+    private var ghostView: ImageView? = null
+    private var ghostBmp: Bitmap? = null
+    private val tmpLoc = IntArray(2)
+    private val selfLoc = IntArray(2)
+
+    private val dragLongRunnable = Runnable {
+        val cand = dragCandidate ?: return@Runnable
+        if (!isEditing || dragActive || editTab == 0) return@Runnable
+        startTileDrag(cand)
+    }
 
     private var clockTv: TextView? = null
     private var dateTv: TextView? = null
@@ -130,7 +164,7 @@ class OneUiPanelView(
 
     private val scrollView = object : ScrollView(context) {
         private var startY = 0f
-        private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+        private val slop = ViewConfiguration.get(context).scaledTouchSlop
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -182,6 +216,15 @@ class OneUiPanelView(
     private var lastNight = -1
     private var externalTopClearancePx = -1
 
+    init {
+        clipChildren = false
+        clipToPadding = false
+        scrollView.addView(bodyCol, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        outerCol.addView(headerSlot, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        outerCol.addView(scrollView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(outerCol, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
     fun setTopClearancePx(topPx: Int) {
         if (topPx <= 0 || topPx == externalTopClearancePx) return
         externalTopClearancePx = topPx
@@ -190,13 +233,124 @@ class OneUiPanelView(
         }
     }
 
-    init {
-        clipChildren = false
-        clipToPadding = false
-        scrollView.addView(bodyCol, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        outerCol.addView(headerSlot, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        outerCol.addView(scrollView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        addView(outerCol, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    // -------------------------------------------------------------------------
+    // DRAG-TO-REORDER ENGINE FOR TOGGLES & COMPACT TABS
+    // -------------------------------------------------------------------------
+    private fun activeDragList(): MutableList<String> =
+        if (editTab == 2) editCompactToggles else editToggles
+
+    private fun isRawInView(v: View, rawX: Float, rawY: Float): Boolean {
+        if (v.visibility != View.VISIBLE || v.width <= 0 || v.height <= 0) return false
+        v.getLocationOnScreen(tmpLoc)
+        return rawX >= tmpLoc[0] && rawX <= tmpLoc[0] + v.width &&
+            rawY >= tmpLoc[1] && rawY <= tmpLoc[1] + v.height
+    }
+
+    private fun clearGhost() {
+        ghostView?.let { gv ->
+            gv.animate().cancel()
+            gv.setImageDrawable(null)
+            removeView(gv)
+        }
+        ghostView = null
+        ghostBmp?.let { if (!it.isRecycled) it.recycle() }
+        ghostBmp = null
+    }
+
+    private fun positionGhost(rawX: Float, rawY: Float) {
+        val g = ghostView ?: return
+        getLocationOnScreen(selfLoc)
+        g.translationX = rawX - selfLoc[0] - dragGrabOffX
+        g.translationY = rawY - selfLoc[1] - dragGrabOffY
+    }
+
+    private fun startTileDrag(target: DragTarget) {
+        val list = activeDragList()
+        if (target.index !in list.indices) return
+        dragActive = true
+        dragIndex = target.index
+        if (editTab == 2) selectedCompactIdx = target.index else selectedToggleIdx = target.index
+        lastSwapMs = 0L
+
+        if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+        parent?.requestDisallowInterceptTouchEvent(true)
+
+        val now = SystemClock.uptimeMillis()
+        val cancelEv = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        runCatching { super.dispatchTouchEvent(cancelEv) }
+        cancelEv.recycle()
+
+        target.view.getLocationOnScreen(tmpLoc)
+        getLocationOnScreen(selfLoc)
+        dragGrabOffX = (dragDownRawX - tmpLoc[0]).coerceIn(0f, target.view.width.toFloat().coerceAtLeast(1f))
+        dragGrabOffY = (dragDownRawY - tmpLoc[1]).coerceIn(0f, target.view.height.toFloat().coerceAtLeast(1f))
+
+        clearGhost()
+        val bmp = runCatching {
+            val vw = target.view.width.coerceAtLeast(1)
+            val vh = target.view.height.coerceAtLeast(1)
+            Bitmap.createBitmap(vw, vh, Bitmap.Config.ARGB_8888).also { b ->
+                target.view.draw(Canvas(b))
+            }
+        }.getOrNull()
+        ghostBmp = bmp
+        if (bmp != null) {
+            val iv = ImageView(context).apply {
+                setImageBitmap(bmp)
+                alpha = 0.96f
+                elevation = sdpF(16f)
+                isClickable = false
+                isFocusable = false
+            }
+            addView(iv, LayoutParams(bmp.width, bmp.height, Gravity.TOP or Gravity.START))
+            ghostView = iv
+            positionGhost(dragLastRawX, dragLastRawY)
+            iv.animate().scaleX(1.10f).scaleY(1.10f).setDuration(150L).setInterpolator(BentoMotion.emphasizedDecel).start()
+        }
+        target.view.alpha = 0.22f
+    }
+
+    private fun handleDragMove(rawX: Float, rawY: Float) {
+        positionGhost(rawX, rawY)
+        val now = SystemClock.uptimeMillis()
+        if (now - lastAutoScrollMs > 40L) {
+            scrollView.getLocationOnScreen(tmpLoc)
+            val edge = sdpF(48f)
+            if (rawY < tmpLoc[1] + edge && scrollView.canScrollVertically(-1)) {
+                scrollView.smoothScrollBy(0, -sdp(14f))
+                lastAutoScrollMs = now
+            } else if (rawY > tmpLoc[1] + scrollView.height - edge && scrollView.canScrollVertically(1)) {
+                scrollView.smoothScrollBy(0, sdp(14f))
+                lastAutoScrollMs = now
+            }
+        }
+        if (now - lastSwapMs < 140L) return
+        val hit = dragTargets.firstOrNull { it.index != dragIndex && isRawInView(it.view, rawX, rawY) } ?: return
+        val list = activeDragList()
+        if (dragIndex !in list.indices || hit.index !in list.indices) return
+        val moved = list.removeAt(dragIndex)
+        list.add(hit.index, moved)
+        dragIndex = hit.index
+        if (editTab == 2) selectedCompactIdx = hit.index else selectedToggleIdx = hit.index
+        lastSwapMs = now
+        if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+        rebuildKeepingScroll(keepDragGhost = true)
+    }
+
+    private fun endTileDrag(cancelled: Boolean) {
+        removeCallbacks(dragLongRunnable)
+        dragCandidate = null
+        if (!dragActive) return
+        dragActive = false
+        val droppedIdx = dragIndex
+        dragIndex = -1
+        if (!cancelled && config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+        clearGhost()
+        if (!cancelled) {
+            if (editTab == 2 && droppedIdx in editCompactToggles.indices) selectedCompactIdx = droppedIdx
+            else if (editTab == 1 && droppedIdx in editToggles.indices) selectedToggleIdx = droppedIdx
+        }
+        rebuildKeepingScroll()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -208,8 +362,66 @@ class OneUiPanelView(
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (isEditing) parent?.requestDisallowInterceptTouchEvent(true)
+        if (!isEditing) return super.dispatchTouchEvent(ev)
+        parent?.requestDisallowInterceptTouchEvent(true)
+        if (editTab == 1 || editTab == 2) {
+            val rawX = ev.rawX
+            val rawY = ev.rawY
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragDownRawX = rawX
+                    dragDownRawY = rawY
+                    dragLastRawX = rawX
+                    dragLastRawY = rawY
+                    removeCallbacks(dragLongRunnable)
+                    dragCandidate = null
+                    val hit = dragTargets.firstOrNull { isRawInView(it.view, rawX, rawY) }
+                    if (hit != null) {
+                        dragCandidate = hit
+                        postDelayed(dragLongRunnable, 200L)
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    dragLastRawX = rawX
+                    dragLastRawY = rawY
+                    if (dragActive) {
+                        handleDragMove(rawX, rawY)
+                        return true
+                    }
+                    if (dragCandidate != null) {
+                        if (abs(rawX - dragDownRawX) > editTouchSlop * 1.15f ||
+                            abs(rawY - dragDownRawY) > editTouchSlop * 1.15f
+                        ) {
+                            removeCallbacks(dragLongRunnable)
+                            dragCandidate = null
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    removeCallbacks(dragLongRunnable)
+                    if (dragActive) {
+                        endTileDrag(cancelled = false)
+                        return true
+                    }
+                    dragCandidate = null
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    removeCallbacks(dragLongRunnable)
+                    if (dragActive) {
+                        endTileDrag(cancelled = true)
+                        return true
+                    }
+                    dragCandidate = null
+                }
+            }
+        }
         return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(dragLongRunnable)
+        clearGhost()
+        super.onDetachedFromWindow()
     }
 
     fun updateConfig(newCfg: QsConfig, force: Boolean = false) {
@@ -239,44 +451,87 @@ class OneUiPanelView(
         if (scrollView.scrollY != 0) scrollView.scrollTo(0, 0)
     }
 
-    fun enterEditMode() {
+    fun enterEditMode(initialTab: Int = 0) {
         if (bridge.isDeviceLocked()) {
-            bridge.runAfterUnlock("edit Quick Panel") { enterEditMode() }
+            bridge.runAfterUnlock("edit Quick Panel") { enterEditMode(initialTab) }
             return
         }
         if (isEditing) return
-        val (cards, toggles) = resolveCardsAndToggles()
+        val (visibleCards, toggles) = resolveCardsAndToggles()
         editCardOrder.clear()
-        editCardOrder.addAll(cards)
+        editCardOrder.addAll(visibleCards)
+        ALL_CARDS.forEach { if (it !in editCardOrder) editCardOrder.add(it) }
+        editHiddenCards.clear()
+        ALL_CARDS.forEach { if (it !in visibleCards) editHiddenCards.add(it) }
+
         editToggles.clear()
         editToggles.addAll(toggles)
+
+        editCompactToggles.clear()
+        editCompactToggles.addAll(resolveCompactToggles())
+
+        editTab = initialTab.coerceIn(0, 2)
+        editFilter = 0
+        selectedToggleIdx = -1
+        selectedCompactIdx = -1
         isEditing = true
         onEditModeChanged?.invoke(true)
         val w = if (width > 0) width else resources.displayMetrics.widthPixels
-        if (w > 0) rebuild(w)
+        if (w > 0) {
+            rebuild(w)
+            scrollView.post { scrollView.scrollTo(0, 0) }
+        }
     }
 
     fun exitEditMode(save: Boolean) {
         if (!isEditing) return
+        removeCallbacks(dragLongRunnable)
+        dragCandidate = null
+        dragActive = false
+        dragIndex = -1
+        clearGhost()
         if (save) {
-            val items = mutableListOf<BentoItem>()
-            editCardOrder.forEach { cardId ->
+            val activeCards = editCardOrder.filterNot { it in editHiddenCards }
+                .ifEmpty { listOf(CARD_TOGGLES) }
+            val fullItems = mutableListOf<BentoItem>()
+            activeCards.forEach { cardId ->
                 val rs = when (cardId) {
                     CARD_TOGGLES -> 3
                     CARD_SLIDERS -> 2
                     else -> 1
                 }
-                items.add(BentoItem(cardId, 4, rs))
+                fullItems.add(BentoItem(cardId, 4, rs))
             }
-            editToggles.forEach { spec -> items.add(BentoItem(spec, 1, 1)) }
-            val nextCfg = config.copy(qsLayoutJson = BentoItem.encodeList(items))
+            val finalToggles = editToggles.ifEmpty { DEFAULT_TOGGLES }
+            finalToggles.forEach { spec -> fullItems.add(BentoItem(spec, 1, 1)) }
+
+            val finalCompact = editCompactToggles.take(4).ifEmpty { DEFAULT_COMPACT_TOGGLES }
+            val qqsItems = listOf(BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1)) +
+                finalCompact.map { BentoItem(it, 1, 1) } +
+                listOf(BentoItem(BentoItem.ID_BRIGHTNESS, 4, 1))
+
+            val nextCfg = config.copy(
+                qsLayoutJson = BentoItem.encodeList(fullItems),
+                qqsLayoutJson = BentoItem.encodeList(qqsItems)
+            )
             config = nextCfg
             onSaveConfig(nextCfg, false)
         }
         isEditing = false
+        selectedToggleIdx = -1
+        selectedCompactIdx = -1
         onEditModeChanged?.invoke(false)
         val w = if (width > 0) width else resources.displayMetrics.widthPixels
         if (w > 0) rebuild(w)
+    }
+
+    private fun rebuildKeepingScroll(keepDragGhost: Boolean = false) {
+        val savedY = scrollView.scrollY
+        val w = if (width > 0) width else resources.displayMetrics.widthPixels
+        if (w > 0) {
+            rebuild(w, keepDragGhost = keepDragGhost)
+            scrollView.post { scrollView.scrollTo(0, savedY) }
+        }
     }
 
     private fun resolveCardsAndToggles(): Pair<List<String>, List<String>> {
@@ -292,6 +547,15 @@ class OneUiPanelView(
         return cards to toggles
     }
 
+    private fun resolveCompactToggles(): List<String> {
+        val qqsCustom = config.resolvedQqsLayout()
+            .filter { !it.isWidget && it.id != "wifi" && it.id != "internet" && it.id != "bt" && it.id != "bluetooth" }
+            .map { it.id }
+        return (qqsCustom + DEFAULT_COMPACT_TOGGLES)
+            .distinctBy { BentoItem.canonicalKey(it) }
+            .take(4)
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w > 0 && w != lastBuiltW) {
@@ -299,7 +563,7 @@ class OneUiPanelView(
         }
     }
 
-    fun rebuild(totalWidthPx: Int) {
+    fun rebuild(totalWidthPx: Int, keepDragGhost: Boolean = false) {
         if (totalWidthPx <= 0) return
         lastBuiltW = totalWidthPx
         lastOrient = resources.configuration.orientation
@@ -310,6 +574,7 @@ class OneUiPanelView(
         connHolders.clear()
         toggleHolders.clear()
         toggleDotViews.clear()
+        dragTargets.clear()
         togglesPager = null
         mediaCardGlass = null
         mediaArtView = null
@@ -320,6 +585,7 @@ class OneUiPanelView(
         brightSlider = null
         volSlider = null
         lastMediaArtGen = 0
+        if (!keepDragGhost) clearGhost()
 
         val pal = config.resolvePalette(context)
         val dark = pal.isDark
@@ -347,7 +613,7 @@ class OneUiPanelView(
 
         val fallbackTop = if (isSplitLand) sdp(10f) else maxOf(sdp(if (isLand) 18f else 104f), insetTop + sdp(56f))
         val padTop = if (externalTopClearancePx > 0) externalTopClearancePx else fallbackTop
-        val padH = if (isSplitLand) sdp(12f) else sdp(if (isLand) 16f else 16f)
+        val padH = if (isSplitLand) sdp(12f) else sdp(16f)
         val padBot = maxOf(sdp(if (isLand) 18f else 28f), insetBot + sdp(16f))
         val cardGap = sdp(12f)
 
@@ -355,17 +621,26 @@ class OneUiPanelView(
         headerSlot.setPadding(padH, 0, padH, sdp(10f))
         bodyCol.setPadding(padH, 0, padH, padBot)
 
-        // ---- 1) HEADER AREA (342 x 48 dp) ----
         if (isEditing) {
-            headerSlot.addView(buildEditHeader(dark, accent), LayoutParams(LayoutParams.MATCH_PARENT, sdp(46f)))
-        } else {
-            headerSlot.addView(buildNormalHeader(dark), LayoutParams(LayoutParams.MATCH_PARENT, sdp(38f)))
+            headerSlot.addView(buildEditHeaderAndTabs(dark, accent), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            when (editTab) {
+                0 -> buildEditCardsTab(dark, accent, tokens)
+                1 -> buildEditTogglesTab(dark, accent, tokens)
+                else -> buildEditCompactTab(dark, accent, tokens)
+            }
+            if (keepDragGhost && dragActive) {
+                dragTargets.firstOrNull { it.index == dragIndex }?.view?.alpha = 0.22f
+                ghostView?.bringToFront()
+            }
+            return
         }
 
-        // ---- 2) MODULAR CARDS ----
-        val (cards, toggles) = if (isEditing) (editCardOrder.toList() to editToggles.toList()) else resolveCardsAndToggles()
-        val cardViews = cards.mapIndexed { idx, cardId ->
-            val raw = when (cardId) {
+        // ---- NORMAL VIEW ----
+        headerSlot.addView(buildNormalHeader(dark), LayoutParams(LayoutParams.MATCH_PARENT, sdp(38f)))
+
+        val (cards, toggles) = resolveCardsAndToggles()
+        val cardViews = cards.mapNotNull { cardId ->
+            when (cardId) {
                 CARD_CONNECTIVITY -> buildConnectivityCard(dark, accent, tokens)
                 CARD_TOGGLES -> buildTogglesCard(toggles, dark, accent, tokens)
                 CARD_MEDIA -> buildMediaCard(dark, accent, tokens)
@@ -373,13 +648,9 @@ class OneUiPanelView(
                 CARD_UTILITY -> buildUtilityCard(dark, accent, tokens)
                 else -> null
             }
-            raw?.let { v ->
-                if (isEditing) wrapEditableCard(cardId, idx, cards.size, v, dark, accent) else v
-            }
-        }.filterNotNull()
+        }
 
-        if (isLand && !isSplitLand && !isEditing && cardViews.size >= 2) {
-            // Dual-column landscape reflow (no stretched wide cards!)
+        if (isLand && !isSplitLand && cardViews.size >= 2) {
             val splitRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             val leftCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             val rightCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -400,19 +671,830 @@ class OneUiPanelView(
             }
         }
 
-        // ---- 3) EDIT MODE BOTTOM POOL ("AVAILABLE CONTROLS (Tap '+' to add)") ----
-        if (isEditing) {
-            bodyCol.addView(
-                buildEditAvailablePool(dark, accent, tokens),
-                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = sdp(18f) }
-            )
-        }
-
         refreshAllStates()
     }
 
+    // =========================================================================
+    // CLEAN 3-TAB EDIT MODE (CARDS | TOGGLES | COMPACT)
+    // =========================================================================
+    private fun buildEditHeaderAndTabs(dark: Boolean, accent: Int): View {
+        val primary = OneUiSemanticColors.primaryText(dark)
+        val secondary = OneUiSemanticColors.secondaryText(dark)
+        val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
+        // Row 1: Cancel | Edit Quick Panel | Done pill
+        val topBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val cancelBtn = TextView(context).apply {
+            text = "Cancel"
+            setTextColor(secondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setPadding(sdp(6f), sdp(8f), sdp(10f), sdp(8f))
+            setOnClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                exitEditMode(save = false)
+            }
+        }
+        val titleTv = TextView(context).apply {
+            text = "Edit Quick Panel"
+            setTextColor(primary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
+        val doneBtn = TextView(context).apply {
+            text = "Done"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setPadding(sdp(16f), sdp(8f), sdp(16f), sdp(8f))
+            background = GradientDrawable().apply {
+                setColor(accent)
+                cornerRadius = 999f
+            }
+            attachPress(this)
+            setOnClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                exitEditMode(save = true)
+            }
+        }
+        topBar.addView(cancelBtn)
+        topBar.addView(titleTv, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        topBar.addView(doneBtn)
+        col.addView(topBar, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, sdp(42f)))
+
+        // Row 2: 3-Tab Segmented Switcher (Cards | Toggles | Compact)
+        val segBg = GradientDrawable().apply {
+            setColor(OneUiSemanticColors.cardFill(dark))
+            cornerRadius = 999f
+        }
+        val segRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = segBg
+            setPadding(sdp(4f), sdp(4f), sdp(4f), sdp(4f))
+        }
+        val tabLabels = listOf(
+            "Cards (${editCardOrder.count { it !in editHiddenCards }})",
+            "Toggles (${editToggles.size})",
+            "Compact (${editCompactToggles.size})"
+        )
+        tabLabels.forEachIndexed { idx, lbl ->
+            val sel = idx == editTab
+            val tabBtn = TextView(context).apply {
+                text = lbl
+                setTextColor(if (sel) Color.WHITE else secondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+                typeface = Typeface.create("sans-serif-medium", if (sel) Typeface.BOLD else Typeface.NORMAL)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                setPadding(sdp(6f), sdp(8f), sdp(6f), sdp(8f))
+                if (sel) {
+                    background = GradientDrawable().apply {
+                        setColor(accent)
+                        cornerRadius = 999f
+                    }
+                }
+                setOnClickListener {
+                    if (editTab != idx) {
+                        editTab = idx
+                        selectedToggleIdx = -1
+                        selectedCompactIdx = -1
+                        if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                        val w = if (width > 0) width else resources.displayMetrics.widthPixels
+                        if (w > 0) {
+                            rebuild(w)
+                            scrollView.post { scrollView.scrollTo(0, 0) }
+                        }
+                    }
+                }
+            }
+            segRow.addView(tabBtn, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }
+        col.addView(segRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            topMargin = sdp(10f)
+        })
+
+        return col
+    }
+
+    // ---- TAB 0: CARDS (Clean list with Up/Down arrows + Show/Hide switches) ----
+    private fun buildEditCardsTab(dark: Boolean, accent: Int, tokens: com.qsstudio.app.config.ThemeTokens) {
+        val primary = OneUiSemanticColors.primaryText(dark)
+        val secondary = OneUiSemanticColors.secondaryText(dark)
+
+        bodyCol.addView(TextView(context).apply {
+            text = "Reorder modular cards or switch any card off. Hidden cards stay here so you can restore them anytime."
+            setTextColor(secondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(sdp(4f), sdp(2f), sdp(4f), sdp(12f))
+        })
+
+        data class CardMeta(val title: String, val subtitle: String, val icon: BentoIcon)
+        fun metaFor(id: String): CardMeta = when (id) {
+            CARD_CONNECTIVITY -> CardMeta("Connectivity", "Wi-Fi & Bluetooth pills", BentoIcon.WIFI)
+            CARD_TOGGLES -> CardMeta("Quick Toggles", "${editToggles.size} buttons · 4×3 grid", BentoIcon.GRID)
+            CARD_MEDIA -> CardMeta("Media Player", "Now playing & Media Output", BentoIcon.MUSIC)
+            CARD_SLIDERS -> CardMeta("Brightness & Volume", "Dual sliders with auto & mixer", BentoIcon.BRIGHTNESS)
+            else -> CardMeta("Bottom Shortcuts", "Device Control & Smart View", BentoIcon.HOME_CONTROLS)
+        }
+
+        val visibleCount = editCardOrder.count { it !in editHiddenCards }
+        editCardOrder.forEachIndexed { idx, cardId ->
+            val meta = metaFor(cardId)
+            val isVisible = cardId !in editHiddenCards
+            val rowCard = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = IosGlassDrawable(OneUiSemanticColors.cardFill(dark), sdpF(24f), 0.6f, tokens, density)
+                setPadding(sdp(14f), sdp(12f), sdp(14f), sdp(12f))
+                alpha = if (isVisible) 1f else 0.56f
+            }
+
+            // Icon circle
+            val badge = FrameLayout(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (isVisible) accent else OneUiSemanticColors.inactiveTileFill(dark))
+                }
+                addView(
+                    ImageView(context).apply {
+                        setImageDrawable(BentoIconDrawable.forContext(context, meta.icon, if (isVisible) Color.WHITE else primary))
+                    },
+                    LayoutParams(sdp(20f), sdp(20f), Gravity.CENTER)
+                )
+            }
+            rowCard.addView(badge, LinearLayout.LayoutParams(sdp(40f), sdp(40f)))
+
+            // Title & description
+            val txtCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(sdp(12f), 0, sdp(8f), 0)
+            }
+            txtCol.addView(TextView(context).apply {
+                text = meta.title
+                setTextColor(primary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            txtCol.addView(TextView(context).apply {
+                text = if (isVisible) meta.subtitle else "Hidden"
+                setTextColor(secondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, sdp(2f), 0, 0)
+            })
+            rowCard.addView(txtCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+
+            // Thumb-sized Up / Down reorder buttons
+            fun arrowBtn(sym: String, enabled: Boolean, delta: Int): TextView = TextView(context).apply {
+                text = sym
+                setTextColor(if (enabled) primary else Color.argb(65, Color.red(primary), Color.green(primary), Color.blue(primary)))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(OneUiSemanticColors.inactiveTileFill(dark))
+                }
+                if (enabled) {
+                    attachPress(this)
+                    setOnClickListener {
+                        val dest = (idx + delta).coerceIn(0, editCardOrder.lastIndex)
+                        if (dest != idx) {
+                            val moved = editCardOrder.removeAt(idx)
+                            editCardOrder.add(dest, moved)
+                            if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                            rebuildKeepingScroll()
+                        }
+                    }
+                }
+            }
+            val arrowSz = sdp(34f)
+            rowCard.addView(arrowBtn("↑", idx > 0, -1), LinearLayout.LayoutParams(arrowSz, arrowSz).apply { marginEnd = sdp(6f) })
+            rowCard.addView(arrowBtn("↓", idx < editCardOrder.lastIndex, +1), LinearLayout.LayoutParams(arrowSz, arrowSz).apply { marginEnd = sdp(10f) })
+
+            // ON/OFF toggle switch (keep at least 1 card enabled)
+            val sw = EditSwitchView(context, accent, dark).apply {
+                setChecked(isVisible, animate = false)
+                setOnClickListener {
+                    if (isVisible && visibleCount <= 1) return@setOnClickListener
+                    if (isVisible) editHiddenCards.add(cardId) else editHiddenCards.remove(cardId)
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                    rebuildKeepingScroll()
+                }
+            }
+            rowCard.addView(sw, LinearLayout.LayoutParams(sdp(46f), sdp(26f)))
+
+            // Tapping "Quick Toggles" row jumps directly into the Toggles tab
+            if (cardId == CARD_TOGGLES) {
+                rowCard.setOnClickListener {
+                    editTab = 1
+                    rebuildKeepingScroll()
+                }
+            }
+
+            bodyCol.addView(rowCard, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                if (idx > 0) topMargin = sdp(10f)
+            })
+        }
+
+        bodyCol.addView(makeResetFooter("Reset cards to default", dark) {
+            editCardOrder.clear()
+            editCardOrder.addAll(ALL_CARDS)
+            editHiddenCards.clear()
+            rebuildKeepingScroll()
+        })
+    }
+
+    // ---- TAB 1: TOGGLES (Drag-and-drop + Tap-to-Move + Filterable Add Tray) ----
+    private fun buildEditTogglesTab(dark: Boolean, accent: Int, tokens: com.qsstudio.app.config.ThemeTokens) {
+        val primary = OneUiSemanticColors.primaryText(dark)
+        val secondary = OneUiSemanticColors.secondaryText(dark)
+
+        // Selection Action Bar (replaces hint when a toggle is tapped!)
+        val selSpec = editToggles.getOrNull(selectedToggleIdx)
+        if (selSpec != null) {
+            bodyCol.addView(
+                buildSelectionActionBar(
+                    title = "${friendlyToggleName(selSpec)} · #${selectedToggleIdx + 1}",
+                    canLeft = selectedToggleIdx > 0,
+                    canRight = selectedToggleIdx < editToggles.lastIndex,
+                    canRemove = editToggles.size > 1,
+                    dark = dark,
+                    accent = accent,
+                    onLeft = {
+                        val item = editToggles.removeAt(selectedToggleIdx)
+                        selectedToggleIdx--
+                        editToggles.add(selectedToggleIdx, item)
+                        rebuildKeepingScroll()
+                    },
+                    onRight = {
+                        val item = editToggles.removeAt(selectedToggleIdx)
+                        selectedToggleIdx++
+                        editToggles.add(selectedToggleIdx, item)
+                        rebuildKeepingScroll()
+                    },
+                    onRemove = {
+                        editToggles.removeAt(selectedToggleIdx)
+                        selectedToggleIdx = -1
+                        rebuildKeepingScroll()
+                    }
+                ),
+                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = sdp(10f) }
+            )
+        } else {
+            bodyCol.addView(TextView(context).apply {
+                text = "Hold & drag any toggle to reorder, or tap a toggle to move or remove it."
+                setTextColor(secondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+                setPadding(sdp(4f), sdp(2f), sdp(4f), sdp(10f))
+            })
+        }
+
+        // Active Toggles Frosted Grid Card
+        val activeCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = IosGlassDrawable(OneUiSemanticColors.cardFill(dark), sdpF(28f), 0.6f, tokens, density)
+            setPadding(sdp(10f), sdp(14f), sdp(10f), sdp(12f))
+        }
+        val activeHeader = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(sdp(6f), 0, sdp(6f), sdp(10f))
+        }
+        activeHeader.addView(TextView(context).apply {
+            text = "Active toggles"
+            setTextColor(primary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        val pagesCount = ((editToggles.size + 11) / 12).coerceAtLeast(1)
+        activeHeader.addView(TextView(context).apply {
+            text = "${editToggles.size} tiles · $pagesCount ${if (pagesCount == 1) "page" else "pages"}"
+            setTextColor(secondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        })
+        activeCard.addView(activeHeader)
+
+        val circleSz = sdp(50f)
+        val iconSz = sdp(23f)
+        val rows = ((editToggles.size + 3) / 4).coerceAtLeast(1)
+        for (r in 0 until rows) {
+            if (r > 0 && r % 3 == 0) {
+                // Visual page break marker every 12 tiles (Page 2, Page 3...)
+                val pgLabel = TextView(context).apply {
+                    text = "Page ${(r / 3) + 1}"
+                    setTextColor(accent)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    setPadding(sdp(6f), sdp(10f), 0, sdp(4f))
+                }
+                activeCard.addView(pgLabel)
+            }
+            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 0 until 4) {
+                val idx = r * 4 + c
+                val spec = editToggles.getOrNull(idx)
+                val cell = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(sdp(2f), sdp(4f), sdp(2f), sdp(4f))
+                }
+                if (spec != null) {
+                    val isSel = idx == selectedToggleIdx
+                    val cBg = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(if (isSel) accent else OneUiSemanticColors.inactiveTileFill(dark))
+                        if (isSel) setStroke(sdp(2.5f).coerceAtLeast(3), Color.WHITE)
+                    }
+                    val ink = if (isSel) Color.WHITE else primary
+                    val dr = BentoIconDrawable.forContext(context, iconForSpec(spec), ink)
+                    val nativeIc = if (spec.startsWith("custom(", true)) bridge.readCustomTileIcon(spec)?.apply {
+                        setTintMode(android.graphics.PorterDuff.Mode.SRC_IN); setTint(ink)
+                    } else null
+                    val circle = FrameLayout(context).apply {
+                        background = cBg
+                        addView(ImageView(context).apply { setImageDrawable(nativeIc ?: dr) }, LayoutParams(iconSz, iconSz, Gravity.CENTER))
+                    }
+                    cell.addView(circle, LinearLayout.LayoutParams(circleSz, circleSz))
+                    cell.addView(TextView(context).apply {
+                        text = friendlyToggleName(spec)
+                        setTextColor(if (isSel) accent else primary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                        typeface = Typeface.create("sans-serif-medium", if (isSel) Typeface.BOLD else Typeface.NORMAL)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        gravity = Gravity.CENTER
+                        setPadding(sdp(2f), sdp(5f), sdp(2f), 0)
+                    })
+                    cell.setOnClickListener {
+                        if (!dragActive) {
+                            selectedToggleIdx = if (selectedToggleIdx == idx) -1 else idx
+                            if (config.sliderHaptics) BentoMotion.performHaptic(cell, BentoMotion.HapticKind.TICK)
+                            rebuildKeepingScroll()
+                        }
+                    }
+                    dragTargets.add(DragTarget(idx, spec, cell))
+                }
+                row.addView(cell, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            }
+            activeCard.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                if (r > 0 && r % 3 != 0) topMargin = sdp(6f)
+            })
+        }
+        bodyCol.addView(activeCard, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        // Available Toggles Card with All / System / Custom filter chips
+        val usedKeys = editToggles.map { BentoItem.canonicalKey(it) }.toSet()
+        val pool = collectAvailableTogglePool(usedKeys)
+        bodyCol.addView(
+            buildAvailablePoolCard(
+                title = "Available toggles",
+                pool = pool,
+                dark = dark,
+                accent = accent,
+                tokens = tokens,
+                onPick = { spec ->
+                    editToggles.add(spec)
+                    selectedToggleIdx = editToggles.lastIndex
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                    rebuildKeepingScroll()
+                }
+            ),
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = sdp(14f) }
+        )
+
+        bodyCol.addView(makeResetFooter("Reset toggles to default", dark) {
+            editToggles.clear()
+            editToggles.addAll(DEFAULT_TOGGLES)
+            selectedToggleIdx = -1
+            rebuildKeepingScroll()
+        })
+    }
+
+    // ---- TAB 2: COMPACT (1-Swipe 4 Quick Toggles Editor) ----
+    private fun buildEditCompactTab(dark: Boolean, accent: Int, tokens: com.qsstudio.app.config.ThemeTokens) {
+        val primary = OneUiSemanticColors.primaryText(dark)
+        val secondary = OneUiSemanticColors.secondaryText(dark)
+
+        val selSpec = editCompactToggles.getOrNull(selectedCompactIdx)
+        if (selSpec != null) {
+            bodyCol.addView(
+                buildSelectionActionBar(
+                    title = "Slot #${selectedCompactIdx + 1}: ${friendlyToggleName(selSpec)}",
+                    canLeft = selectedCompactIdx > 0,
+                    canRight = selectedCompactIdx < editCompactToggles.lastIndex,
+                    canRemove = editCompactToggles.size > 1,
+                    dark = dark,
+                    accent = accent,
+                    onLeft = {
+                        val item = editCompactToggles.removeAt(selectedCompactIdx)
+                        selectedCompactIdx--
+                        editCompactToggles.add(selectedCompactIdx, item)
+                        rebuildKeepingScroll()
+                    },
+                    onRight = {
+                        val item = editCompactToggles.removeAt(selectedCompactIdx)
+                        selectedCompactIdx++
+                        editCompactToggles.add(selectedCompactIdx, item)
+                        rebuildKeepingScroll()
+                    },
+                    onRemove = {
+                        editCompactToggles.removeAt(selectedCompactIdx)
+                        selectedCompactIdx = -1
+                        rebuildKeepingScroll()
+                    }
+                ),
+                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = sdp(10f) }
+            )
+        } else {
+            bodyCol.addView(TextView(context).apply {
+                text = "These 4 circles appear right above the Brightness bar on single swipe. Drag to reorder, or tap a slot to replace it."
+                setTextColor(secondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+                setPadding(sdp(4f), sdp(2f), sdp(4f), sdp(10f))
+            })
+        }
+
+        // Live 1-Swipe Compact Preview Card
+        val previewCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = IosGlassDrawable(OneUiSemanticColors.cardFill(dark), sdpF(28f), 0.6f, tokens, density)
+            setPadding(sdp(12f), sdp(14f), sdp(12f), sdp(14f))
+        }
+        previewCard.addView(TextView(context).apply {
+            text = "1-Swipe Quick Strip (${editCompactToggles.size}/4)"
+            setTextColor(primary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(sdp(4f), 0, 0, sdp(12f))
+        })
+
+        val slotRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        val circleSz = sdp(54f)
+        val iconSz = sdp(24f)
+        for (i in 0 until 4) {
+            val spec = editCompactToggles.getOrNull(i)
+            val isSel = i == selectedCompactIdx
+            val cell = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(sdp(2f), sdp(2f), sdp(2f), sdp(2f))
+            }
+            if (spec != null) {
+                val cBg = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (isSel) accent else OneUiSemanticColors.inactiveTileFill(dark))
+                    if (isSel) setStroke(sdp(2.5f).coerceAtLeast(3), Color.WHITE)
+                }
+                val ink = if (isSel) Color.WHITE else primary
+                val dr = BentoIconDrawable.forContext(context, iconForSpec(spec), ink)
+                val nativeIc = if (spec.startsWith("custom(", true)) bridge.readCustomTileIcon(spec)?.apply {
+                    setTintMode(android.graphics.PorterDuff.Mode.SRC_IN); setTint(ink)
+                } else null
+                val circle = FrameLayout(context).apply {
+                    background = cBg
+                    addView(ImageView(context).apply { setImageDrawable(nativeIc ?: dr) }, LayoutParams(iconSz, iconSz, Gravity.CENTER))
+                }
+                cell.addView(circle, LinearLayout.LayoutParams(circleSz, circleSz))
+                cell.addView(TextView(context).apply {
+                    text = friendlyToggleName(spec)
+                    setTextColor(if (isSel) accent else primary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                    typeface = Typeface.create("sans-serif-medium", if (isSel) Typeface.BOLD else Typeface.NORMAL)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER
+                    setPadding(sdp(2f), sdp(6f), sdp(2f), 0)
+                })
+                cell.setOnClickListener {
+                    if (!dragActive) {
+                        selectedCompactIdx = if (selectedCompactIdx == i) -1 else i
+                        if (config.sliderHaptics) BentoMotion.performHaptic(cell, BentoMotion.HapticKind.TICK)
+                        rebuildKeepingScroll()
+                    }
+                }
+                dragTargets.add(DragTarget(i, spec, cell))
+            } else {
+                val empty = FrameLayout(context).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.TRANSPARENT)
+                        setStroke(sdp(1.2f).coerceAtLeast(2), QsConfig.applyAlpha(accent, 140), sdpF(5f), sdpF(4f))
+                    }
+                    addView(TextView(context).apply {
+                        text = "+"
+                        setTextColor(accent)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                        gravity = Gravity.CENTER
+                    }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+                }
+                cell.addView(empty, LinearLayout.LayoutParams(circleSz, circleSz))
+                cell.addView(TextView(context).apply {
+                    text = "Empty"
+                    setTextColor(secondary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                    gravity = Gravity.CENTER
+                    setPadding(0, sdp(6f), 0, 0)
+                })
+            }
+            slotRow.addView(cell, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }
+        previewCard.addView(slotRow)
+        bodyCol.addView(previewCard, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        // Picker pool: adds if <4, replaces selected slot (or slot 4) if full
+        val usedKeys = editCompactToggles.map { BentoItem.canonicalKey(it) }.toSet()
+        val pool = collectAvailableTogglePool(usedKeys)
+        val poolTitle = when {
+            editCompactToggles.size < 4 -> "Tap a toggle to add to 1-Swipe"
+            selectedCompactIdx in editCompactToggles.indices -> "Tap a toggle to replace #${selectedCompactIdx + 1} (${friendlyToggleName(editCompactToggles[selectedCompactIdx])})"
+            else -> "Tap a slot above, or tap below to replace Slot #4"
+        }
+        bodyCol.addView(
+            buildAvailablePoolCard(
+                title = poolTitle,
+                pool = pool,
+                dark = dark,
+                accent = accent,
+                tokens = tokens,
+                onPick = { spec ->
+                    if (editCompactToggles.size < 4) {
+                        editCompactToggles.add(spec)
+                        selectedCompactIdx = editCompactToggles.lastIndex
+                    } else {
+                        val replaceAt = if (selectedCompactIdx in editCompactToggles.indices) selectedCompactIdx else 3
+                        editCompactToggles[replaceAt] = spec
+                        selectedCompactIdx = replaceAt
+                    }
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                    rebuildKeepingScroll()
+                }
+            ),
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = sdp(14f) }
+        )
+
+        bodyCol.addView(makeResetFooter("Reset 1-Swipe toggles to default", dark) {
+            editCompactToggles.clear()
+            editCompactToggles.addAll(DEFAULT_COMPACT_TOGGLES)
+            selectedCompactIdx = -1
+            rebuildKeepingScroll()
+        })
+    }
+
+    private fun buildSelectionActionBar(
+        title: String,
+        canLeft: Boolean,
+        canRight: Boolean,
+        canRemove: Boolean,
+        dark: Boolean,
+        accent: Int,
+        onLeft: () -> Unit,
+        onRight: () -> Unit,
+        onRemove: () -> Unit
+    ): View {
+        val primary = OneUiSemanticColors.primaryText(dark)
+        val bar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                setColor(OneUiSemanticColors.cardFill(dark))
+                cornerRadius = sdpF(20f)
+            }
+            setPadding(sdp(14f), sdp(8f), sdp(10f), sdp(8f))
+        }
+        bar.addView(TextView(context).apply {
+            text = title
+            setTextColor(primary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = sdp(8f) })
+
+        fun movePill(sym: String, enabled: Boolean, act: () -> Unit): TextView = TextView(context).apply {
+            text = sym
+            setTextColor(if (enabled) Color.WHITE else Color.argb(70, 255, 255, 255))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (enabled) accent else OneUiSemanticColors.inactiveTileFill(dark))
+            }
+            if (enabled) {
+                attachPress(this)
+                setOnClickListener {
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                    act()
+                }
+            }
+        }
+        val bSz = sdp(32f)
+        bar.addView(movePill("◀", canLeft, onLeft), LinearLayout.LayoutParams(bSz, bSz).apply { marginEnd = sdp(6f) })
+        bar.addView(movePill("▶", canRight, onRight), LinearLayout.LayoutParams(bSz, bSz).apply { marginEnd = sdp(8f) })
+
+        if (canRemove) {
+            val rm = TextView(context).apply {
+                text = "Remove"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                setPadding(sdp(12f), sdp(7f), sdp(12f), sdp(7f))
+                background = GradientDrawable().apply {
+                    setColor(OneUiSemanticColors.REMOVE_RED)
+                    cornerRadius = 999f
+                }
+                attachPress(this)
+                setOnClickListener {
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                    onRemove()
+                }
+            }
+            bar.addView(rm)
+        }
+        return bar
+    }
+
+    private fun collectAvailableTogglePool(usedKeys: Set<String>): List<String> {
+        val sysSpecs = bridge.getTileOrderFromSystem(config.tileOrder)
+        val all = (DEFAULT_TOGGLES + listOf(
+            "hotspot", "dnd", "reduce_brightness", "saver", "alarm",
+            "cameratoggle", "mictoggle", "qr_code_scanner", "wallet", "cast", "controls", "quickshare"
+        ) + sysSpecs)
+            .filter { it != "wifi" && it != "internet" && it != "bt" && it != "bluetooth" }
+            .distinctBy { BentoItem.canonicalKey(it) }
+            .filter { BentoItem.canonicalKey(it) !in usedKeys }
+        return when (editFilter) {
+            1 -> all.filter { !it.startsWith("custom(", true) }
+            2 -> all.filter { it.startsWith("custom(", true) }
+            else -> all
+        }
+    }
+
+    private fun buildAvailablePoolCard(
+        title: String,
+        pool: List<String>,
+        dark: Boolean,
+        accent: Int,
+        tokens: com.qsstudio.app.config.ThemeTokens,
+        onPick: (String) -> Unit
+    ): View {
+        val primary = OneUiSemanticColors.primaryText(dark)
+        val secondary = OneUiSemanticColors.secondaryText(dark)
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = IosGlassDrawable(OneUiSemanticColors.cardFill(dark), sdpF(28f), 0.6f, tokens, density)
+            setPadding(sdp(12f), sdp(14f), sdp(12f), sdp(12f))
+        }
+        box.addView(TextView(context).apply {
+            text = title
+            setTextColor(primary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(sdp(4f), 0, sdp(4f), sdp(8f))
+        })
+
+        // Filter chips: All | System | Custom
+        val filterRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(sdp(2f), 0, sdp(2f), sdp(10f))
+        }
+        listOf("All", "System", "Custom").forEachIndexed { idx, lbl ->
+            val sel = editFilter == idx
+            val chip = TextView(context).apply {
+                text = lbl
+                setTextColor(if (sel) Color.WHITE else secondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = Typeface.create("sans-serif-medium", if (sel) Typeface.BOLD else Typeface.NORMAL)
+                setPadding(sdp(12f), sdp(5f), sdp(12f), sdp(5f))
+                background = GradientDrawable().apply {
+                    setColor(if (sel) accent else OneUiSemanticColors.inactiveTileFill(dark))
+                    cornerRadius = 999f
+                }
+                setOnClickListener {
+                    if (editFilter != idx) {
+                        editFilter = idx
+                        rebuildKeepingScroll()
+                    }
+                }
+            }
+            filterRow.addView(chip, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = sdp(6f)
+            })
+        }
+        box.addView(filterRow)
+
+        if (pool.isEmpty()) {
+            box.addView(TextView(context).apply {
+                text = if (editFilter == 2) "No unused custom app tiles found." else "All toggles in this category are already added."
+                setTextColor(secondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(sdp(4f), sdp(4f), sdp(4f), sdp(4f))
+            })
+            return box
+        }
+
+        val circleSz = sdp(46f)
+        val iconSz = sdp(21f)
+        var idx = 0
+        while (idx < pool.size) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, sdp(10f))
+            }
+            for (c in 0 until 4) {
+                val spec = pool.getOrNull(idx + c)
+                val cell = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
+                if (spec != null) {
+                    val iconWrap = FrameLayout(context)
+                    val dr = BentoIconDrawable.forContext(context, iconForSpec(spec), primary)
+                    val nativeIc = if (spec.startsWith("custom(", true)) bridge.readCustomTileIcon(spec)?.apply {
+                        setTintMode(android.graphics.PorterDuff.Mode.SRC_IN); setTint(primary)
+                    } else null
+                    val circle = FrameLayout(context).apply {
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(OneUiSemanticColors.inactiveTileFill(dark))
+                        }
+                        addView(ImageView(context).apply { setImageDrawable(nativeIc ?: dr) }, LayoutParams(iconSz, iconSz, Gravity.CENTER))
+                    }
+                    iconWrap.addView(circle, LayoutParams(circleSz, circleSz, Gravity.CENTER))
+                    val plus = TextView(context).apply {
+                        text = "+"
+                        setTextColor(Color.WHITE)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        typeface = Typeface.DEFAULT_BOLD
+                        gravity = Gravity.CENTER
+                        includeFontPadding = false
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(OneUiSemanticColors.ADD_GREEN)
+                        }
+                    }
+                    iconWrap.addView(plus, LayoutParams(sdp(18f), sdp(18f), Gravity.TOP or Gravity.END))
+                    cell.addView(iconWrap, LinearLayout.LayoutParams(sdp(54f), sdp(50f)))
+                    cell.addView(TextView(context).apply {
+                        text = friendlyToggleName(spec)
+                        setTextColor(primary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        gravity = Gravity.CENTER
+                        setPadding(sdp(2f), sdp(4f), sdp(2f), 0)
+                    })
+                    attachPress(cell)
+                    cell.setOnClickListener { onPick(spec) }
+                }
+                row.addView(cell, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            }
+            box.addView(row)
+            idx += 4
+        }
+        return box
+    }
+
+    private fun makeResetFooter(label: String, dark: Boolean, onReset: () -> Unit): View {
+        val secondary = OneUiSemanticColors.secondaryText(dark)
+        return TextView(context).apply {
+            text = label
+            setTextColor(secondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.CENTER
+            setPadding(sdp(12f), sdp(14f), sdp(12f), sdp(8f))
+            setOnClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                onReset()
+            }
+        }
+    }
+
+    private fun friendlyToggleName(spec: String): String =
+        when (spec.lowercase()) {
+            "sound" -> "Sound"
+            "quickshare" -> "Quick Share"
+            else -> BentoItem.friendlyName(spec)
+        }
+
     // -------------------------------------------------------------------------
-    // HEADER (Normal & Edit)
+    // NORMAL HEADER & 5 MODULAR CARDS
     // -------------------------------------------------------------------------
     private fun buildNormalHeader(dark: Boolean): View {
         val primary = OneUiSemanticColors.primaryText(dark)
@@ -453,8 +1535,7 @@ class OneUiPanelView(
         val btnSz = sdp(36f)
         val gap = sdp(6f)
         val iconCol = Color.argb(235, Color.red(primary), Color.green(primary), Color.blue(primary))
-        // Real Samsung One UI 7 / 8.5 header order: Edit (Pencil) · Power · Settings (clean borderless icons)
-        val edtBtn = makeHeaderIconBtn(2, iconCol, dark) { enterEditMode() }
+        val edtBtn = makeHeaderIconBtn(2, iconCol, dark) { enterEditMode(0) }
         val pwrBtn = makeHeaderIconBtn(0, iconCol, dark) { bridge.openPowerMenu() }
         val setBtn = makeHeaderIconBtn(1, iconCol, dark) { bridge.openSettings() }.apply {
             setOnLongClickListener { bridge.openCustomizerApp(); true }
@@ -465,61 +1546,11 @@ class OneUiPanelView(
         return row
     }
 
-    private fun buildEditHeader(dark: Boolean, accent: Int): View {
-        val primary = OneUiSemanticColors.primaryText(dark)
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val resetTv = TextView(context).apply {
-            text = "Reset"
-            setTextColor(accent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(sdp(6f), sdp(8f), sdp(10f), sdp(8f))
-            setOnClickListener {
-                editCardOrder.clear()
-                editCardOrder.addAll(ALL_CARDS)
-                editToggles.clear()
-                editToggles.addAll(DEFAULT_TOGGLES)
-                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
-                val w = if (width > 0) width else resources.displayMetrics.widthPixels
-                if (w > 0) rebuild(w)
-            }
-        }
-        val titleTv = TextView(context).apply {
-            text = "Edit Quick Panel"
-            setTextColor(primary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            gravity = Gravity.CENTER
-        }
-        val doneTv = TextView(context).apply {
-            text = "Done"
-            setTextColor(accent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(sdp(10f), sdp(8f), sdp(6f), sdp(8f))
-            setOnClickListener {
-                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
-                exitEditMode(save = true)
-            }
-        }
-        row.addView(resetTv)
-        row.addView(titleTv, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(doneTv)
-        return row
-    }
-
     private fun makeHeaderIconBtn(kind: Int, color: Int, dark: Boolean, onClick: () -> Unit): View {
         val rippleCol = if (dark) Color.argb(46, 255, 255, 255) else Color.argb(32, 24, 28, 36)
         val mask = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }
         val box = FrameLayout(context).apply {
-            background = android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(rippleCol),
-                null,
-                mask
-            )
+            background = RippleDrawable(ColorStateList.valueOf(rippleCol), null, mask)
             attachPress(this)
             setOnClickListener {
                 if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
@@ -554,9 +1585,6 @@ class OneUiPanelView(
         return box
     }
 
-    // -------------------------------------------------------------------------
-    // CARD 1 — CONNECTIVITY CARD (342 x 64 dp: Wi-Fi & Bluetooth)
-    // -------------------------------------------------------------------------
     private fun buildConnectivityCard(dark: Boolean, accent: Int, tokens: com.qsstudio.app.config.ThemeTokens): View {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -580,13 +1608,7 @@ class OneUiPanelView(
         accent: Int,
         tokens: com.qsstudio.app.config.ThemeTokens
     ): View {
-        val glass = IosGlassDrawable(
-            fillColor = OneUiSemanticColors.cardFill(dark),
-            radiusPx = radiusPx,
-            smoothing = 0.6f,
-            tokens = tokens,
-            density = density
-        )
+        val glass = IosGlassDrawable(OneUiSemanticColors.cardFill(dark), radiusPx, 0.6f, tokens, density)
         val badgeSz = sdp(46f)
         val badgeBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -600,37 +1622,33 @@ class OneUiPanelView(
             background = glass
             setPadding(sdp(11f), 0, sdp(10f), 0)
             applyIosShadow(this, 8f, 34)
-            if (!isEditing) {
-                attachPress(this)
-                setOnClickListener {
-                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
-                    bridge.openTileDialog(spec)
-                    postDelayed({ refreshTile(spec) }, 260L)
-                }
-                setOnLongClickListener {
-                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
-                    bridge.openTileSettings(spec)
-                    true
-                }
+            attachPress(this)
+            setOnClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+                bridge.openTileDialog(spec)
+                postDelayed({ refreshTile(spec) }, 260L)
+            }
+            setOnLongClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+                bridge.openTileSettings(spec)
+                true
             }
         }
         val badge = FrameLayout(context).apply {
             background = badgeBg
             addView(ImageView(context).apply { setImageDrawable(iconDr) }, LayoutParams(sdp(22f), sdp(22f), Gravity.CENTER))
-            if (!isEditing) {
-                attachPress(this)
-                setOnClickListener {
-                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
-                    bridge.toggleTileDirect(spec)
-                    post { refreshTile(spec) }
-                    postDelayed({ refreshTile(spec) }, 180L)
-                    postDelayed({ refreshTile(spec) }, 500L)
-                }
-                setOnLongClickListener {
-                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
-                    bridge.openTileSettings(spec)
-                    true
-                }
+            attachPress(this)
+            setOnClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                bridge.toggleTileDirect(spec)
+                post { refreshTile(spec) }
+                postDelayed({ refreshTile(spec) }, 180L)
+                postDelayed({ refreshTile(spec) }, 500L)
+            }
+            setOnLongClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+                bridge.openTileSettings(spec)
+                true
             }
         }
         pill.addView(badge, LinearLayout.LayoutParams(badgeSz, badgeSz))
@@ -668,22 +1686,13 @@ class OneUiPanelView(
         return pill
     }
 
-    // -------------------------------------------------------------------------
-    // CARD 2 — MAIN QUICK TOGGLES CARD (342 x 230 dp, r=28 dp, 4x3 Circular Grid)
-    // -------------------------------------------------------------------------
     private fun buildTogglesCard(
         specs: List<String>,
         dark: Boolean,
         accent: Int,
         tokens: com.qsstudio.app.config.ThemeTokens
     ): View {
-        val cardGlass = IosGlassDrawable(
-            fillColor = OneUiSemanticColors.cardFill(dark),
-            radiusPx = sdpF(30f),
-            smoothing = 0.6f,
-            tokens = tokens,
-            density = density
-        )
+        val cardGlass = IosGlassDrawable(OneUiSemanticColors.cardFill(dark), sdpF(30f), 0.6f, tokens, density)
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = cardGlass
@@ -691,36 +1700,23 @@ class OneUiPanelView(
             applyIosShadow(this, 8f, 34)
         }
 
-        val perPage = 12
-        val chunks = if (specs.isEmpty()) listOf(emptyList()) else specs.chunked(perPage)
-        val usePager = chunks.size > 1 && !isEditing
+        val chunks = if (specs.isEmpty()) listOf(emptyList()) else specs.chunked(12)
+        val usePager = chunks.size > 1
 
         fun buildGridChunk(chunk: List<String>): LinearLayout {
             val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             val circleSz = sdp(52f)
             val iconSz = sdp(24f)
-            val rows = if (isEditing) ((chunk.size + 3) / 4).coerceAtLeast(1) else 3
-            for (r in 0 until rows) {
-                val row = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    clipChildren = false
-                    clipToPadding = false
-                }
+            for (r in 0 until 3) {
+                val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
                 for (c in 0 until 4) {
-                    val idx = r * 4 + c
-                    val spec = chunk.getOrNull(idx)
+                    val spec = chunk.getOrNull(r * 4 + c)
                     val cell = LinearLayout(context).apply {
                         orientation = LinearLayout.VERTICAL
                         gravity = Gravity.CENTER_HORIZONTAL
-                        clipChildren = false
-                        clipToPadding = false
                         setPadding(sdp(2f), sdp(2f), sdp(2f), sdp(2f))
                     }
                     if (spec != null) {
-                        val iconWrap = FrameLayout(context).apply {
-                            clipChildren = false
-                            clipToPadding = false
-                        }
                         val cBg = GradientDrawable().apply {
                             shape = GradientDrawable.OVAL
                             setColor(OneUiSemanticColors.inactiveTileFill(dark))
@@ -732,51 +1728,26 @@ class OneUiPanelView(
                             background = cBg
                             addView(iv, LayoutParams(iconSz, iconSz, Gravity.CENTER))
                         }
-                        iconWrap.addView(circle, LayoutParams(circleSz, circleSz, Gravity.CENTER))
-
-                        if (isEditing) {
-                            val rm = TextView(context).apply {
-                                text = "−"
-                                setTextColor(Color.WHITE)
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                                typeface = Typeface.DEFAULT_BOLD
-                                gravity = Gravity.CENTER
-                                includeFontPadding = false
-                                background = GradientDrawable().apply {
-                                    shape = GradientDrawable.OVAL
-                                    setColor(OneUiSemanticColors.REMOVE_RED)
-                                }
-                                setOnClickListener {
-                                    editToggles.remove(spec)
-                                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
-                                    val w = if (width > 0) width else resources.displayMetrics.widthPixels
-                                    if (w > 0) rebuild(w)
-                                }
+                        attachPress(cell)
+                        cell.setOnClickListener {
+                            if (config.sliderHaptics) BentoMotion.performHaptic(cell, BentoMotion.HapticKind.TOGGLE_ON)
+                            if (spec.equals("sound", true)) {
+                                val next = (bridge.getRingerModeIndex() + 1) % 3
+                                bridge.setRingerModeIndex(next)
+                            } else {
+                                bridge.toggleTileDirect(spec)
                             }
-                            iconWrap.addView(rm, LayoutParams(sdp(18f), sdp(18f), Gravity.TOP or Gravity.START))
-                        } else {
-                            attachPress(cell)
-                            cell.setOnClickListener {
-                                if (config.sliderHaptics) BentoMotion.performHaptic(cell, BentoMotion.HapticKind.TOGGLE_ON)
-                                if (spec.equals("sound", true)) {
-                                    val next = (bridge.getRingerModeIndex() + 1) % 3
-                                    bridge.setRingerModeIndex(next)
-                                } else {
-                                    bridge.toggleTileDirect(spec)
-                                }
-                                post { refreshTile(spec) }
-                                postDelayed({ refreshTile(spec) }, 180L)
-                                postDelayed({ refreshTile(spec) }, 500L)
-                            }
-                            cell.setOnLongClickListener {
-                                if (config.sliderHaptics) BentoMotion.performHaptic(cell, BentoMotion.HapticKind.LONG_PRESS)
-                                bridge.openTileSettings(spec)
-                                true
-                            }
+                            post { refreshTile(spec) }
+                            postDelayed({ refreshTile(spec) }, 180L)
+                            postDelayed({ refreshTile(spec) }, 500L)
                         }
-
+                        cell.setOnLongClickListener {
+                            if (config.sliderHaptics) BentoMotion.performHaptic(cell, BentoMotion.HapticKind.LONG_PRESS)
+                            bridge.openTileSettings(spec)
+                            true
+                        }
                         val lbl = TextView(context).apply {
-                            text = if (spec.equals("sound", true)) "Sound" else BentoItem.friendlyName(spec)
+                            text = friendlyToggleName(spec)
                             setTextColor(OneUiSemanticColors.primaryText(dark))
                             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
                             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -786,7 +1757,7 @@ class OneUiPanelView(
                             includeFontPadding = false
                             setPadding(sdp(2f), sdp(6f), sdp(2f), 0)
                         }
-                        cell.addView(iconWrap, LinearLayout.LayoutParams(sdp(58f), sdp(54f)))
+                        cell.addView(circle, LinearLayout.LayoutParams(circleSz, circleSz))
                         cell.addView(lbl, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
                         toggleHolders.add(ToggleHolder(spec, cBg, iv, iconDr, lbl, nativeIcon))
                     }
@@ -803,8 +1774,7 @@ class OneUiPanelView(
             val pager = QsHorizontalPager(context).apply {
                 onPageChanged = { pg -> updateToggleDots(pg) }
             }
-            val pageViews = chunks.map { buildGridChunk(it) }
-            pager.setPages(pageViews, 0)
+            pager.setPages(chunks.map { buildGridChunk(it) }, 0)
             togglesPager = pager
             card.addView(pager, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
@@ -814,9 +1784,7 @@ class OneUiPanelView(
                 setPadding(0, sdp(8f), 0, 0)
             }
             chunks.indices.forEach { i ->
-                val d = View(context).apply {
-                    setOnClickListener { pager.setCurrentPage(i, smooth = true) }
-                }
+                val d = View(context).apply { setOnClickListener { pager.setCurrentPage(i, smooth = true) } }
                 toggleDotViews.add(d)
                 dots.addView(d, LinearLayout.LayoutParams(sdp(6f), sdp(6f)).apply { if (i > 0) marginStart = sdp(6f) })
             }
@@ -846,12 +1814,8 @@ class OneUiPanelView(
         }
     }
 
-    // -------------------------------------------------------------------------
-    // CARD 3 — COMPACT MEDIA PLAYER CARD (342 x 84 dp, r=24 dp)
-    // -------------------------------------------------------------------------
     private fun buildMediaCard(dark: Boolean, accent: Int, tokens: com.qsstudio.app.config.ThemeTokens): View {
-        val baseFill = OneUiSemanticColors.cardFill(dark)
-        val glass = IosGlassDrawable(baseFill, sdpF(30f), 0.6f, tokens, density)
+        val glass = IosGlassDrawable(OneUiSemanticColors.cardFill(dark), sdpF(30f), 0.6f, tokens, density)
         mediaCardGlass = glass
 
         val card = LinearLayout(context).apply {
@@ -860,17 +1824,15 @@ class OneUiPanelView(
             background = glass
             setPadding(sdp(14f), sdp(12f), sdp(14f), sdp(12f))
             applyIosShadow(this, 8f, 34)
-            if (!isEditing) {
-                attachPress(this)
-                setOnClickListener {
-                    if (config.mediaPopupOnLongPress) bridge.openMediaApp()
-                    else openExpandedMedia(accent)
-                }
-                setOnLongClickListener {
-                    if (config.mediaPopupOnLongPress) openExpandedMedia(accent)
-                    else bridge.openMediaApp()
-                    true
-                }
+            attachPress(this)
+            setOnClickListener {
+                if (config.mediaPopupOnLongPress) bridge.openMediaApp()
+                else openExpandedMedia(accent)
+            }
+            setOnLongClickListener {
+                if (config.mediaPopupOnLongPress) openExpandedMedia(accent)
+                else bridge.openMediaApp()
+                true
             }
         }
 
@@ -878,8 +1840,8 @@ class OneUiPanelView(
         val artIv = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = GradientDrawable().apply {
-                setColor(if (dark) Color.argb(50, 255, 255, 255) else Color.argb(36, 24, 28, 36))
-                cornerRadius = sdpF(12f)
+                setColor(if (dark) Color.argb(46, 255, 255, 255) else Color.argb(32, 24, 28, 36))
+                cornerRadius = sdpF(14f)
             }
             clipToOutline = true
             outlineProvider = ViewOutlineProvider.BACKGROUND
@@ -895,7 +1857,6 @@ class OneUiPanelView(
             setPadding(sdp(12f), 0, 0, 0)
         }
 
-        // Top info row: Title + Artist on left, "Media Output" pill (72 x 24 dp) on right
         val topRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -926,44 +1887,35 @@ class OneUiPanelView(
         topRow.addView(metaCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = sdp(8f) })
 
         val outPill = TextView(context).apply {
-            text = "Media Output"
+            text = "Media output"
             setTextColor(OneUiSemanticColors.primaryText(dark))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER
             includeFontPadding = false
-            setPadding(sdp(9f), 0, sdp(9f), 0)
+            setPadding(sdp(10f), 0, sdp(10f), 0)
             background = GradientDrawable().apply {
-                setColor(if (dark) Color.argb(42, 255, 255, 255) else Color.argb(32, 24, 28, 36))
-                cornerRadius = sdpF(12f)
+                setColor(if (dark) Color.argb(38, 255, 255, 255) else Color.argb(28, 24, 28, 36))
+                cornerRadius = 999f
             }
-            if (!isEditing) {
-                setOnClickListener {
-                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
-                    bridge.openMediaOutput()
-                }
+            setOnClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+                bridge.openMediaOutput()
             }
         }
         topRow.addView(outPill, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, sdp(24f)))
         rightCol.addView(topRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // Bottom controls + 3dp scrubber bar
         val ctrlRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, sdp(6f), 0, 0)
         }
         val fg = OneUiSemanticColors.primaryText(dark)
-        val prevBtn = makeMediaBtn(BentoIcon.PREV, sdp(18f), fg) {
-            bridge.mediaPrev(); postDelayed({ refreshMedia() }, 180L)
-        }
-        val playBtn = makeMediaBtn(BentoIcon.PLAY, sdp(22f), fg) {
-            bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 180L)
-        }
+        val prevBtn = makeMediaBtn(BentoIcon.PREV, sdp(18f), fg) { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 180L) }
+        val playBtn = makeMediaBtn(BentoIcon.PLAY, sdp(22f), fg) { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 180L) }
         mediaPlayIcon = playBtn
-        val nextBtn = makeMediaBtn(BentoIcon.NEXT, sdp(18f), fg) {
-            bridge.mediaNext(); postDelayed({ refreshMedia() }, 180L)
-        }
+        val nextBtn = makeMediaBtn(BentoIcon.NEXT, sdp(18f), fg) { bridge.mediaNext(); postDelayed({ refreshMedia() }, 180L) }
         ctrlRow.addView(prevBtn, LinearLayout.LayoutParams(sdp(28f), sdp(28f)).apply { marginEnd = sdp(6f) })
         ctrlRow.addView(playBtn, LinearLayout.LayoutParams(sdp(30f), sdp(28f)).apply { marginEnd = sdp(6f) })
         ctrlRow.addView(nextBtn, LinearLayout.LayoutParams(sdp(28f), sdp(28f)).apply { marginEnd = sdp(10f) })
@@ -990,12 +1942,10 @@ class OneUiPanelView(
             setImageDrawable(BentoIconDrawable.forContext(context, icon, color))
             val pad = ((sdp(28f) - iconPx) / 2).coerceAtLeast(sdp(2f))
             setPadding(pad, pad, pad, pad)
-            if (!isEditing) {
-                attachPress(this)
-                setOnClickListener {
-                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
-                    onClick()
-                }
+            attachPress(this)
+            setOnClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                onClick()
             }
         }
 
@@ -1018,17 +1968,8 @@ class OneUiPanelView(
         )
     }
 
-    // -------------------------------------------------------------------------
-    // CARD 4 — UNIFIED SLIDERS CARD (342 x 124 dp, r=24 dp)
-    // -------------------------------------------------------------------------
     private fun buildSlidersCard(dark: Boolean, accent: Int, tokens: com.qsstudio.app.config.ThemeTokens): View {
-        val cardGlass = IosGlassDrawable(
-            fillColor = OneUiSemanticColors.cardFill(dark),
-            radiusPx = sdpF(30f),
-            smoothing = 0.6f,
-            tokens = tokens,
-            density = density
-        )
+        val cardGlass = IosGlassDrawable(OneUiSemanticColors.cardFill(dark), sdpF(30f), 0.6f, tokens, density)
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = cardGlass
@@ -1039,7 +1980,6 @@ class OneUiPanelView(
         val slH = sdp(46f)
         val subSz = sdp(38f)
 
-        // Row 1: Brightness Slider + Auto-Brightness circular sub-button
         val row1 = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1049,18 +1989,16 @@ class OneUiPanelView(
             oneUiDark = dark
             oneUiAccentColor = accent
             showOneUiPercent = true
-            cornerRadiusPx = sdpF(22f)
+            cornerRadiusPx = slH * 0.5f
             iconSizePx = sdpF(21f)
             hapticsEnabled = config.sliderHaptics
             accidentalTouchGuard = config.accidentalTouchGuard
             progress = bridge.getBrightnessProgress()
-            if (!isEditing) {
-                onProgressChange = { p, fromUser -> if (fromUser) bridge.setBrightnessProgress(p, forceWrite = false) }
-                onProgressCommit = { p -> bridge.setBrightnessProgress(p, forceWrite = true) }
-                onOneUiLongPress = {
-                    OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics) {
-                        refreshSliders()
-                    }
+            onProgressChange = { p, fromUser -> if (fromUser) bridge.setBrightnessProgress(p, forceWrite = false) }
+            onProgressCommit = { p -> bridge.setBrightnessProgress(p, forceWrite = true) }
+            onOneUiLongPress = {
+                OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics) {
+                    refreshSliders()
                 }
             }
         }
@@ -1076,25 +2014,22 @@ class OneUiPanelView(
         autoIconDr = aIcon
         val autoBtn = FrameLayout(context).apply {
             background = aBg
-            addView(ImageView(context).apply { setImageDrawable(aIcon) }, LayoutParams(sdp(18f), sdp(18f), Gravity.CENTER))
-            if (!isEditing) {
-                attachPress(this)
-                setOnClickListener {
-                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
-                    bridge.toggleAutoBrightness()
-                    post { refreshSliders() }
-                    postDelayed({ refreshSliders() }, 180L)
-                }
-                setOnLongClickListener {
-                    OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics) { refreshSliders() }
-                    true
-                }
+            addView(ImageView(context).apply { setImageDrawable(aIcon) }, LayoutParams(sdp(19f), sdp(19f), Gravity.CENTER))
+            attachPress(this)
+            setOnClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                bridge.toggleAutoBrightness()
+                post { refreshSliders() }
+                postDelayed({ refreshSliders() }, 180L)
+            }
+            setOnLongClickListener {
+                OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics) { refreshSliders() }
+                true
             }
         }
         row1.addView(autoBtn, LinearLayout.LayoutParams(subSz, subSz))
         card.addView(row1, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // Row 2: Volume Slider + 4-Stream Volume Mixer / Output sub-button
         val row2 = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1104,22 +2039,20 @@ class OneUiPanelView(
             oneUiDark = dark
             oneUiAccentColor = accent
             showOneUiPercent = true
-            cornerRadiusPx = sdpF(22f)
+            cornerRadiusPx = slH * 0.5f
             iconSizePx = sdpF(21f)
             hapticsEnabled = config.sliderHaptics
             accidentalTouchGuard = config.accidentalTouchGuard
             progress = bridge.getVolumeProgress()
-            if (!isEditing) {
-                onProgressChange = { p, fromUser -> if (fromUser) bridge.setVolumeProgress(p) }
-                onProgressCommit = { p -> bridge.setVolumeProgress(p) }
-                onIconTap = {
-                    bridge.toggleVolumeMute()
-                    postDelayed({ refreshSliders() }, 60L)
-                }
-                onOneUiLongPress = {
-                    OneUiExpandedOverlay.showVolumeMixer(context, bridge, this, dark, accent, config.sliderHaptics) {
-                        refreshSliders()
-                    }
+            onProgressChange = { p, fromUser -> if (fromUser) bridge.setVolumeProgress(p) }
+            onProgressCommit = { p -> bridge.setVolumeProgress(p) }
+            onIconTap = {
+                bridge.toggleVolumeMute()
+                postDelayed({ refreshSliders() }, 60L)
+            }
+            onOneUiLongPress = {
+                OneUiExpandedOverlay.showVolumeMixer(context, bridge, this, dark, accent, config.sliderHaptics) {
+                    refreshSliders()
                 }
             }
         }
@@ -1135,20 +2068,18 @@ class OneUiPanelView(
                 ImageView(context).apply {
                     setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.VOLUME, OneUiSemanticColors.primaryText(dark)))
                 },
-                LayoutParams(sdp(18f), sdp(18f), Gravity.CENTER)
+                LayoutParams(sdp(19f), sdp(19f), Gravity.CENTER)
             )
-            if (!isEditing) {
-                attachPress(this)
-                setOnClickListener {
-                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
-                    OneUiExpandedOverlay.showVolumeMixer(context, bridge, this, dark, accent, config.sliderHaptics) {
-                        refreshSliders()
-                    }
+            attachPress(this)
+            setOnClickListener {
+                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+                OneUiExpandedOverlay.showVolumeMixer(context, bridge, this, dark, accent, config.sliderHaptics) {
+                    refreshSliders()
                 }
-                setOnLongClickListener {
-                    bridge.openMediaOutput()
-                    true
-                }
+            }
+            setOnLongClickListener {
+                bridge.openMediaOutput()
+                true
             }
         }
         row2.addView(volMixBtn, LinearLayout.LayoutParams(subSz, subSz))
@@ -1157,22 +2088,13 @@ class OneUiPanelView(
         return card
     }
 
-    // -------------------------------------------------------------------------
-    // CARD 5 — BOTTOM UTILITY PILLS (342 x 48 dp: Device Control & Smart View)
-    // -------------------------------------------------------------------------
     private fun buildUtilityCard(dark: Boolean, accent: Int, tokens: com.qsstudio.app.config.ThemeTokens): View {
         val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         val gap = sdp(10f)
         val h = sdp(52f)
 
         fun makeUtilPill(label: String, icon: BentoIcon, spec: String): View {
-            val glass = IosGlassDrawable(
-            fillColor = OneUiSemanticColors.cardFill(dark),
-                radiusPx = h * 0.5f,
-                smoothing = 0.6f,
-                tokens = tokens,
-                density = density
-            )
+            val glass = IosGlassDrawable(OneUiSemanticColors.cardFill(dark), h * 0.5f, 0.6f, tokens, density)
             return LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
@@ -1193,16 +2115,14 @@ class OneUiPanelView(
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                 })
-                if (!isEditing) {
-                    attachPress(this)
-                    setOnClickListener {
-                        if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
-                        bridge.clickTile(spec)
-                    }
-                    setOnLongClickListener {
-                        bridge.openTileSettings(spec)
-                        true
-                    }
+                attachPress(this)
+                setOnClickListener {
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+                    bridge.clickTile(spec)
+                }
+                setOnLongClickListener {
+                    bridge.openTileSettings(spec)
+                    true
                 }
             }
         }
@@ -1213,253 +2133,11 @@ class OneUiPanelView(
     }
 
     // -------------------------------------------------------------------------
-    // EDIT MODE — CARD WRAPPER (Dashed outline + Red '-' + Up/Down Reorder) + AVAILABLE POOL
-    // -------------------------------------------------------------------------
-    private fun wrapEditableCard(
-        cardId: String,
-        idx: Int,
-        total: Int,
-        inner: View,
-        dark: Boolean,
-        accent: Int
-    ): View {
-        val wrap = FrameLayout(context).apply {
-            clipChildren = false
-            clipToPadding = false
-        }
-        wrap.addView(inner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-
-        // Dashed outline (#1A73E8 @ 40%)
-        val dashR = sdpF(if (cardId == CARD_TOGGLES) 28f else 24f)
-        val dash = View(context).apply {
-            background = GradientDrawable().apply {
-                setColor(Color.TRANSPARENT)
-                cornerRadius = dashR
-                setStroke(sdp(1.2f).coerceAtLeast(2), QsConfig.applyAlpha(accent, 115), sdpF(6f), sdpF(4f))
-            }
-            isClickable = false
-            isFocusable = false
-        }
-        wrap.addView(dash, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-
-        // Up / Down independent card reorder pill (top-center)
-        val moveBar = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(sdp(4f), sdp(2f), sdp(4f), sdp(2f))
-            background = GradientDrawable().apply {
-                setColor(Color.argb(195, 22, 26, 34))
-                cornerRadius = 999f
-                setStroke(1, QsConfig.applyAlpha(accent, 140))
-            }
-            elevation = sdpF(6f)
-        }
-        fun moveBtn(lbl: String, enabled: Boolean, delta: Int): TextView = TextView(context).apply {
-            text = lbl
-            setTextColor(if (enabled) Color.WHITE else Color.argb(75, 255, 255, 255))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(sdp(8f), sdp(2f), sdp(8f), sdp(2f))
-            if (enabled) {
-                setOnClickListener {
-                    val target = (idx + delta).coerceIn(0, editCardOrder.lastIndex)
-                    if (target != idx) {
-                        val moved = editCardOrder.removeAt(idx)
-                        editCardOrder.add(target, moved)
-                        if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
-                        val w = if (width > 0) width else resources.displayMetrics.widthPixels
-                        if (w > 0) rebuild(w)
-                    }
-                }
-            }
-        }
-        moveBar.addView(moveBtn("▲", idx > 0, -1))
-        moveBar.addView(moveBtn("▼", idx < total - 1, +1))
-        wrap.addView(moveBar, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            topMargin = -sdp(10f)
-        })
-
-        // Red circular remove badge (20 x 20 dp, #FF3B30) at top-right (matching Phone 3)
-        if (editCardOrder.size > 1) {
-            val rem = TextView(context).apply {
-                text = "−"
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                includeFontPadding = false
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(OneUiSemanticColors.REMOVE_RED)
-                }
-                elevation = sdpF(6f)
-                setOnClickListener {
-                    editCardOrder.remove(cardId)
-                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
-                    val w = if (width > 0) width else resources.displayMetrics.widthPixels
-                    if (w > 0) rebuild(w)
-                }
-            }
-            wrap.addView(rem, LayoutParams(sdp(20f), sdp(20f), Gravity.TOP or Gravity.END).apply {
-                rightMargin = -sdp(4f)
-                topMargin = -sdp(4f)
-            })
-        }
-
-        return wrap
-    }
-
-    private fun buildEditAvailablePool(dark: Boolean, accent: Int, tokens: com.qsstudio.app.config.ThemeTokens): View {
-        val poolGlass = IosGlassDrawable(
-            fillColor = if (dark) Color.argb(66, 22, 26, 34) else OneUiSemanticColors.cardGlassTint(false),
-            radiusPx = sdpF(24f),
-            smoothing = 0.6f,
-            tokens = tokens,
-            density = density
-        )
-        val box = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = poolGlass
-            setPadding(sdp(14f), sdp(14f), sdp(14f), sdp(14f))
-        }
-        box.addView(TextView(context).apply {
-            text = "AVAILABLE CONTROLS (Tap '+' to add)"
-            setTextColor(OneUiSemanticColors.secondaryText(dark))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(sdp(2f), 0, 0, sdp(10f))
-        })
-
-        // Hidden modular cards first (can be re-added with 1 tap)
-        val hiddenCards = ALL_CARDS.filterNot { it in editCardOrder }
-        if (hiddenCards.isNotEmpty()) {
-            val cardChips = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, 0, 0, sdp(10f))
-            }
-            hiddenCards.forEach { cid ->
-                val label = when (cid) {
-                    CARD_CONNECTIVITY -> "+ Connectivity"
-                    CARD_TOGGLES -> "+ Toggles"
-                    CARD_MEDIA -> "+ Media"
-                    CARD_SLIDERS -> "+ Sliders"
-                    else -> "+ Utility"
-                }
-                val chip = TextView(context).apply {
-                    text = label
-                    setTextColor(Color.WHITE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                    setPadding(sdp(10f), sdp(6f), sdp(10f), sdp(6f))
-                    background = GradientDrawable().apply {
-                        setColor(OneUiSemanticColors.ADD_GREEN)
-                        cornerRadius = 999f
-                    }
-                    setOnClickListener {
-                        editCardOrder.add(cid)
-                        if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
-                        val w = if (width > 0) width else resources.displayMetrics.widthPixels
-                        if (w > 0) rebuild(w)
-                    }
-                }
-                cardChips.addView(chip, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = sdp(6f)
-                })
-            }
-            box.addView(cardChips)
-        }
-
-        // Available circular toggles (4-column grid with green '+' badges)
-        val usedKeys = editToggles.map { BentoItem.canonicalKey(it) }.toSet()
-        val sysSpecs = bridge.getTileOrderFromSystem(config.tileOrder)
-        val allPool = (DEFAULT_TOGGLES + listOf(
-            "hotspot", "dnd", "reduce_brightness", "saver", "alarm",
-            "cameratoggle", "mictoggle", "qr_code_scanner", "wallet", "cast"
-        ) + sysSpecs)
-            .filter { it != "wifi" && it != "internet" && it != "bt" && it != "bluetooth" }
-            .distinctBy { BentoItem.canonicalKey(it) }
-            .filter { BentoItem.canonicalKey(it) !in usedKeys }
-
-        if (allPool.isEmpty()) {
-            box.addView(TextView(context).apply {
-                text = "All available toggles are already on your Quick Panel."
-                setTextColor(OneUiSemanticColors.secondaryText(dark))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            })
-        } else {
-            val circleSz = sdp(46f)
-            val iconSz = sdp(21f)
-            var idx = 0
-            while (idx < allPool.size) {
-                val row = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, 0, 0, sdp(10f))
-                }
-                for (c in 0 until 4) {
-                    val spec = allPool.getOrNull(idx + c)
-                    val cell = LinearLayout(context).apply {
-                        orientation = LinearLayout.VERTICAL
-                        gravity = Gravity.CENTER_HORIZONTAL
-                    }
-                    if (spec != null) {
-                        val iconWrap = FrameLayout(context)
-                        val circle = FrameLayout(context).apply {
-                            background = GradientDrawable().apply {
-                                shape = GradientDrawable.OVAL
-                                setColor(OneUiSemanticColors.inactiveTileFill(dark))
-                            }
-                            addView(
-                                ImageView(context).apply {
-                                    setImageDrawable(BentoIconDrawable.forContext(context, iconForSpec(spec), OneUiSemanticColors.primaryText(dark)))
-                                },
-                                LayoutParams(iconSz, iconSz, Gravity.CENTER)
-                            )
-                        }
-                        iconWrap.addView(circle, LayoutParams(circleSz, circleSz, Gravity.CENTER))
-                        val plus = TextView(context).apply {
-                            text = "+"
-                            setTextColor(Color.WHITE)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                            typeface = Typeface.DEFAULT_BOLD
-                            gravity = Gravity.CENTER
-                            includeFontPadding = false
-                            background = GradientDrawable().apply {
-                                shape = GradientDrawable.OVAL
-                                setColor(OneUiSemanticColors.ADD_GREEN)
-                            }
-                        }
-                        iconWrap.addView(plus, LayoutParams(sdp(18f), sdp(18f), Gravity.TOP or Gravity.END))
-                        cell.addView(iconWrap, LinearLayout.LayoutParams(sdp(54f), sdp(50f)))
-                        cell.addView(TextView(context).apply {
-                            text = if (spec.equals("sound", true)) "Sound" else BentoItem.friendlyName(spec)
-                            setTextColor(OneUiSemanticColors.primaryText(dark))
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
-                            maxLines = 1
-                            ellipsize = TextUtils.TruncateAt.END
-                            gravity = Gravity.CENTER
-                            setPadding(sdp(2f), sdp(4f), sdp(2f), 0)
-                        })
-                        cell.setOnClickListener {
-                            editToggles.add(spec)
-                            if (config.sliderHaptics) BentoMotion.performHaptic(cell, BentoMotion.HapticKind.TOGGLE_ON)
-                            val w = if (width > 0) width else resources.displayMetrics.widthPixels
-                            if (w > 0) rebuild(w)
-                        }
-                    }
-                    row.addView(cell, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-                }
-                box.addView(row)
-                idx += 4
-            }
-        }
-        return box
-    }
-
-    // -------------------------------------------------------------------------
     // LIVE STATE REFRESH
     // -------------------------------------------------------------------------
     fun refreshAllStates() {
         ensureBuilt()
+        if (isEditing) return
         clockTv?.text = formatTimeNow()
         dateTv?.text = formatDateNow()
         val pal = config.resolvePalette(context)
@@ -1472,6 +2150,7 @@ class OneUiPanelView(
     }
 
     fun refreshTile(spec: String) {
+        if (isEditing) return
         val pal = config.resolvePalette(context)
         val dark = pal.isDark
         val accent = pal.accent
@@ -1484,6 +2163,7 @@ class OneUiPanelView(
     }
 
     fun refreshSliders() {
+        if (isEditing) return
         val pal = config.resolvePalette(context)
         val dark = pal.isDark
         val accent = pal.accent
@@ -1496,11 +2176,12 @@ class OneUiPanelView(
     }
 
     fun refreshMedia() {
-        if (!isShown) return
+        if (isEditing || !isShown) return
         applyMediaState(bridge.readMediaState())
     }
 
     fun applyMediaState(m: MediaUiState) {
+        if (isEditing) return
         val pal = config.resolvePalette(context)
         val dark = pal.isDark
         val hasTrack = !m.title.isNullOrBlank()
@@ -1529,11 +2210,9 @@ class OneUiPanelView(
                 val proc = MediaArtUtils.process(art, config.mediaTrimLetterbox, OneUiSemanticColors.cardFill(dark))
                 iv.setPadding(0, 0, 0, 0)
                 iv.setImageBitmap(proc.croppedThumb)
-                // Ambient color tint wash behind the frosted media card
-                val dom = proc.dominantColor
                 val base = OneUiSemanticColors.cardFill(dark)
+                val dom = proc.dominantColor
                 mediaCardGlass?.fillColor = if (dark) {
-                    // Subtle 24% ambient art tint blended cleanly into the frosted slate base
                     val r = (Color.red(base) * 0.76f + Color.red(dom) * 0.24f).roundToInt()
                     val g = (Color.green(base) * 0.76f + Color.green(dom) * 0.24f).roundToInt()
                     val b = (Color.blue(base) * 0.76f + Color.blue(dom) * 0.24f).roundToInt()
@@ -1644,6 +2323,62 @@ class OneUiPanelView(
     private fun formatTimeNow(): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
     private fun formatDateNow(): String = SimpleDateFormat("EEEE, MMM d", Locale.getDefault()).format(Date())
 
+    /** Pure-Canvas One UI pill toggle switch for Cards visibility tab. */
+    private class EditSwitchView(
+        context: Context,
+        private val activeColor: Int,
+        private val isDark: Boolean
+    ) : View(context) {
+        private val d = context.resources.displayMetrics.density
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        private val rect = RectF()
+        private var checked = false
+        private var frac = 0f
+        private var anim: ValueAnimator? = null
+
+        fun setChecked(value: Boolean, animate: Boolean) {
+            checked = value
+            anim?.cancel()
+            val target = if (value) 1f else 0f
+            if (animate) {
+                val start = frac
+                anim = ValueAnimator.ofFloat(start, target).apply {
+                    duration = 180L
+                    interpolator = DecelerateInterpolator(1.5f)
+                    addUpdateListener { frac = it.animatedValue as Float; invalidate() }
+                    start()
+                }
+            } else {
+                frac = target
+                invalidate()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val off = if (isDark) Color.argb(90, 255, 255, 255) else Color.argb(72, 24, 28, 36)
+            val a = (Color.alpha(off) + (Color.alpha(activeColor) - Color.alpha(off)) * frac).roundToInt()
+            val r = (Color.red(off) + (Color.red(activeColor) - Color.red(off)) * frac).roundToInt()
+            val g = (Color.green(off) + (Color.green(activeColor) - Color.green(off)) * frac).roundToInt()
+            val b = (Color.blue(off) + (Color.blue(activeColor) - Color.blue(off)) * frac).roundToInt()
+            trackPaint.color = Color.argb(a, r, g, b)
+            rect.set(0f, 0f, w, h)
+            canvas.drawRoundRect(rect, h * 0.5f, h * 0.5f, trackPaint)
+            val pad = 3f * d
+            val thumbR = (h * 0.5f - pad).coerceAtLeast(4f)
+            val cx = pad + thumbR + (w - 2f * (pad + thumbR)) * frac
+            canvas.drawCircle(cx, h * 0.5f, thumbR, thumbPaint)
+        }
+
+        override fun onDetachedFromWindow() {
+            anim?.cancel()
+            super.onDetachedFromWindow()
+        }
+    }
+
     /** Compact 3 dp draggable timeline scrubber for One UI Card 3 Media Player. */
     private class OneUiThinScrubber(context: Context, private val dark: Boolean) : View(context) {
         private val d = context.resources.displayMetrics.density
@@ -1666,13 +2401,13 @@ class OneUiPanelView(
             strokeWidth = 3f * d
         }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (dark) Color.argb(192, 255, 255, 255) else Color.parseColor("#1A73E8")
+            color = if (dark) Color.argb(192, 255, 255, 255) else Color.parseColor("#1B76FF")
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeWidth = 3f * d
         }
         private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (dark) Color.WHITE else Color.parseColor("#1A73E8")
+            color = if (dark) Color.WHITE else Color.parseColor("#1B76FF")
         }
 
         override fun onDraw(canvas: Canvas) {

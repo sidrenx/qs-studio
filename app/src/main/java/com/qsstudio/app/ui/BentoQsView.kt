@@ -587,6 +587,10 @@ class BentoQsView(
     }
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (config.isOneUiStyle) {
+            if (isEditing) parent?.requestDisallowInterceptTouchEvent(true)
+            return super.dispatchTouchEvent(ev)
+        }
         if (!isEditing) return super.dispatchTouchEvent(ev)
         parent?.requestDisallowInterceptTouchEvent(true)
 
