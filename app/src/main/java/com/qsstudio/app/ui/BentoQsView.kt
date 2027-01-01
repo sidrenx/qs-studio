@@ -2640,11 +2640,15 @@ class BentoQsView(
         if (colSpan == 1 && rowSpan == 1) {
             val radius = dpF(effRadiusDp).coerceAtMost(minOf(wPx, hPx) / 2f)
             val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else config.tileIconSize).coerceAtMost(minOf(wPx, hPx) - dp(12))
+            val realmeGlass = if (config.isRealmeStyle) {
+                val t = config.tokens()
+                IosGlassDrawable(inactiveSurface, radius, t.cornerSmoothing, t, density)
+            } else null
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = makeRipple(inactiveSurface, radius)
-                BentoMotion.attachAxionPress(this, 0.90f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+                background = if (realmeGlass != null) makeIosRipple(realmeGlass, radius, isCircle = false) else makeRipple(inactiveSurface, radius)
+                BentoMotion.attachAxionPress(this, if (config.isRealmeStyle) 0.94f else 0.90f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 setOnClickListener {
                     if (isTouchGuarded()) return@setOnClickListener
                     BentoMotion.pulsePop(this)
@@ -2665,14 +2669,14 @@ class BentoQsView(
             val labelTv = if (effShowSingleLabel) {
                 TextView(context).apply {
                     setTextColor(primaryText)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (style != null && style.titleSizeSp > 0) style.titleSizeSp.toFloat() else 8.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (style != null && style.titleSizeSp > 0) style.titleSizeSp.toFloat() else if (config.isRealmeStyle) 10f else 8.5f)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER
-                    setPadding(dp(9), dp(2), dp(9), 0)
+                    setPadding(dp(9), dp(if (config.isRealmeStyle) 4 else 2), dp(9), 0)
                 }.also { root.addView(it, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
             } else null
-            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, null, iv, labelTv, null, iconDrawable, 0, radius, style, nativeIcon = nativeIcon))
+            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, null, iv, labelTv, null, iconDrawable, 0, radius, style, nativeIcon = nativeIcon, glassBg = realmeGlass))
             return root
         }
 
@@ -2681,13 +2685,17 @@ class BentoQsView(
             val radius = dpF(effPillRadiusDp).coerceAtMost(minOf(wPx, hPx) / 2f)
             val badgeSize = dp(if (style != null && style.badgeSizeDp > 0) style.badgeSizeDp else config.pillBadgeSize).coerceAtMost(hPx - dp(12))
             val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else config.pillIconSize).coerceAtMost(badgeSize - dp(8))
+            val realmeGlass = if (config.isRealmeStyle) {
+                val t = config.tokens()
+                IosGlassDrawable(inactiveSurface, radius, t.cornerSmoothing, t, density)
+            } else null
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                val padStart = ((hPx - badgeSize) / 2).coerceAtLeast(dp(8))
-                setPadding(padStart, 0, dp(14), 0)
-                background = makeRipple(inactiveSurface, radius)
-                BentoMotion.attachAxionPress(this, 0.95f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+                val padStart = if (config.isRealmeStyle) dp(16) else ((hPx - badgeSize) / 2).coerceAtLeast(dp(8))
+                setPadding(padStart, 0, dp(if (config.isRealmeStyle) 16 else 14), 0)
+                background = if (realmeGlass != null) makeIosRipple(realmeGlass, radius, isCircle = false) else makeRipple(inactiveSurface, radius)
+                BentoMotion.attachAxionPress(this, if (config.isRealmeStyle) 0.94f else 0.95f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 setOnClickListener {
                     if (isTouchGuarded()) return@setOnClickListener
                     BentoMotion.pulsePop(this)
@@ -2745,7 +2753,7 @@ class BentoQsView(
             texts.addView(titleTv)
             texts.addView(subTv)
             root.addView(texts, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, badge, iv, titleTv, subTv, iconDrawable, badgeSize, radius, style, nativeIcon = nativeIcon))
+            tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, badge, iv, titleTv, subTv, iconDrawable, badgeSize, radius, style, nativeIcon = nativeIcon, glassBg = realmeGlass))
             return root
         }
 
@@ -3144,17 +3152,10 @@ class BentoQsView(
         val effActiveBg = if (st != null && st.bgAlpha >= 0) QsConfig.applyAlpha(accent, st.bgAlpha) else accent
         val primaryText = if (st?.inactiveIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.inactiveIconHex, pal.primaryText) else pal.primaryText
         val effLabel = if (st?.customLabel?.isNotEmpty() == true) st.customLabel else state.label
-        val borderW = when {
-            st != null && st.borderWidthDp > 0 -> dp(st.borderWidthDp).coerceAtLeast(1)
-            config.isRealmeStyle -> dp(1).coerceAtLeast(1)
-            else -> 0
-        }
+        val borderW = if (st != null && st.borderWidthDp > 0) dp(st.borderWidthDp).coerceAtLeast(1) else 0
         val borderCol = if (borderW > 0) {
-            when {
-                st?.borderHex?.isNotEmpty() == true -> QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
-                config.isRealmeStyle -> if (state.active) Color.argb(72, 255, 255, 255) else pal.glassStroke
-                else -> if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
-            }
+            if (st?.borderHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.borderHex, Color.argb(110, 255, 255, 255))
+            else if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
         } else Color.TRANSPARENT
         val effShowSub = when (st?.showSubtitle ?: -1) {
             1 -> true
@@ -3162,15 +3163,20 @@ class BentoQsView(
             else -> config.pillShowSubtitle
         }
 
-        // Reuse a single RippleDrawable/GradientDrawable per tile (zero allocations on state change!)
-        val rootBgD = holder.rootBgDrawable ?: run {
-            val content = GradientDrawable().apply { cornerRadius = holder.cornerRadiusPx }
-            val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = holder.cornerRadiusPx }
-            holder.root.background = RippleDrawable(ColorStateList.valueOf(pal.ripple), content, mask)
-            holder.rootBgDrawable = content
-            content
+        // Reuse a single RippleDrawable/GradientDrawable per tile (or keep G2 squircle IosGlassDrawable for Realme UI)
+        val glassBgD = holder.glassBg
+        val rootBgD: GradientDrawable? = if (glassBgD != null) {
+            null
+        } else {
+            holder.rootBgDrawable ?: run {
+                val content = GradientDrawable().apply { cornerRadius = holder.cornerRadiusPx }
+                val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = holder.cornerRadiusPx }
+                holder.root.background = RippleDrawable(ColorStateList.valueOf(pal.ripple), content, mask)
+                holder.rootBgDrawable = content
+                content
+            }
         }
-        if (holder.curBorderW != borderW || holder.curBorderColor != borderCol) {
+        if (rootBgD != null && (holder.curBorderW != borderW || holder.curBorderColor != borderCol)) {
             holder.curBorderW = borderW
             holder.curBorderColor = borderCol
             if (borderW > 0 && borderCol != Color.TRANSPARENT) rootBgD.setStroke(borderW, borderCol)
@@ -3226,7 +3232,12 @@ class BentoQsView(
             holder.curBadgeColor = bC
             holder.curIconColor = iC
             holder.curTitleColor = tC
-            rootBgD.setColor(rC)
+            if (glassBgD != null) {
+                glassBgD.fillColor = rC
+                glassBgD.invalidateSelf()
+            } else {
+                rootBgD?.setColor(rC)
+            }
             if (badgeBgD != null) {
                 badgeBgD.setColor(bC)
                 if (holder.nativeIcon == null) holder.drawable.cutoutColor = bC
