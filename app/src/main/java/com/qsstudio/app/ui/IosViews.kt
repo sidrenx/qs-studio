@@ -9,21 +9,21 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import com.qsstudio.app.config.IosControlSpec
 import com.qsstudio.app.config.IosSemanticColors
-import com.qsstudio.app.config.QsConfig
 import com.qsstudio.app.config.ThemeTokens
 import com.qsstudio.app.hook.SystemUiBridge
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** G2 continuous-corner squircle path (superellipse corner blending). */
@@ -50,15 +50,12 @@ fun buildSquirclePath(
     val exp = 2f / n
     path.reset()
     if (rad >= min(w, h) / 2f - 0.25f) {
-        // True circle when square, true stadium capsule/pill when rectangular (never stretched addOval)
         path.addRoundRect(l, t, r, b, rad, rad, Path.Direction.CW)
         return
     }
     val steps = 9
-    // top edge start after top-left corner
     path.moveTo(l + rad, t)
     path.lineTo(r - rad, t)
-    // top-right corner: from (r-rad, t) to (r, t+rad)
     for (i in 1..steps) {
         val a = (i.toFloat() / steps) * (PI.toFloat() / 2f)
         val px = r - rad + rad * sin(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
@@ -66,7 +63,6 @@ fun buildSquirclePath(
         path.lineTo(px, py)
     }
     path.lineTo(r, b - rad)
-    // bottom-right corner: from (r, b-rad) to (r-rad, b)
     for (i in 1..steps) {
         val a = (i.toFloat() / steps) * (PI.toFloat() / 2f)
         val px = r - rad + rad * cos(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
@@ -74,7 +70,6 @@ fun buildSquirclePath(
         path.lineTo(px, py)
     }
     path.lineTo(l + rad, b)
-    // bottom-left corner: from (l+rad, b) to (l, b-rad)
     for (i in 1..steps) {
         val a = (i.toFloat() / steps) * (PI.toFloat() / 2f)
         val px = l + rad - rad * sin(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
@@ -82,7 +77,6 @@ fun buildSquirclePath(
         path.lineTo(px, py)
     }
     path.lineTo(l, t + rad)
-    // top-left corner: from (l, t+rad) to (l+rad, t)
     for (i in 1..steps) {
         val a = (i.toFloat() / steps) * (PI.toFloat() / 2f)
         val px = l + rad - rad * cos(a).toDouble().coerceAtLeast(0.0).toFloat().pow(exp)
@@ -90,6 +84,12 @@ fun buildSquirclePath(
         path.lineTo(px, py)
     }
     path.close()
+}
+
+private val sharedRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeJoin = Paint.Join.ROUND
+    strokeCap = Paint.Cap.ROUND
 }
 
 fun drawGlassRim(
@@ -103,13 +103,8 @@ fun drawGlassRim(
     density: Float
 ) {
     if (tokens.rimStrokeDp <= 0f || tokens.rimTopAlpha <= 0) return
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeJoin = Paint.Join.ROUND
-        strokeCap = Paint.Cap.ROUND
-        strokeWidth = tokens.rimStrokeDp * density
-    }
-    paint.shader = LinearGradient(
+    sharedRimPaint.strokeWidth = tokens.rimStrokeDp * density
+    sharedRimPaint.shader = LinearGradient(
         left, top, right, bottom,
         intArrayOf(
             Color.argb(tokens.rimTopAlpha, 255, 255, 255),
@@ -119,12 +114,25 @@ fun drawGlassRim(
         floatArrayOf(0f, 0.5f, 1f),
         Shader.TileMode.CLAMP
     )
-    canvas.drawPath(path, paint)
+    canvas.drawPath(path, sharedRimPaint)
+    sharedRimPaint.shader = null
 }
 
 /**
- * Liquid Glass tile surface: G2 squircle fill + 1dp specular inner rim gradient.
- * Used as the content Drawable of a RippleDrawable so press ripples keep working.
+ * Applies soft ambient Liquid Glass shadow to an iOS tile or card.
+ */
+fun applyIosShadow(view: View, elevationDp: Float, alpha: Int = 46) {
+    val d = view.resources.displayMetrics.density
+    view.elevation = elevationDp * d
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val c = Color.argb(alpha.coerceIn(0, 255), 0, 0, 0)
+        view.outlineAmbientShadowColor = c
+        view.outlineSpotShadowColor = c
+    }
+}
+
+/**
+ * Zero-allocation Liquid Glass tile surface: G2 squircle fill + cached 1dp specular inner rim.
  */
 class IosGlassDrawable(
     var fillColor: Int,
@@ -134,22 +142,55 @@ class IosGlassDrawable(
     private val density: Float
 ) : Drawable() {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
     private val path = Path()
+    private var lastL = Float.NaN
+    private var lastT = Float.NaN
+    private var lastR = Float.NaN
+    private var lastB = Float.NaN
+    private var lastRad = Float.NaN
 
     override fun draw(canvas: Canvas) {
         val b = bounds
         val w = b.width().toFloat()
         val h = b.height().toFloat()
         if (w <= 0f || h <= 0f) return
-        val inset = if (tokens.rimStrokeDp > 0f && tokens.rimTopAlpha > 0) (tokens.rimStrokeDp * density) * 0.5f else 0f
+        val hasRim = tokens.rimStrokeDp > 0f && tokens.rimTopAlpha > 0
+        val inset = if (hasRim) (tokens.rimStrokeDp * density) * 0.5f else 0f
         val l = b.left + inset
         val t = b.top + inset
         val r = b.right - inset
         val bot = b.bottom - inset
-        buildSquirclePath(path, l, t, r, bot, (radiusPx - inset).coerceAtLeast(0f), smoothing)
+        val effRad = (radiusPx - inset).coerceAtLeast(0f)
+
+        if (l != lastL || t != lastT || r != lastR || bot != lastB || effRad != lastRad) {
+            lastL = l; lastT = t; lastR = r; lastB = bot; lastRad = effRad
+            buildSquirclePath(path, l, t, r, bot, effRad, smoothing)
+            if (hasRim) {
+                rimPaint.strokeWidth = tokens.rimStrokeDp * density
+                rimPaint.shader = LinearGradient(
+                    l, t, r, bot,
+                    intArrayOf(
+                        Color.argb(tokens.rimTopAlpha, 255, 255, 255),
+                        Color.argb(tokens.rimMidAlpha, 255, 255, 255),
+                        Color.argb(tokens.rimBottomAlpha, 255, 255, 255)
+                    ),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            } else {
+                rimPaint.shader = null
+            }
+        }
         fillPaint.color = fillColor
         canvas.drawPath(path, fillPaint)
-        drawGlassRim(canvas, path, l, t, r, bot, tokens, density)
+        if (hasRim) {
+            canvas.drawPath(path, rimPaint)
+        }
     }
 
     override fun setAlpha(alpha: Int) {
@@ -166,7 +207,12 @@ class IosGlassDrawable(
     override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
 }
 
-/** iOS connectivity 2x2 cluster: Airplane, AirDrop, Wi-Fi + micro cluster (BT/Cell/Hotspot/Timer). */
+/**
+ * iOS 18–26 Connectivity 2x2 module (160x160 dp, G2 Squircle r=36 dp, 14 dp padding):
+ * - Top-left, Top-right, Bottom-left: 58x58 dp circles (Airplane, AirDrop/QuickShare, Wi-Fi) -> tap toggles directly
+ * - Bottom-right: 2x2 cluster of 26x26 dp mini-circles (6 dp gap: BT, Cell, Hotspot, VPN/DataSaver) -> tap opens Expanded Connectivity card!
+ * - Holding anywhere for 220 ms triggers medium haptic + shared-bounds Context Morph overlay.
+ */
 class IosConnectivityView(
     context: Context,
     private val bridge: SystemUiBridge,
@@ -187,6 +233,7 @@ class IosConnectivityView(
     }
     private val cardPath = Path()
     private val path = Path()
+    private val miniClusterRect = RectF()
     private val iconDrawables = HashMap<BentoIcon, BentoIconDrawable>()
     private val handler = Handler(Looper.getMainLooper())
     private val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
@@ -199,22 +246,26 @@ class IosConnectivityView(
         Cell("bt", BentoIcon.BLUETOOTH, true, RectF()),
         Cell("cell", BentoIcon.CELL, true, RectF()),
         Cell("hotspot", BentoIcon.HOTSPOT, true, RectF()),
-        Cell("alarm", BentoIcon.ALARM, true, RectF())
+        Cell("saver", BentoIcon.DATA_SAVER, true, RectF())
     )
 
     private var pressedCell = -1
+    private var pressedMiniCluster = false
     private var downX = 0f
     private var downY = 0f
     private var longFired = false
     private val longRunnable = Runnable {
         longFired = true
         if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
+        animate().cancel()
+        animate().scaleX(1.06f).scaleY(1.06f).setDuration(120L).start()
         onExpand()
     }
 
     init {
         isClickable = true
         isFocusable = true
+        applyIosShadow(this, IosControlSpec.SHADOW_IDLE_ELEV_DP)
     }
 
     fun refresh() {
@@ -225,7 +276,7 @@ class IosConnectivityView(
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        // Design space is 160x160; scale uniformly in px and center so circles stay perfectly round
+        // Exact 160x160 design space: 14 pad + 58 + 16 gap + 58 + 14 pad = 160
         val scale = min(w, h) / 160f
         val ox = (w - 160f * scale) * 0.5f
         val oy = (h - 160f * scale) * 0.5f
@@ -240,11 +291,17 @@ class IosConnectivityView(
         setCell(0, 14f, 14f, 58f)
         setCell(1, 88f, 14f, 58f)
         setCell(2, 14f, 88f, 58f)
-        // Micro cluster inside bottom-right 58x58 block (26x26 circles + 6 gap)
+        // Bottom-right 58x58 block: 26 + 6 + 26 = 58
         setCell(3, 88f, 88f, 26f)
         setCell(4, 120f, 88f, 26f)
         setCell(5, 88f, 120f, 26f)
         setCell(6, 120f, 120f, 26f)
+        miniClusterRect.set(
+            ox + 84f * scale,
+            oy + 84f * scale,
+            ox + 150f * scale,
+            oy + 150f * scale
+        )
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -253,9 +310,11 @@ class IosConnectivityView(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        // Draw rounded Liquid Glass card container behind the 2x2 cluster
+        val scale = min(w, h) / 160f
         val inset = if (tokens.rimStrokeDp > 0f && tokens.rimTopAlpha > 0) (tokens.rimStrokeDp * density) * 0.5f else 0f
-        val cardRadius = (dpF(28f) - inset).coerceAtLeast(0f).coerceAtMost(min(w, h) * 0.5f)
+        val cardRadius = (IosControlSpec.RADIUS_MODULE_DP * scale - inset)
+            .coerceAtLeast(0f)
+            .coerceAtMost(min(w, h) * 0.5f)
         buildSquirclePath(cardPath, inset, inset, w - inset, h - inset, cardRadius, tokens.cornerSmoothing)
         fillPaint.color = IosSemanticColors.inactiveTileFill(isDark, tinted)
         canvas.drawPath(cardPath, fillPaint)
@@ -278,7 +337,7 @@ class IosConnectivityView(
 
             val icon = iconDrawables.getOrPut(c.icon) { BentoIconDrawable(c.icon, iconColor, density = density) }
             icon.iconTint = iconColor
-            val iconSize = c.rect.width() * if (c.small) 0.50f else 0.46f
+            val iconSize = c.rect.width() * if (c.small) 0.54f else 0.48f
             val cx = c.rect.centerX()
             val cy = c.rect.centerY()
             icon.setBounds(
@@ -289,9 +348,9 @@ class IosConnectivityView(
         }
     }
 
-    private fun hitCell(x: Float, y: Float): Int {
+    private fun hitLargeCell(x: Float, y: Float): Int {
         layoutCells()
-        for (i in cells.indices.reversed()) {
+        for (i in 0..2) {
             if (cells[i].rect.contains(x, y)) return i
         }
         return -1
@@ -303,16 +362,18 @@ class IosConnectivityView(
                 downX = event.x
                 downY = event.y
                 longFired = false
-                pressedCell = hitCell(event.x, event.y)
+                pressedCell = hitLargeCell(event.x, event.y)
+                pressedMiniCluster = pressedCell < 0 && miniClusterRect.contains(event.x, event.y)
                 handler.removeCallbacks(longRunnable)
-                handler.postDelayed(longRunnable, 420L)
+                handler.postDelayed(longRunnable, IosControlSpec.LONG_PRESS_MORPH_MS)
                 animate().cancel()
-                animate().scaleX(1.02f).scaleY(1.02f).setDuration(110L).start()
+                animate().scaleX(1.035f).scaleY(1.035f).setDuration(120L).start()
+                applyIosShadow(this, IosControlSpec.SHADOW_PRESSED_ELEV_DP, 80)
                 if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (kotlin.math.hypot((event.x - downX).toDouble(), (event.y - downY).toDouble()) > slop * 1.4) {
+                if (hypot((event.x - downX).toDouble(), (event.y - downY).toDouble()) > slop * 1.35) {
                     handler.removeCallbacks(longRunnable)
                 }
                 return true
@@ -320,27 +381,33 @@ class IosConnectivityView(
             MotionEvent.ACTION_UP -> {
                 handler.removeCallbacks(longRunnable)
                 animate().cancel()
-                animate().scaleX(1f).scaleY(1f).setDuration(180L).start()
+                animate().scaleX(1f).scaleY(1f).setDuration(220L).start()
+                applyIosShadow(this, IosControlSpec.SHADOW_IDLE_ELEV_DP)
                 if (!longFired) {
                     val idx = pressedCell
                     if (idx >= 0) {
                         val spec = cells[idx].spec
                         runCatching { bridge.toggleTileDirect(spec) }
-                        if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
+                        if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
                         postDelayed({ invalidate() }, 160L)
                         postDelayed({ invalidate() }, 520L)
-                    } else {
+                    } else if (pressedMiniCluster || hitLargeCell(event.x, event.y) < 0) {
+                        // Real iOS: tapping the bottom-right 2x2 cluster or card background expands Connectivity
+                        if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
                         onExpand()
                     }
                 }
                 pressedCell = -1
+                pressedMiniCluster = false
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(longRunnable)
                 animate().cancel()
-                animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
+                animate().scaleX(1f).scaleY(1f).setDuration(160L).start()
+                applyIosShadow(this, IosControlSpec.SHADOW_IDLE_ELEV_DP)
                 pressedCell = -1
+                pressedMiniCluster = false
                 return true
             }
         }
@@ -353,7 +420,7 @@ class IosConnectivityView(
     }
 }
 
-/** Dashed 72dp 1dp white 20% edit-mode placeholder circle. */
+/** Dashed 72dp 1dp white 20% edit-mode placeholder circle (dash pattern 4dp, 4dp). */
 class DashedCircleView(context: Context) : View(context) {
     private val density = context.resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -368,13 +435,11 @@ class DashedCircleView(context: Context) : View(context) {
         val inset = paint.strokeWidth
         val d = minOf(width, height).toFloat() - inset * 2
         if (d <= 0f) return
-        val cx = width / 2f
-        val cy = height / 2f
-        canvas.drawCircle(cx, cy, d / 2f, paint)
+        canvas.drawCircle(width / 2f, height / 2f, d / 2f, paint)
     }
 }
 
-/** Curved white resize arc at bottom-right of selected tile (3.5dp, 18dp radius, 85% white). */
+/** Curved white resize arc hugging the bottom-right corner (3.5dp stroke, 18dp radius, 85% white). */
 class IosResizeArcView(context: Context) : View(context) {
     private val density = context.resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -388,13 +453,14 @@ class IosResizeArcView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val r = 18f * density
-        val pad = paint.strokeWidth / 2f
+        val pad = paint.strokeWidth * 0.5f + 2f * density
         rect.set(width - r * 2f - pad, height - r * 2f - pad, width - pad, height - pad)
-        canvas.drawArc(rect, 180f, 90f, false, paint)
+        // Android Canvas 0 deg = 3 o'clock, +90 deg sweep = 6 o'clock (exact bottom-right curve)
+        canvas.drawArc(rect, 0f, 90f, false, paint)
     }
 }
 
-/** Circular 36dp glass icon button used by iOS edit mode (+ / Power). */
+/** Circular 36dp Liquid Glass icon button used by iOS header (+ / Power). */
 class IosCircleGlyphView(
     context: Context,
     private val glyph: Int, // 0 = plus, 1 = power
@@ -402,36 +468,39 @@ class IosCircleGlyphView(
 ) : View(context) {
     private val density = context.resources.displayMetrics.density
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = IosSemanticColors.inactiveTileFill(false, false)
+        color = Color.argb(38, 255, 255, 255) // #FFFFFF 15%
     }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 2f * density
+        strokeWidth = 1.9f * density
         strokeCap = Paint.Cap.ROUND
     }
     private val circlePath = Path()
+    private val arcRect = RectF()
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        fillPaint.color = Color.argb(44, 28, 28, 30)
+        val inset = (tokens.rimStrokeDp * density) * 0.5f
         circlePath.reset()
-        circlePath.addOval(RectF(0f, 0f, w, h), Path.Direction.CW)
+        circlePath.addOval(RectF(inset, inset, w - inset, h - inset), Path.Direction.CW)
         canvas.drawPath(circlePath, fillPaint)
-        drawGlassRim(canvas, circlePath, 0f, 0f, w, h, tokens, density)
-        val cx = w / 2f
-        val cy = h / 2f
-        val r = min(w, h) * 0.19f
+        drawGlassRim(canvas, circlePath, inset, inset, w - inset, h - inset, tokens, density)
+
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val r = min(w, h) * 0.24f // ~18dp glyph inside 36dp circle
         strokePaint.color = Color.WHITE
         if (glyph == 0) {
             canvas.drawLine(cx - r, cy, cx + r, cy, strokePaint)
             canvas.drawLine(cx, cy - r, cx, cy + r, strokePaint)
         } else {
-            val rect = RectF(cx - r, cy - r, cx + r, cy + r)
-            canvas.drawArc(rect, -60f, 300f, false, strokePaint)
-            canvas.drawLine(cx, cy - r * 1.35f, cx, cy - r * 0.15f, strokePaint)
+            val pr = r * 0.88f
+            arcRect.set(cx - pr, cy - pr + pr * 0.1f, cx + pr, cy + pr + pr * 0.1f)
+            canvas.drawArc(arcRect, -55f, 290f, false, strokePaint)
+            canvas.drawLine(cx, cy - pr * 1.15f, cx, cy - pr * 0.05f, strokePaint)
         }
     }
 }

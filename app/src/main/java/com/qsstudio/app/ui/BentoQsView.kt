@@ -1392,7 +1392,12 @@ class BentoQsView(
 
     private fun computeHorizontalPads(isLand: Boolean, isSplitLand: Boolean): Pair<Int, Int> {
         val (insetL, insetR) = horizontalInsets()
-        val padH = dp(if (isLand) config.outerPaddingH.coerceAtMost(12) else config.outerPaddingH)
+        val padH = if (config.isIosStyle && !isLand) {
+            val s = com.qsstudio.app.config.IosControlSpec.scaleForWidth(resources.displayMetrics.widthPixels / density)
+            (com.qsstudio.app.config.IosControlSpec.OUTER_MARGIN_DP * density * s).roundToInt()
+        } else {
+            dp(if (isLand) config.outerPaddingH.coerceAtMost(12) else config.outerPaddingH)
+        }
         val padL = if (isSplitLand) dp(14) else padH + insetL
         val padR = if (isSplitLand) dp(32) else padH + insetR
         return padL to padR
@@ -1629,45 +1634,63 @@ class BentoQsView(
             editInspectorBar.visibility = View.GONE
             editAddTray.visibility = View.GONE
             headerSlot.visibility = View.VISIBLE
-            val headerBotPad = dp(if (isLand) 6 else config.headerBottomGap.coerceAtMost(8))
+            val headerBotPad = dp(if (config.isIosStyle) 12 else config.headerBottomGap.coerceAtMost(8))
             headerSlot.setPadding(padL, 0, padR, headerBotPad)
             val header = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            val dateTv = TextView(context).apply {
-                text = if (config.showHeaderDate || isLand) formatToday() else ""
-                setTextColor(primaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isLand) 14f else config.headerDateSize.toFloat())
-            }
-            dateTextView = dateTv
-            header.addView(dateTv, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-
-            val btnSize = dp(if (isLand) config.headerBtnSize.coerceAtMost(34) else config.headerBtnSize)
-            val btnRadius = dpF(config.headerBtnRadius)
-            val btnGap = dp(8)
-            headerEstH = btnSize + headerBotPad + contentTopPad
-
-            header.addView(
-                makeHeaderButton(BentoIcon.EDIT, btnSize, btnRadius, inactiveSurface, primaryText) {
-                    if (!isTouchGuarded()) enterEditMode(editShort = false)
-                },
-                LinearLayout.LayoutParams(btnSize, btnSize).apply { marginEnd = btnGap }
-            )
-            header.addView(
-                makeHeaderButton(BentoIcon.SETTINGS, btnSize, btnRadius, inactiveSurface, primaryText) {
-                    if (!isTouchGuarded()) bridge.openSettings()
-                }.apply {
+            if (config.isIosStyle) {
+                val iosScale = com.qsstudio.app.config.IosControlSpec.scaleForWidth(resources.displayMetrics.widthPixels / density)
+                val btnSize = (com.qsstudio.app.config.IosControlSpec.HEADER_BTN_SIZE_DP * density * iosScale).roundToInt()
+                headerEstH = btnSize + headerBotPad + contentTopPad
+                val addBtn = IosCircleGlyphView(context, 0, config.tokens()).apply {
+                    BentoMotion.attachIosPress(this, 1.06f, { config.sliderHaptics }, BentoMotion.IosHapticKind.light)
+                    setOnClickListener { if (!isTouchGuarded()) enterEditMode(editShort = false) }
+                }
+                val powerBtn = IosCircleGlyphView(context, 1, config.tokens()).apply {
+                    BentoMotion.attachIosPress(this, 1.06f, { config.sliderHaptics }, BentoMotion.IosHapticKind.light)
+                    setOnClickListener { if (!isTouchGuarded()) bridge.openPowerMenu() }
                     setOnLongClickListener { bridge.openCustomizerApp(); true }
-                },
-                LinearLayout.LayoutParams(btnSize, btnSize).apply { marginEnd = btnGap }
-            )
-            header.addView(
-                makeHeaderButton(BentoIcon.MORE, btnSize, btnRadius, inactiveSurface, primaryText) { v ->
-                    if (!isTouchGuarded()) showMoreMenu(v)
-                },
-                LinearLayout.LayoutParams(btnSize, btnSize)
-            )
+                }
+                header.addView(addBtn, LinearLayout.LayoutParams(btnSize, btnSize))
+                header.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+                header.addView(powerBtn, LinearLayout.LayoutParams(btnSize, btnSize))
+            } else {
+                val dateTv = TextView(context).apply {
+                    text = if (config.showHeaderDate || isLand) formatToday() else ""
+                    setTextColor(primaryText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isLand) 14f else config.headerDateSize.toFloat())
+                }
+                dateTextView = dateTv
+                header.addView(dateTv, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+
+                val btnSize = dp(if (isLand) config.headerBtnSize.coerceAtMost(34) else config.headerBtnSize)
+                val btnRadius = dpF(config.headerBtnRadius)
+                val btnGap = dp(8)
+                headerEstH = btnSize + headerBotPad + contentTopPad
+
+                header.addView(
+                    makeHeaderButton(BentoIcon.EDIT, btnSize, btnRadius, inactiveSurface, primaryText) {
+                        if (!isTouchGuarded()) enterEditMode(editShort = false)
+                    },
+                    LinearLayout.LayoutParams(btnSize, btnSize).apply { marginEnd = btnGap }
+                )
+                header.addView(
+                    makeHeaderButton(BentoIcon.SETTINGS, btnSize, btnRadius, inactiveSurface, primaryText) {
+                        if (!isTouchGuarded()) bridge.openSettings()
+                    }.apply {
+                        setOnLongClickListener { bridge.openCustomizerApp(); true }
+                    },
+                    LinearLayout.LayoutParams(btnSize, btnSize).apply { marginEnd = btnGap }
+                )
+                header.addView(
+                    makeHeaderButton(BentoIcon.MORE, btnSize, btnRadius, inactiveSurface, primaryText) { v ->
+                        if (!isTouchGuarded()) showMoreMenu(v)
+                    },
+                    LinearLayout.LayoutParams(btnSize, btnSize)
+                )
+            }
             headerSlot.addView(
                 header,
                 LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
@@ -1744,6 +1767,7 @@ class BentoQsView(
 
                 when {
                     item.isConnectivity && config.isIosStyle -> {
+                        var cvAnchor: View? = null
                         val cv = IosConnectivityView(
                             context = context,
                             bridge = bridge,
@@ -1751,8 +1775,9 @@ class BentoQsView(
                             tinted = config.isGlassTinted,
                             tokens = config.tokens(),
                             hapticsEnabled = { config.sliderHaptics },
-                            onExpand = { showIosConnectivityOverlay() }
+                            onExpand = { showIosConnectivityOverlay(cvAnchor) }
                         )
+                        cvAnchor = cv
                         connectivityViews.add(cv)
                         view = cv
                         lp = LayoutParams(boxW, boxH).apply { leftMargin = left; topMargin = top }
@@ -1784,7 +1809,7 @@ class BentoQsView(
                                 cardPaddingPx = dp(config.mediaPadding)
                                 accentColor = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
                                 activeIconColor = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
-                                mediaStyle = config.mediaStyle
+                                mediaStyle = if (config.isIosStyle) 6 else config.mediaStyle
                                 artDimPercent = config.mediaArtDim
                                 showSeekBar = config.mediaShowSeekBar
                                 trimLetterbox = config.mediaTrimLetterbox
@@ -1857,7 +1882,7 @@ class BentoQsView(
                             iosIsVolume = isVol
                             if (iosStyle) {
                                 iconSizePx = dpF(24)
-                                onIosLongPress = { if (!isTouchGuarded()) showIosSliderExpanded(isVol) }
+                                onIosLongPress = { if (!isTouchGuarded()) showIosSliderExpanded(isVol, this) }
                             }
                             if (wBorder != null) foreground = wBorder
                             progress = if (isVol) bridge.getVolumeProgress() else bridge.getBrightnessProgress()
@@ -2526,23 +2551,45 @@ class BentoQsView(
             0 -> false
             else -> config.pillShowSubtitle
         }
+        val isWhiteActiveFill = QsConfig.isLightColor(semantic.fill)
         val targetRoot = if (holder.badge != null) {
-            if (active) QsConfig.applyAlpha(semantic.fill, 78) else inactiveFill
+            when {
+                !active -> inactiveFill
+                isWhiteActiveFill -> IosSemanticColors.activePillWhite()
+                else -> semantic.fill
+            }
         } else {
             if (active) semantic.fill else inactiveFill
         }
         val targetBadge = if (holder.badge != null) {
-            if (active) semantic.fill else inactiveBadge
+            when {
+                !active -> inactiveBadge
+                isWhiteActiveFill -> semantic.icon
+                else -> Color.argb(56, 255, 255, 255)
+            }
         } else targetRoot
-        val targetIcon = if (active) semantic.icon else inactiveIcon
-        val targetTitle = primaryText
+        val targetIcon = if (holder.badge != null) {
+            when {
+                !active -> inactiveIcon
+                isWhiteActiveFill -> Color.WHITE
+                else -> semantic.icon
+            }
+        } else {
+            if (active) semantic.icon else inactiveIcon
+        }
+        val targetTitle = if (holder.badge != null && active) {
+            if (isWhiteActiveFill) IosSemanticColors.darkInk() else Color.WHITE
+        } else primaryText
+        val targetSubColor = if (holder.badge != null && active) {
+            if (isWhiteActiveFill) Color.argb(166, 28, 28, 30) else Color.argb(200, 255, 255, 255)
+        } else Color.argb(166, Color.red(secondaryText), Color.green(secondaryText), Color.blue(secondaryText))
         val targetAlpha = if (state.available) 1f else 0.45f
         if (holder.root.alpha != targetAlpha) {
             if (animate && holder.animInitialized) holder.root.animate().alpha(targetAlpha).setDuration(180L).start()
             else holder.root.alpha = targetAlpha
         }
         holder.titleView?.text = effLabel
-        holder.subtitleView?.setTextColor(Color.argb(166, Color.red(secondaryText), Color.green(secondaryText), Color.blue(secondaryText)))
+        holder.subtitleView?.setTextColor(targetSubColor)
         if (effShowSub && state.subtitle.isNotBlank() && (holder.rowSpan == 1 || holder.colSpan >= 2)) {
             holder.subtitleView?.text = state.subtitle
             holder.subtitleView?.visibility = View.VISIBLE
@@ -3378,12 +3425,35 @@ class BentoQsView(
     private fun formatToday(): String =
         SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date())
 
-    private fun dismissIosOverlay() { runCatching { SystemUiDialogs.dismissActive() } }
-    private fun showIosConnectivityOverlay() {
-        for (name in listOf("openInternetDialog", "showInternetDialog", "openWifiDialog")) {
-            val m = runCatching { bridge.javaClass.getMethod(name) }.getOrNull() ?: continue
-            if (runCatching { m.invoke(bridge); true }.getOrDefault(false)) return
-        }
+    private fun dismissIosOverlay() {
+        runCatching { SystemUiDialogs.dismissActive() }
+        runCatching { IosExpandedOverlay.dismissActive() }
     }
-    private fun showIosSliderExpanded(isVolume: Boolean) { runCatching { SystemUiDialogs.dismissActive() } }
-}
+
+    private fun showIosConnectivityOverlay(anchor: View? = null) {
+        IosExpandedOverlay.showConnectivity(
+            context = context,
+            bridge = bridge,
+            anchorView = anchor,
+            hapticsEnabled = config.sliderHaptics,
+            onChanged = {
+                connectivityViews.forEach { it.refresh() }
+                refreshAllStates()
+            }
+        )
+    }
+
+    private fun showIosSliderExpanded(isVolume: Boolean, anchor: View? = null) {
+        IosExpandedOverlay.showSlider(
+            context = context,
+            bridge = bridge,
+            isVolume = isVolume,
+            anchorView = anchor,
+            hapticsEnabled = config.sliderHaptics,
+            onChanged = {
+                refreshSliders()
+                refreshControls()
+                refreshAllStates()
+            }
+        )
+    } }
