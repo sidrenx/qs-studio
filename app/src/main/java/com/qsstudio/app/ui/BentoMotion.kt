@@ -60,10 +60,11 @@ object BentoMotion {
         view: View,
         pressScale: Float = 1.05f,
         hapticsEnabled: () -> Boolean = { true },
-        onDownHaptic: IosHapticKind = IosHapticKind.light
+        onDownHaptic: IosHapticKind? = IosHapticKind.light,
+        onPressStateChanged: ((Boolean) -> Unit)? = null
     ) {
-        val downInterp = PathInterpolator(0.18f, 0.92f, 0.24f, 1f)
-        val releaseInterp = OvershootInterpolator(2.4f)
+        val downInterp = PathInterpolator(0.20f, 0.90f, 0.25f, 1f)
+        val releaseInterp = OvershootInterpolator(2.1f)
         view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -71,43 +72,58 @@ object BentoMotion {
                     v.animate()
                         .scaleX(pressScale)
                         .scaleY(pressScale)
-                        .setDuration(145L)
+                        .setDuration(135L)
                         .setInterpolator(downInterp)
                         .start()
-                    if (hapticsEnabled()) performIosHaptic(v, onDownHaptic)
+                    onPressStateChanged?.invoke(true)
+                    if (onDownHaptic != null && hapticsEnabled()) performIosHaptic(v, onDownHaptic)
                 }
                 MotionEvent.ACTION_UP -> {
                     v.animate().cancel()
                     v.animate()
                         .scaleX(1f)
                         .scaleY(1f)
-                        .setDuration(300L)
+                        .setDuration(290L)
                         .setInterpolator(releaseInterp)
                         .start()
+                    onPressStateChanged?.invoke(false)
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     v.animate().cancel()
                     v.animate()
                         .scaleX(1f)
                         .scaleY(1f)
-                        .setDuration(220L)
+                        .setDuration(200L)
                         .setInterpolator(downInterp)
                         .start()
+                    onPressStateChanged?.invoke(false)
                 }
             }
             false
         }
     }
 
-    /** iOS haptics: light, medium, rigid, selection. */
+    /** Crisp iOS Taptic-Engine haptic vocabulary mapped to Android 12–17 linear motor constants. */
     fun performIosHaptic(view: View, kind: IosHapticKind) {
         val flag = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or
             HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
         val constant = when (kind) {
-            IosHapticKind.light -> HapticFeedbackConstants.KEYBOARD_TAP
-            IosHapticKind.medium -> HapticFeedbackConstants.CONTEXT_CLICK
-            IosHapticKind.rigid -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE else HapticFeedbackConstants.LONG_PRESS
-            IosHapticKind.selection -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK
+            IosHapticKind.light -> if (Build.VERSION.SDK_INT >= 30) {
+                HapticFeedbackConstants.CONFIRM
+            } else {
+                HapticFeedbackConstants.CONTEXT_CLICK
+            }
+            IosHapticKind.medium -> HapticFeedbackConstants.LONG_PRESS
+            IosHapticKind.rigid -> if (Build.VERSION.SDK_INT >= 30) {
+                HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+            } else {
+                HapticFeedbackConstants.CONTEXT_CLICK
+            }
+            IosHapticKind.selection -> if (Build.VERSION.SDK_INT >= 34) {
+                HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+            } else {
+                HapticFeedbackConstants.CLOCK_TICK
+            }
         }
         val ok = runCatching { view.performHapticFeedback(constant, flag) }.getOrDefault(false)
         if (!ok) {
@@ -115,7 +131,7 @@ object BentoMotion {
                 IosHapticKind.light -> HapticKind.TICK
                 IosHapticKind.medium -> HapticKind.LONG_PRESS
                 IosHapticKind.rigid -> HapticKind.TOGGLE_ON
-                IosHapticKind.selection -> HapticKind.TAP
+                IosHapticKind.selection -> HapticKind.TICK
             }
             vibrateEffect(view.context, mapped)
         }

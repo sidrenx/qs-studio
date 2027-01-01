@@ -175,27 +175,53 @@ object IosSemanticColors {
 
     fun inactiveTileFill(isDark: Boolean, tinted: Boolean): Int =
         if (tinted) {
-            if (isDark) Color.argb(148, 44, 44, 46)       // #2C2C2E 58%
-            else Color.argb(173, 242, 242, 247)           // #F2F2F7 68%
+            if (isDark) Color.argb(158, 38, 38, 42)   // Deep frosted charcoal 62%
+            else Color.argb(198, 246, 246, 250)       // Crisp frosted white 78%
         } else {
-            if (isDark) Color.argb(36, 255, 255, 255)     // #FFFFFF 14% (dark wallpaper glass)
-            else Color.argb(56, 28, 28, 30)               // #1C1C1E 22% (light wallpaper glass)
+            if (isDark) Color.argb(44, 255, 255, 255) // Clear dark glass 17%
+            else Color.argb(148, 255, 255, 255)       // Clear airy light glass 58%
+        }
+
+    fun sliderTrackFill(isDark: Boolean, tinted: Boolean): Int =
+        if (tinted) {
+            if (isDark) Color.argb(152, 34, 34, 38)
+            else Color.argb(176, 224, 226, 232)
+        } else {
+            if (isDark) Color.argb(46, 255, 255, 255)
+            else Color.argb(115, 235, 238, 244)
+        }
+
+    fun sliderActiveFill(isDark: Boolean): Int =
+        if (isDark) Color.argb(242, 255, 255, 255) else Color.argb(248, 255, 255, 255)
+
+    fun panelScrimColor(isDark: Boolean): Int =
+        if (isDark) Color.BLACK else Color.parseColor("#EEF2F7")
+
+    fun panelScrimAlpha(isDark: Boolean, tinted: Boolean): Int =
+        if (isDark) {
+            if (tinted) 118 else 68
+        } else {
+            if (tinted) 108 else 54
         }
 
     fun expandedCardFill(isDark: Boolean): Int =
-        if (isDark) Color.argb(52, 44, 44, 48) else Color.argb(196, 242, 242, 247)
+        if (isDark) Color.argb(156, 36, 36, 40) else Color.argb(214, 245, 246, 250)
 
-    fun hairlineDivider(): Int = Color.argb(26, 255, 255, 255) // #FFFFFF 10%
+    fun hairlineDivider(): Int = Color.argb(30, 255, 255, 255)
 
     fun activePillWhite(): Int = WHITE92
 
     fun darkInk(): Int = IOS_BLACK
 
     fun inactiveIcon(isDark: Boolean): Int =
-        if (isDark) Color.argb(235, 255, 255, 255) else Color.argb(235, 28, 28, 30)
+        if (isDark) Color.argb(242, 255, 255, 255) else Color.argb(232, 24, 24, 28)
 
     fun inactiveBadge(isDark: Boolean, tinted: Boolean): Int =
-        if (isDark) Color.argb(46, 255, 255, 255) else Color.argb(34, 28, 28, 30)
+        if (isDark) {
+            if (tinted) Color.argb(54, 255, 255, 255) else Color.argb(48, 255, 255, 255)
+        } else {
+            if (tinted) Color.argb(28, 28, 28, 30) else Color.argb(36, 28, 28, 30)
+        }
 
     fun secondaryTextAlpha(): Int = 166 // 65%
 }

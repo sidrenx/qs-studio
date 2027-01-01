@@ -551,14 +551,14 @@ data class QsConfig(
                 qsLayoutJson = layoutJson(
                     BentoItem(BentoItem.ID_CONNECTIVITY, 2, 2),
                     BentoItem(BentoItem.ID_MEDIA, 2, 2),
-                    BentoItem("dnd", 2, 1),
-                    BentoItem("cast", 1, 1),
                     BentoItem("rotation", 1, 1),
+                    BentoItem("cast", 1, 1),
                     BentoItem(BentoItem.ID_BRIGHTNESS, 1, 2),
                     BentoItem(BentoItem.ID_VOLUME, 1, 2),
+                    BentoItem("dnd", 2, 1),
                     BentoItem("flashlight", 1, 1), BentoItem("dark", 1, 1),
-                    BentoItem("battery", 1, 1), BentoItem("night", 1, 1),
-                    BentoItem("alarm", 1, 1), BentoItem("screenrecord", 1, 1),
+                    BentoItem("battery", 1, 1), BentoItem("alarm", 1, 1),
+                    BentoItem("screenrecord", 1, 1), BentoItem("night", 1, 1),
                     BentoItem("cameratoggle", 1, 1), BentoItem("controls", 1, 1)
                 ),
                 qqsLayoutJson = layoutJson(
@@ -610,31 +610,31 @@ data class QsPalette(
             val blurOn = QsConfig.isWindowBlurEnabled(context)
 
             if (config.isIosStyle) {
-                val tokens = config.tokens()
                 val tinted = config.isGlassTinted
                 val primary = if (dark) Color.WHITE else Color.parseColor("#1C1C1E")
-                val secondary = if (dark) Color.argb(166, 255, 255, 255) else Color.argb(166, 28, 28, 30)
+                val secondary = if (dark) Color.argb(172, 255, 255, 255) else Color.argb(166, 28, 28, 30)
                 val tileFill = IosSemanticColors.inactiveTileFill(dark, tinted)
-                val panelAlphaV = if (tinted) tokens.dimAlphaTinted else tokens.dimAlphaClear
-                val dialogBg = if (dark) Color.argb(225, 28, 28, 30) else Color.argb(235, 242, 242, 247)
+                val panelBase = IosSemanticColors.panelScrimColor(dark)
+                val panelAlphaV = IosSemanticColors.panelScrimAlpha(dark, tinted)
+                val dialogBg = if (dark) Color.argb(228, 28, 28, 30) else Color.argb(238, 244, 245, 249)
                 return QsPalette(
                     isDark = dark,
-                    panelBase = Color.BLACK,
+                    panelBase = panelBase,
                     panelAlpha = panelAlphaV,
                     accent = Color.parseColor("#007AFF"),
                     activeIcon = Color.WHITE,
                     inactiveSurface = tileFill,
                     mediaSurface = tileFill,
-                    sliderTrack = Color.argb(41, 255, 255, 255),
+                    sliderTrack = IosSemanticColors.sliderTrackFill(dark, tinted),
                     primaryText = primary,
                     secondaryText = secondary,
                     inactiveBadge = IosSemanticColors.inactiveBadge(dark, tinted),
-                    ripple = Color.argb(64, 255, 255, 255),
+                    ripple = Color.TRANSPARENT,
                     cutoutInactive = if (dark) Color.argb(56, 255, 255, 255) else Color.argb(36, 28, 28, 30),
-                    glassStroke = Color.argb(60, 255, 255, 255),
+                    glassStroke = if (dark) Color.argb(66, 255, 255, 255) else Color.argb(150, 255, 255, 255),
                     dialogBg = dialogBg,
-                    dialogStroke = Color.argb(60, 255, 255, 255),
-                    dialogChipBg = Color.argb(46, 255, 255, 255)
+                    dialogStroke = if (dark) Color.argb(60, 255, 255, 255) else Color.argb(90, 255, 255, 255),
+                    dialogChipBg = if (dark) Color.argb(46, 255, 255, 255) else Color.argb(28, 28, 28, 30)
                 )
             }
 

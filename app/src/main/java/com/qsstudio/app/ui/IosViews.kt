@@ -100,16 +100,20 @@ fun drawGlassRim(
     right: Float,
     bottom: Float,
     tokens: ThemeTokens,
-    density: Float
+    density: Float,
+    isDark: Boolean = true
 ) {
     if (tokens.rimStrokeDp <= 0f || tokens.rimTopAlpha <= 0) return
+    val topA = if (isDark) tokens.rimTopAlpha else (tokens.rimTopAlpha * 1.75f).toInt().coerceAtMost(195)
+    val midA = if (isDark) tokens.rimMidAlpha else (tokens.rimMidAlpha * 2.8f).toInt().coerceAtMost(64)
+    val botA = if (isDark) tokens.rimBottomAlpha else (tokens.rimBottomAlpha * 1.9f).toInt().coerceAtMost(112)
     sharedRimPaint.strokeWidth = tokens.rimStrokeDp * density
     sharedRimPaint.shader = LinearGradient(
         left, top, right, bottom,
         intArrayOf(
-            Color.argb(tokens.rimTopAlpha, 255, 255, 255),
-            Color.argb(tokens.rimMidAlpha, 255, 255, 255),
-            Color.argb(tokens.rimBottomAlpha, 255, 255, 255)
+            Color.argb(topA, 255, 255, 255),
+            Color.argb(midA, 255, 255, 255),
+            Color.argb(botA, 255, 255, 255)
         ),
         floatArrayOf(0f, 0.5f, 1f),
         Shader.TileMode.CLAMP
@@ -139,9 +143,12 @@ class IosGlassDrawable(
     var radiusPx: Float,
     var smoothing: Float,
     private val tokens: ThemeTokens,
-    private val density: Float
+    private val density: Float,
+    var isDark: Boolean = true
 ) : Drawable() {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
@@ -153,6 +160,24 @@ class IosGlassDrawable(
     private var lastR = Float.NaN
     private var lastB = Float.NaN
     private var lastRad = Float.NaN
+    private var lastDark = true
+    private var pressHighlight = 0f
+    private var pressAnim: android.animation.ValueAnimator? = null
+
+    fun setPressedHighlight(pressed: Boolean) {
+        val target = if (pressed) 1f else 0f
+        if (kotlin.math.abs(pressHighlight - target) < 0.01f) return
+        pressAnim?.cancel()
+        pressAnim = android.animation.ValueAnimator.ofFloat(pressHighlight, target).apply {
+            duration = if (pressed) 105L else 210L
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { va ->
+                pressHighlight = va.animatedValue as Float
+                invalidateSelf()
+            }
+            start()
+        }
+    }
 
     override fun draw(canvas: Canvas) {
         val b = bounds
@@ -167,28 +192,51 @@ class IosGlassDrawable(
         val bot = b.bottom - inset
         val effRad = (radiusPx - inset).coerceAtLeast(0f)
 
-        if (l != lastL || t != lastT || r != lastR || bot != lastB || effRad != lastRad) {
-            lastL = l; lastT = t; lastR = r; lastB = bot; lastRad = effRad
+        if (l != lastL || t != lastT || r != lastR || bot != lastB || effRad != lastRad || isDark != lastDark) {
+            lastL = l; lastT = t; lastR = r; lastB = bot; lastRad = effRad; lastDark = isDark
             buildSquirclePath(path, l, t, r, bot, effRad, smoothing)
             if (hasRim) {
+                val topSheen = if (isDark) 34 else 76
+                val midSheen = if (isDark) 6 else 14
+                val botSheen = if (isDark) 18 else 36
+                sheenPaint.shader = LinearGradient(
+                    l, t, l, bot,
+                    intArrayOf(
+                        Color.argb(topSheen, 255, 255, 255),
+                        Color.argb(midSheen, 255, 255, 255),
+                        Color.argb(botSheen, 255, 255, 255)
+                    ),
+                    floatArrayOf(0f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val rimTop = if (isDark) tokens.rimTopAlpha else (tokens.rimTopAlpha * 1.75f).toInt().coerceAtMost(195)
+                val rimMid = if (isDark) tokens.rimMidAlpha else (tokens.rimMidAlpha * 2.8f).toInt().coerceAtMost(64)
+                val rimBot = if (isDark) tokens.rimBottomAlpha else (tokens.rimBottomAlpha * 1.9f).toInt().coerceAtMost(112)
                 rimPaint.strokeWidth = tokens.rimStrokeDp * density
                 rimPaint.shader = LinearGradient(
                     l, t, r, bot,
                     intArrayOf(
-                        Color.argb(tokens.rimTopAlpha, 255, 255, 255),
-                        Color.argb(tokens.rimMidAlpha, 255, 255, 255),
-                        Color.argb(tokens.rimBottomAlpha, 255, 255, 255)
+                        Color.argb(rimTop, 255, 255, 255),
+                        Color.argb(rimMid, 255, 255, 255),
+                        Color.argb(rimBot, 255, 255, 255)
                     ),
                     floatArrayOf(0f, 0.5f, 1f),
                     Shader.TileMode.CLAMP
                 )
             } else {
+                sheenPaint.shader = null
                 rimPaint.shader = null
             }
         }
         fillPaint.color = fillColor
         canvas.drawPath(path, fillPaint)
         if (hasRim) {
+            canvas.drawPath(path, sheenPaint)
+            if (pressHighlight > 0.01f) {
+                val maxA = if (isDark) 44f else 64f
+                pressPaint.color = Color.argb((pressHighlight * maxA).toInt().coerceIn(0, 255), 255, 255, 255)
+                canvas.drawPath(path, pressPaint)
+            }
             canvas.drawPath(path, rimPaint)
         }
     }
@@ -226,6 +274,9 @@ class IosConnectivityView(
     private val density = context.resources.displayMetrics.density
     private fun dpF(v: Float) = v * density
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var cardPressed = false
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = dpF(0.75f)
@@ -318,7 +369,23 @@ class IosConnectivityView(
         buildSquirclePath(cardPath, inset, inset, w - inset, h - inset, cardRadius, tokens.cornerSmoothing)
         fillPaint.color = IosSemanticColors.inactiveTileFill(isDark, tinted)
         canvas.drawPath(cardPath, fillPaint)
-        drawGlassRim(canvas, cardPath, inset, inset, w - inset, h - inset, tokens, density)
+        sheenPaint.shader = LinearGradient(
+            inset, inset, inset, h - inset,
+            intArrayOf(
+                Color.argb(if (isDark) 34 else 76, 255, 255, 255),
+                Color.argb(if (isDark) 6 else 14, 255, 255, 255),
+                Color.argb(if (isDark) 18 else 36, 255, 255, 255)
+            ),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(cardPath, sheenPaint)
+        sheenPaint.shader = null
+        if (cardPressed) {
+            pressPaint.color = Color.argb(if (isDark) 32 else 48, 255, 255, 255)
+            canvas.drawPath(cardPath, pressPaint)
+        }
+        drawGlassRim(canvas, cardPath, inset, inset, w - inset, h - inset, tokens, density, isDark)
 
         layoutCells()
         for (c in cells) {
@@ -367,9 +434,10 @@ class IosConnectivityView(
                 handler.removeCallbacks(longRunnable)
                 handler.postDelayed(longRunnable, IosControlSpec.LONG_PRESS_MORPH_MS)
                 animate().cancel()
-                animate().scaleX(1.035f).scaleY(1.035f).setDuration(120L).start()
+                cardPressed = true
+                invalidate()
+                animate().scaleX(1.035f).scaleY(1.035f).setDuration(130L).start()
                 applyIosShadow(this, IosControlSpec.SHADOW_PRESSED_ELEV_DP, 80)
-                if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -379,6 +447,8 @@ class IosConnectivityView(
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                cardPressed = false
+                invalidate()
                 handler.removeCallbacks(longRunnable)
                 animate().cancel()
                 animate().scaleX(1f).scaleY(1f).setDuration(220L).start()
@@ -402,6 +472,8 @@ class IosConnectivityView(
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                cardPressed = false
+                invalidate()
                 handler.removeCallbacks(longRunnable)
                 animate().cancel()
                 animate().scaleX(1f).scaleY(1f).setDuration(160L).start()
@@ -464,19 +536,23 @@ class IosResizeArcView(context: Context) : View(context) {
 class IosCircleGlyphView(
     context: Context,
     private val glyph: Int, // 0 = plus, 1 = power
-    private val tokens: ThemeTokens
+    private val tokens: ThemeTokens,
+    private val isDark: Boolean = true
 ) : View(context) {
     private val density = context.resources.displayMetrics.density
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(38, 255, 255, 255) // #FFFFFF 15%
-    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1.9f * density
+        strokeWidth = 2.0f * density
         strokeCap = Paint.Cap.ROUND
     }
     private val circlePath = Path()
     private val arcRect = RectF()
+
+    init {
+        applyIosShadow(this, 4f, 38)
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -486,13 +562,26 @@ class IosCircleGlyphView(
         val inset = (tokens.rimStrokeDp * density) * 0.5f
         circlePath.reset()
         circlePath.addOval(RectF(inset, inset, w - inset, h - inset), Path.Direction.CW)
+        fillPaint.color = if (isDark) Color.argb(44, 255, 255, 255) else Color.argb(156, 255, 255, 255)
         canvas.drawPath(circlePath, fillPaint)
-        drawGlassRim(canvas, circlePath, inset, inset, w - inset, h - inset, tokens, density)
+        sheenPaint.shader = LinearGradient(
+            inset, inset, inset, h - inset,
+            intArrayOf(
+                Color.argb(if (isDark) 32 else 74, 255, 255, 255),
+                Color.argb(6, 255, 255, 255),
+                Color.argb(if (isDark) 16 else 32, 255, 255, 255)
+            ),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(circlePath, sheenPaint)
+        sheenPaint.shader = null
+        drawGlassRim(canvas, circlePath, inset, inset, w - inset, h - inset, tokens, density, isDark)
 
         val cx = w * 0.5f
         val cy = h * 0.5f
-        val r = min(w, h) * 0.24f // ~18dp glyph inside 36dp circle
-        strokePaint.color = Color.WHITE
+        val r = min(w, h) * 0.24f
+        strokePaint.color = if (isDark) Color.WHITE else IosSemanticColors.darkInk()
         if (glyph == 0) {
             canvas.drawLine(cx - r, cy, cx + r, cy, strokePaint)
             canvas.drawLine(cx, cy - r, cx, cy + r, strokePaint)

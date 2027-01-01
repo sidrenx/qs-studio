@@ -153,6 +153,29 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             seekBarView.accidentalTouchGuard = value
         }
 
+    var iosDark: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                if (mediaStyle == 6) {
+                    syncStyle0Colors()
+                    updatePlayButtonAppearance()
+                    invalidate()
+                }
+            }
+        }
+
+    var iosTinted: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                if (mediaStyle == 6) invalidate()
+            }
+        }
+
+    private var iosCardPressed: Boolean = false
+    private val iosSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
     fun applyPlayBtnConfig(cfg: com.qsstudio.app.config.QsConfig) {
         playBtnIconSizePx = dpI(cfg.mediaPlayBtnIconSize.toFloat())
         playBtnWidthPx = dpI(cfg.mediaPlayBtnWidth.toFloat())
@@ -296,11 +319,17 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     init {
         setWillNotDraw(false)
         setOnClickListener {
-            if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+            if (hapticsEnabled) {
+                if (mediaStyle == 6) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                else BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+            }
             onCardClick?.invoke()
         }
         setOnLongClickListener {
-            if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+            if (hapticsEnabled) {
+                if (mediaStyle == 6) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
+                else BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+            }
             (onCardLongClick ?: onCardClick)?.invoke()
             true
         }
@@ -580,67 +609,90 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 rootFrame.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             }
 
-            // 6) iOS 26 LIQUID GLASS: 48dp art (40 paused), title 14 / artist 12 60%, AirPlay badge,
-            //    44dp touch targets, 20dp prev/next + 26dp play, 4dp scrubber + mono timestamps on 4x2/4x4
+            // 6) iOS 18–26 LIQUID GLASS: authentic 2x2 Now Playing (48dp art top-left, circular AirPlay badge top-right,
+            // full-width title/artist middle, evenly weighted Prev / Play / Next bottom with zero clipping)
             6 -> {
-                outputBtn.background = null
-                val glass = com.qsstudio.app.config.ThemePresets.Ios26
-                titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                artistView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                titleView.setTextColor(Color.WHITE)
-                artistView.setTextColor(Color.argb(153, 255, 255, 255)) // 60%
+                val fgCol = if (iosDark) Color.WHITE else com.qsstudio.app.config.IosSemanticColors.darkInk()
+                val subCol = if (iosDark) Color.argb(168, 255, 255, 255) else Color.argb(160, 28, 28, 30)
+                val badgeBgCol = if (iosDark) Color.argb(46, 255, 255, 255) else Color.argb(28, 28, 28, 30)
+                applyIosShadow(this, com.qsstudio.app.config.IosControlSpec.SHADOW_IDLE_ELEV_DP)
+                BentoMotion.attachIosPress(this, 1.035f, { hapticsEnabled }, onDownHaptic = null) { pressed ->
+                    iosCardPressed = pressed
+                    applyIosShadow(
+                        this,
+                        if (pressed) com.qsstudio.app.config.IosControlSpec.SHADOW_PRESSED_ELEV_DP
+                        else com.qsstudio.app.config.IosControlSpec.SHADOW_IDLE_ELEV_DP,
+                        if (pressed) 76 else 46
+                    )
+                    invalidate()
+                }
+                outputBtn.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(badgeBgCol)
+                }
+                outputBtn.setPadding(dpI(6f), dpI(6f), dpI(6f), dpI(6f))
+                BentoMotion.attachIosPress(outputBtn, 1.12f, { hapticsEnabled }, onDownHaptic = null)
+
+                titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.8f)
+                titleView.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+                artistView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
+                titleView.setTextColor(fgCol)
+                artistView.setTextColor(subCol)
                 titleView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
                 artistView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
                 elapsedView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
                 durationView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
                 elapsedView.typeface = android.graphics.Typeface.MONOSPACE
                 durationView.typeface = android.graphics.Typeface.MONOSPACE
-                elapsedView.setTextColor(Color.argb(170, 255, 255, 255))
-                durationView.setTextColor(Color.argb(170, 255, 255, 255))
+                elapsedView.setTextColor(subCol)
+                durationView.setTextColor(subCol)
                 seekBarView.useWave = false
-                seekBarView.fillColor = Color.WHITE
-                seekBarView.trackColor = Color.argb(64, 255, 255, 255)
+                seekBarView.fillColor = fgCol
+                seekBarView.trackColor = if (iosDark) Color.argb(64, 255, 255, 255) else Color.argb(46, 28, 28, 30)
 
                 setupStandardSeekRow()
-                controlsRow.gravity = Gravity.CENTER
-                val touch = dpI(44f)
-                prevBtn.setPadding(dpI(12f), dpI(12f), dpI(12f), dpI(12f))
-                nextBtn.setPadding(dpI(12f), dpI(12f), dpI(12f), dpI(12f))
-                playBtn.setPadding(dpI(9f), dpI(9f), dpI(9f), dpI(9f))
-                controlsRow.addView(prevBtn, LinearLayout.LayoutParams(touch, touch))
-                controlsRow.addView(View(context), LinearLayout.LayoutParams(dpI(10f), 1))
-                controlsRow.addView(playBtn, LinearLayout.LayoutParams(touch, touch))
-                controlsRow.addView(View(context), LinearLayout.LayoutParams(dpI(10f), 1))
-                controlsRow.addView(nextBtn, LinearLayout.LayoutParams(touch, touch))
+                controlsRow.gravity = Gravity.CENTER_VERTICAL
+                val ctrlH = dpI(34f)
+                prevBtn.setPadding(dpI(7f), dpI(7f), dpI(7f), dpI(7f))
+                nextBtn.setPadding(dpI(7f), dpI(7f), dpI(7f), dpI(7f))
+                playBtn.setPadding(dpI(5f), dpI(5f), dpI(5f), dpI(5f))
+                listOf(prevBtn, playBtn, nextBtn).forEach { b ->
+                    BentoMotion.attachIosPress(b, 1.16f, { hapticsEnabled }, onDownHaptic = null)
+                }
+                controlsRow.addView(prevBtn, LinearLayout.LayoutParams(0, ctrlH, 1f))
+                controlsRow.addView(playBtn, LinearLayout.LayoutParams(0, ctrlH, 1.15f))
+                controlsRow.addView(nextBtn, LinearLayout.LayoutParams(0, ctrlH, 1f))
 
                 val col = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(dpI(12f), dpI(12f), dpI(12f), dpI(10f))
+                    setPadding(dpI(14f), dpI(14f), dpI(14f), dpI(11f))
                 }
                 val topRow = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                    gravity = Gravity.TOP
                 }
                 val thumbSz = dpI(48f)
                 thumbView.background = GradientDrawable().apply {
-                    setColor(Color.argb(46, 255, 255, 255))
-                    cornerRadius = dp(10f)
+                    setColor(badgeBgCol)
+                    cornerRadius = dp(11f)
                 }
                 topRow.addView(thumbView, LinearLayout.LayoutParams(thumbSz, thumbSz))
-                val info = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dpI(10f), 0, dpI(4f), 0)
-                }
-                info.addView(titleView)
-                info.addView(artistView)
-                topRow.addView(info, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                topRow.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
                 topRow.addView(outputBtn, LinearLayout.LayoutParams(dpI(28f), dpI(28f)))
                 col.addView(topRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
                 col.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
+                col.addView(titleView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                col.addView(artistView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dpI(1f)
+                })
                 col.addView(seekRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dpI(4f)
                     bottomMargin = dpI(2f)
                 })
-                col.addView(controlsRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                col.addView(controlsRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dpI(6f)
+                })
                 rootFrame.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             }
 
@@ -695,6 +747,15 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             playBtn.translationX = 0f
             playBtn.translationY = 0f
         }
+        if (mediaStyle != 6) {
+            elevation = 0f
+            titleView.typeface = android.graphics.Typeface.DEFAULT
+            BentoMotion.attachSpringPress(this, 0.97f, { false })
+            listOf(prevBtn, playBtn, nextBtn).forEach { b ->
+                BentoMotion.attachSpringPress(b, 0.85f, { hapticsEnabled }, BentoMotion.HapticKind.TICK)
+            }
+            BentoMotion.attachSpringPress(outputBtn, 0.86f, { hapticsEnabled }, BentoMotion.HapticKind.TICK)
+        }
         updatePlayButtonAppearance()
         updateSeekVisibility()
     }
@@ -737,17 +798,27 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, activeIconColor))
             }
             6 -> {
+                val fgCol = if (iosDark) Color.WHITE else com.qsstudio.app.config.IosSemanticColors.darkInk()
                 playBtn.background = null
                 playBtn.elevation = 0f
-                playBtn.setPadding(dpI(9f), dpI(9f), dpI(9f), dpI(9f))
-                playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, Color.WHITE))
-                prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, Color.WHITE))
-                nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, Color.WHITE))
-                outputBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, Color.WHITE))
-                // Paused artwork shrinks 48 -> 40dp
-                val artScale = if (isPlaying) 1f else 0.833f
-                thumbView.scaleX = artScale
-                thumbView.scaleY = artScale
+                playBtn.setPadding(dpI(5f), dpI(5f), dpI(5f), dpI(5f))
+                playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, fgCol))
+                prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, fgCol))
+                nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, fgCol))
+                outputBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, fgCol))
+                val artScale = if (isPlaying) 1f else 0.85f
+                if (isAttachedToWindow) {
+                    thumbView.animate().cancel()
+                    thumbView.animate()
+                        .scaleX(artScale)
+                        .scaleY(artScale)
+                        .setDuration(240L)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(1.3f))
+                        .start()
+                } else {
+                    thumbView.scaleX = artScale
+                    thumbView.scaleY = artScale
+                }
             }
             else -> {
                 playBtn.background = if (playBtnBorderWidthPx > 0) GradientDrawable().apply {
@@ -861,9 +932,13 @@ class MediaCardView(context: Context) : FrameLayout(context) {
     private fun syncStyle0Colors() {
         val hasArt = processedArt?.croppedThumb?.let { !it.isRecycled } == true
         val isIosGlass = mediaStyle == 6
-        val useWhite = (mediaStyle == 0 && hasArt) || isIosGlass
-        val fg = if (useWhite) Color.WHITE else primaryTextColor
-        val sub = if (isIosGlass) Color.argb(153, 255, 255, 255) else if (useWhite) Color.argb(225, 240, 245, 248) else secondaryTextColor
+        val useWhite = (mediaStyle == 0 && hasArt) || (isIosGlass && iosDark)
+        val fg = if (isIosGlass) {
+            if (iosDark) Color.WHITE else com.qsstudio.app.config.IosSemanticColors.darkInk()
+        } else if (useWhite) Color.WHITE else primaryTextColor
+        val sub = if (isIosGlass) {
+            if (iosDark) Color.argb(168, 255, 255, 255) else Color.argb(160, 28, 28, 30)
+        } else if (useWhite) Color.argb(225, 240, 245, 248) else secondaryTextColor
         titleView.setTextColor(fg)
         artistView.setTextColor(sub)
         if (mediaStyle == 0) {
@@ -1090,17 +1165,35 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 }
             }
 
-            // 6) iOS 26 LIQUID GLASS: blurred art wash under translucent glass
+            // 6) iOS 18–26 LIQUID GLASS: adaptive Clear/Tinted surface + soft blurred art wash + optical inner sheen
             6 -> {
+                bgPaint.color = com.qsstudio.app.config.IosSemanticColors.inactiveTileFill(iosDark, iosTinted)
                 canvas.drawRect(rect, bgPaint)
+                bgPaint.color = surfaceColor
                 if (proc != null && !proc.softBackdrop.isRecycled) {
                     MediaArtUtils.computeCenterCropSrc(proc.softBackdrop.width, proc.softBackdrop.height, w, h, srcRect)
                     dstRect.set(0, 0, w.roundToInt(), h.roundToInt())
-                    softPaint.alpha = 95
+                    softPaint.alpha = if (iosDark) 82 else 46
                     canvas.drawBitmap(proc.softBackdrop, srcRect, dstRect, softPaint)
+                    overlayPaint.color = if (iosDark) Color.argb(66, 0, 0, 0) else Color.argb(72, 255, 255, 255)
+                    canvas.drawRect(rect, overlayPaint)
                 }
-                overlayPaint.color = Color.argb(70, 0, 0, 0)
-                canvas.drawRect(rect, overlayPaint)
+                iosSheenPaint.shader = LinearGradient(
+                    0f, 0f, 0f, h,
+                    intArrayOf(
+                        Color.argb(if (iosDark) 34 else 76, 255, 255, 255),
+                        Color.argb(if (iosDark) 6 else 14, 255, 255, 255),
+                        Color.argb(if (iosDark) 18 else 36, 255, 255, 255)
+                    ),
+                    floatArrayOf(0f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(rect, iosSheenPaint)
+                iosSheenPaint.shader = null
+                if (iosCardPressed) {
+                    overlayPaint.color = Color.argb(if (iosDark) 32 else 48, 255, 255, 255)
+                    canvas.drawRect(rect, overlayPaint)
+                }
             }
 
             // 5) AMBIENT GLOW: rich extracted album color card + soft wash
@@ -1129,7 +1222,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             val tokens = com.qsstudio.app.config.ThemePresets.Ios26
             val inset = (tokens.rimStrokeDp * density) * 0.5f
             buildSquirclePath(clipPath, inset, inset, w - inset, h - inset, (r - inset).coerceAtLeast(0f), 0.6f)
-            drawGlassRim(canvas, clipPath, inset, inset, w - inset, h - inset, tokens, density)
+            drawGlassRim(canvas, clipPath, inset, inset, w - inset, h - inset, tokens, density, iosDark)
         }
     }
 
@@ -1141,7 +1234,11 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             setPadding(p, p, p, p)
             BentoMotion.attachSpringPress(this, 0.85f, { hapticsEnabled }, BentoMotion.HapticKind.TICK)
             setOnClickListener {
-                BentoMotion.pulsePop(this)
+                if (mediaStyle == 6) {
+                    if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                } else {
+                    BentoMotion.pulsePop(this)
+                }
                 onClick()
             }
         }

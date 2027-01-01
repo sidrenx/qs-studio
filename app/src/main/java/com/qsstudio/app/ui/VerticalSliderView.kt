@@ -104,6 +104,20 @@ class VerticalSliderView(
             }
         }
     var iosIsVolume: Boolean = false
+    var iosDark: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var iosTinted: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
     var oneUiStyle: Boolean = false
         set(value) {
             if (field != value) {
@@ -146,6 +160,8 @@ class VerticalSliderView(
     private val segRect = RectF()
     private val radii = FloatArray(8)
     private val iconDrawable = BentoIconDrawable(icon, iconColorOnFill, density = density)
+    private val muteIconDrawable by lazy { BentoIconDrawable(BentoIcon.VOLUME_MUTE, iconColorOnFill, density = density) }
+    private val iosSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     private var downX = 0f
@@ -265,38 +281,55 @@ class VerticalSliderView(
         canvas.restore()
     }
 
-    /** iOS 18–26 Liquid Glass capsule slider (#FFFFFF 16% track, #FFFFFF 92% fill, 1dp specular rim). */
+    /** iOS 18–26 Liquid Glass capsule slider with optical sheen, Light/Dark awareness & dynamic glyphs. */
     private fun drawIosSlider(canvas: Canvas, w: Float, h: Float, iconSize: Float, half: Int) {
         val strokeW = 1f * density
         val inset = strokeW * 0.5f
         val r = (minOf(w, h) * 0.5f - inset).coerceAtLeast(0f)
         rect.set(inset, inset, w - inset, h - inset)
-        iosPath.reset()
-        iosPath.addRoundRect(rect, r, r, Path.Direction.CW)
+        buildSquirclePath(iosPath, inset, inset, w - inset, h - inset, r, 0.6f)
 
         canvas.save()
         canvas.clipPath(iosPath)
-        iosTrackPaint.color = Color.argb(41, 255, 255, 255) // #FFFFFF 16%
-        iosFillPaint.color = Color.argb(235, 255, 255, 255) // #FFFFFF 92%
+        iosTrackPaint.color = com.qsstudio.app.config.IosSemanticColors.sliderTrackFill(iosDark, iosTinted)
+        iosFillPaint.color = com.qsstudio.app.config.IosSemanticColors.sliderActiveFill(iosDark)
         canvas.drawRect(0f, 0f, w, h, iosTrackPaint)
 
+        // Subtle optical vertical sheen across the translucent glass track
+        iosSheenPaint.shader = LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(
+                Color.argb(if (iosDark) 30 else 64, 255, 255, 255),
+                Color.argb(6, 255, 255, 255),
+                Color.argb(if (iosDark) 14 else 28, 255, 255, 255)
+            ),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, h, iosSheenPaint)
+        iosSheenPaint.shader = null
+
+        val p = progress.coerceIn(0f, 1f)
+        val fillTop = if (isHorizontal) 0f else h * (1f - p)
+        val fillRight = if (isHorizontal) w * p else w
         if (isHorizontal) {
-            val fillRight = w * progress.coerceIn(0f, 1f)
             if (fillRight > 0f) canvas.drawRect(0f, 0f, fillRight.coerceAtMost(w), h, iosFillPaint)
         } else {
-            val fillTop = h * (1f - progress.coerceIn(0f, 1f))
             if (fillTop < h) canvas.drawRect(0f, fillTop, w, h, iosFillPaint)
         }
         canvas.restore()
 
-        // 1dp diagonal specular glass rim (#FFFFFF 38% -> 6% -> 18%)
+        // 1dp diagonal specular glass rim (boosted cleanly in light mode)
+        val rimTop = if (iosDark) 97 else 172
+        val rimMid = if (iosDark) 15 else 44
+        val rimBot = if (iosDark) 46 else 92
         iosRimPaint.strokeWidth = strokeW
         iosRimPaint.shader = LinearGradient(
             inset, inset, w - inset, h - inset,
             intArrayOf(
-                Color.argb(97, 255, 255, 255),
-                Color.argb(15, 255, 255, 255),
-                Color.argb(46, 255, 255, 255)
+                Color.argb(rimTop, 255, 255, 255),
+                Color.argb(rimMid, 255, 255, 255),
+                Color.argb(rimBot, 255, 255, 255)
             ),
             floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP
@@ -304,37 +337,31 @@ class VerticalSliderView(
         canvas.drawPath(iosPath, iosRimPaint)
         iosRimPaint.shader = null
 
-        val iconCol = if (progress > 0.28f) IosControlSpec.COLOR_SLIDER_DARK_ICON else Color.argb(225, 255, 255, 255)
-        iconDrawable.iconTint = iconCol
-
-        if (isHorizontal) {
-            val cx = (h / 2f).coerceIn(iconSize / 2f, w / 2f)
-            val cy = h / 2f
-            iconDrawable.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
-            iconDrawable.draw(canvas)
+        val cx = if (isHorizontal) (h / 2f).coerceIn(iconSize / 2f, w / 2f) else w / 2f
+        val cy = if (isHorizontal) h / 2f else (h - 20f * density - iconSize / 2f).coerceIn(iconSize / 2f, h - iconSize / 2f)
+        val coveredByFill = if (isHorizontal) fillRight >= cx else fillTop <= cy
+        val iconCol = if (coveredByFill) {
+            IosControlSpec.COLOR_SLIDER_DARK_ICON
         } else {
-            val cx = w / 2f
-            // 24dp icon positioned 20dp above bottom edge
-            val cy = (h - 20f * density - iconSize / 2f).coerceIn(iconSize / 2f, h - iconSize / 2f)
-            iconDrawable.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
-            iconDrawable.draw(canvas)
+            if (iosDark) Color.argb(232, 255, 255, 255) else IosControlSpec.COLOR_DARK_INK
+        }
 
-            if (iosIsVolume) {
-                val waves = when {
-                    progress <= 0.02f -> 0
-                    progress < 0.34f -> 1
-                    progress < 0.67f -> 2
-                    else -> 3
-                }
-                iosWavePaint.color = iconCol
-                iosWavePaint.strokeWidth = 1.7f * density
-                val startX = cx + iconSize * 0.42f
-                for (i in 0 until waves) {
-                    val rr = iconSize * (0.30f + i * 0.21f)
-                    segRect.set(startX - rr * 0.2f, cy - rr, startX + rr * 1.1f, cy + rr)
-                    canvas.drawArc(segRect, -42f, 84f, false, iosWavePaint)
-                }
-            }
+        val activeDr = if (iosIsVolume && p <= 0.02f) muteIconDrawable else iconDrawable
+        activeDr.iconTint = iconCol
+        activeDr.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
+
+        if (iosIsBrightness) {
+            // Signature iOS dynamic brightness sun: smooth ray rotation + subtle scale with brightness level
+            canvas.save()
+            val sunScale = 0.88f + 0.16f * p
+            canvas.translate(cx, cy)
+            canvas.rotate(p * 65f)
+            canvas.scale(sunScale, sunScale)
+            canvas.translate(-cx, -cy)
+            activeDr.draw(canvas)
+            canvas.restore()
+        } else {
+            activeDr.draw(canvas)
         }
     }
 
@@ -563,10 +590,14 @@ class VerticalSliderView(
                             isUserDragging = true
                             iosHandler.removeCallbacks(iosLongRunnable)
                             animate().cancel()
-                            if (!iosStyle) {
-                                animate().scaleX(0.97f).scaleY(0.985f).setDuration(70L).start()
-                            }
+                            if (iosStyle) {
+                            applyIosShadow(this, IosControlSpec.SHADOW_PRESSED_ELEV_DP, 72)
+                            animate().scaleX(1.035f).scaleY(1.015f).setDuration(110L).start()
+                            if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.selection)
+                        } else {
+                            animate().scaleX(0.97f).scaleY(0.985f).setDuration(70L).start()
                             if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                        }
                             parent?.requestDisallowInterceptTouchEvent(true)
                         }
                     } else if ((if (isHorizontal) dx else dy) > touchSlop) {
@@ -581,7 +612,14 @@ class VerticalSliderView(
             MotionEvent.ACTION_UP -> {
                 iosHandler.removeCallbacks(iosLongRunnable)
                 animate().cancel()
-                animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(200L).start()
+                if (iosStyle) {
+                    applyIosShadow(this, IosControlSpec.SHADOW_IDLE_ELEV_DP)
+                    if (!dragging) {
+                        animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(220L).start()
+                    }
+                } else {
+                    animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(200L).start()
+                }
                 if (iosLongFired) {
                     dragging = false
                     axisRejected = false
@@ -621,9 +659,13 @@ class VerticalSliderView(
             }
             MotionEvent.ACTION_CANCEL -> {
                 iosHandler.removeCallbacks(iosLongRunnable)
-                if (iosStyle) settleOverStretch()
                 animate().cancel()
-                animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(150L).start()
+                if (iosStyle) {
+                    applyIosShadow(this, IosControlSpec.SHADOW_IDLE_ELEV_DP)
+                    settleOverStretch()
+                } else {
+                    animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(150L).start()
+                }
                 dragging = false
                 axisRejected = false
                 isUserDragging = false

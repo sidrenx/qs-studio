@@ -148,6 +148,7 @@ class BentoPreviewView(context: Context) : View(context) {
 
     private fun computeDesiredHeightPx(wPx: Int): Int {
         if (config.isOneUiStyle) return computeOneUiDesiredHeightPx(wPx)
+        if (config.isIosStyle && !previewQqs) return computeIosDesiredHeightPx(wPx)
         val s = wPx / refWidthDp()
         val cfg = config
         val isSplitLand = previewLandscape && cfg.landscapeSplitShade
@@ -254,6 +255,10 @@ class BentoPreviewView(context: Context) : View(context) {
 
         if (cfg.isOneUiStyle) {
             drawOneUiPreview(canvas, w, h, s, pal)
+            return
+        }
+        if (cfg.isIosStyle && !previewQqs) {
+            drawIosPreview(canvas, w, h, s, pal)
             return
         }
 
@@ -1307,6 +1312,208 @@ class BentoPreviewView(context: Context) : View(context) {
         } else {
             var cy = topY
             cards.forEach { id -> cy += drawCardAt(id, padH, cy, usableW) + gap }
+        }
+    }
+
+    private fun computeIosDesiredHeightPx(wPx: Int): Int {
+        val s = wPx / refWidthDp()
+        val cfg = config
+        val isSplitLand = previewLandscape && cfg.landscapeSplitShade
+        val qsW = if (isSplitLand) wPx * 0.50f else wPx.toFloat()
+        val padH = (if (previewLandscape) 16f else 24f) * s
+        val padR = if (isSplitLand) 10f * s else padH
+        val gap = (if (previewLandscape) 10f else 15f) * s
+        val cols = cfg.effectiveColumns(previewLandscape)
+        val usableW = (qsW - padH - padR).coerceAtLeast(80f)
+        val cellW = (usableW - gap * (cols - 1)) / cols
+        val packed = BentoGridPacker.pack(resolveActiveItems(), cols)
+        val rows = packed.totalRows.coerceAtLeast(4)
+        val headerH = if (!previewLandscape) 46f * s else 14f * s
+        val gridH = rows * cellW + (rows - 1) * gap
+        return (16f * s + headerH + gridH + 22f * s).roundToInt().coerceAtLeast((160f * s).roundToInt())
+    }
+
+    private fun drawIosPreview(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        s: Float,
+        pal: com.qsstudio.app.config.QsPalette
+    ) {
+        val cfg = config
+        val dark = pal.isDark
+        val tinted = cfg.isGlassTinted
+        val tokens = com.qsstudio.app.config.ThemePresets.Ios26
+        val isSplitLand = previewLandscape && cfg.landscapeSplitShade
+        val qsW = if (isSplitLand) w * 0.50f else w
+        val padH = (if (previewLandscape) 16f else 24f) * s
+        val padR = if (isSplitLand) 10f * s else padH
+        val gap = (if (previewLandscape) 10f else 15f) * s
+        val cols = cfg.effectiveColumns(previewLandscape)
+        val usableW = (qsW - padH - padR).coerceAtLeast(80f)
+        val cellW = (usableW - gap * (cols - 1)) / cols
+        val inactiveFill = com.qsstudio.app.config.IosSemanticColors.inactiveTileFill(dark, tinted)
+        val inactiveBadge = com.qsstudio.app.config.IosSemanticColors.inactiveBadge(dark, tinted)
+        val inactiveIcon = com.qsstudio.app.config.IosSemanticColors.inactiveIcon(dark)
+        val primary = pal.primaryText
+        val secondary = pal.secondaryText
+
+        fun drawGlassBox(l: Float, t: Float, r: Float, b: Float, rad: Float, fill: Int, smoothing: Float = 0.6f) {
+            buildSquirclePath(clipPath, l, t, r, b, rad.coerceAtMost(minOf(r - l, b - t) * 0.5f), smoothing)
+            cardPaint.color = fill
+            canvas.drawPath(clipPath, cardPaint)
+            cardPaint.shader = android.graphics.LinearGradient(
+                l, t, l, b,
+                intArrayOf(
+                    Color.argb(if (dark) 30 else 72, 255, 255, 255),
+                    Color.argb(6, 255, 255, 255),
+                    Color.argb(if (dark) 16 else 32, 255, 255, 255)
+                ),
+                floatArrayOf(0f, 0.52f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            canvas.drawPath(clipPath, cardPaint)
+            cardPaint.shader = null
+            drawGlassRim(canvas, clipPath, l, t, r, b, tokens, (s * 0.85f).coerceAtLeast(0.75f), dark)
+        }
+
+        if (isSplitLand) {
+            val nL = qsW + 14f * s
+            val nR = w - padH
+            var ny = 18f * s
+            textPaint.color = secondary; textPaint.textSize = 11f * s
+            canvas.drawText("Notifications", nL, ny + 12f * s, textPaint)
+            ny += 24f * s
+            listOf("Messages" to "New chat · now", "System UI" to "iOS Control active").forEach { (app, body) ->
+                val nh = 52f * s
+                if (ny + nh > h - 10f * s) return@forEach
+                drawGlassBox(nL, ny, nR, ny + nh, 18f * s, inactiveFill)
+                textPaint.color = primary; textPaint.textSize = 12f * s
+                canvas.drawText(app, nL + 14f * s, ny + 22f * s, textPaint)
+                subTextPaint.color = secondary; subTextPaint.textSize = 10f * s
+                canvas.drawText(body, nL + 14f * s, ny + 38f * s, subTextPaint)
+                ny += nh + 10f * s
+            }
+        }
+
+        var y = 16f * s
+        if (!previewLandscape) {
+            val btnSz = 34f * s
+            // Top-left '+' button
+            drawGlassBox(padH, y, padH + btnSz, y + btnSz, btnSz * 0.5f, inactiveFill, 0f)
+            strokePaint.color = primary; strokePaint.strokeWidth = 1.8f * s
+            val pcx = padH + btnSz * 0.5f; val pcy = y + btnSz * 0.5f; val pr = 6.5f * s
+            canvas.drawLine(pcx - pr, pcy, pcx + pr, pcy, strokePaint)
+            canvas.drawLine(pcx, pcy - pr, pcx, pcy + pr, strokePaint)
+            // Top-right Power button
+            val rx = qsW - padR - btnSz
+            drawGlassBox(rx, y, rx + btnSz, y + btnSz, btnSz * 0.5f, inactiveFill, 0f)
+            val qcx = rx + btnSz * 0.5f
+            rect.set(qcx - 5.5f * s, pcy - 5f * s, qcx + 5.5f * s, pcy + 6f * s)
+            canvas.drawArc(rect, -55f, 290f, false, strokePaint)
+            canvas.drawLine(qcx, pcy - 6.8f * s, qcx, pcy - 0.5f * s, strokePaint)
+            y += btnSz + 12f * s
+        }
+
+        val packed = BentoGridPacker.pack(resolveActiveItems(), cols)
+        packed.placements.forEach { p ->
+            val bx = padH + p.col * (cellW + gap)
+            val by = y + p.row * (cellW + gap)
+            val bw = p.colSpan * cellW + (p.colSpan - 1) * gap
+            val bh = p.rowSpan * cellW + (p.rowSpan - 1) * gap
+            val item = p.item
+            when {
+                item.isConnectivity -> {
+                    drawGlassBox(bx, by, bx + bw, by + bh, cellW * 0.5f, inactiveFill)
+                    val sc = minOf(bw, bh) / 160f
+                    fun drawSubCircle(x0: Float, y0: Float, sz: Float, spec: String, bi: BentoIcon, on: Boolean) {
+                        val cx = bx + (x0 + sz * 0.5f) * sc
+                        val cy = by + (y0 + sz * 0.5f) * sc
+                        val sem = com.qsstudio.app.config.IosSemanticColors.activeFor(spec)
+                        badgeBgPaint.color = if (on) sem.fill else inactiveBadge
+                        canvas.drawCircle(cx, cy, sz * 0.5f * sc, badgeBgPaint)
+                        drawIcon(canvas, bi, cx, cy, sz * 0.48f * sc, if (on) sem.icon else inactiveIcon)
+                    }
+                    drawSubCircle(14f, 14f, 58f, "airplane", BentoIcon.AIRPLANE, false)
+                    drawSubCircle(88f, 14f, 58f, "quickshare", BentoIcon.QUICK_SHARE, true)
+                    drawSubCircle(14f, 88f, 58f, "wifi", BentoIcon.WIFI, true)
+                    drawSubCircle(88f, 88f, 26f, "bt", BentoIcon.BLUETOOTH, true)
+                    drawSubCircle(120f, 88f, 26f, "cell", BentoIcon.CELL, true)
+                    drawSubCircle(88f, 120f, 26f, "hotspot", BentoIcon.HOTSPOT, false)
+                    drawSubCircle(120f, 120f, 26f, "saver", BentoIcon.DATA_SAVER, false)
+                }
+                item.isMedia -> {
+                    drawGlassBox(bx, by, bx + bw, by + bh, cellW * 0.5f, inactiveFill)
+                    val pad = 13f * s
+                    val art = (minOf(bw, bh) * 0.30f).coerceAtLeast(32f * s)
+                    rect.set(bx + pad, by + pad, bx + pad + art, by + pad + art)
+                    badgeBgPaint.color = Color.parseColor("#5B4D8A")
+                    canvas.drawRoundRect(rect, 9f * s, 9f * s, badgeBgPaint)
+                    drawIcon(canvas, BentoIcon.MUSIC, rect.centerX(), rect.centerY(), art * 0.46f, Color.WHITE)
+                    // Top-right AirPlay circle
+                    val obR = 12f * s
+                    badgeBgPaint.color = inactiveBadge
+                    canvas.drawCircle(bx + bw - pad - obR, by + pad + obR, obR, badgeBgPaint)
+                    drawIcon(canvas, BentoIcon.PHONE_DEVICE, bx + bw - pad - obR, by + pad + obR, 12f * s, primary)
+                    // Middle full-width title + artist
+                    val textY = by + bh * 0.62f
+                    textPaint.color = primary; textPaint.textSize = 11.5f * s
+                    canvas.drawText(ellipsize("Midnight Echoes", textPaint, bw - pad * 2f), bx + pad, textY, textPaint)
+                    subTextPaint.color = secondary; subTextPaint.textSize = 9.5f * s
+                    canvas.drawText("Artist", bx + pad, textY + 12f * s, subTextPaint)
+                    // Bottom evenly weighted transport
+                    val cy = by + bh - pad - 8f * s
+                    drawIcon(canvas, BentoIcon.PREV, bx + bw * 0.22f, cy, 13f * s, primary)
+                    drawIcon(canvas, BentoIcon.PAUSE, bx + bw * 0.50f, cy, 17f * s, primary)
+                    drawIcon(canvas, BentoIcon.NEXT, bx + bw * 0.78f, cy, 13f * s, primary)
+                }
+                item.isSlider -> {
+                    val track = com.qsstudio.app.config.IosSemanticColors.sliderTrackFill(dark, tinted)
+                    val fill = com.qsstudio.app.config.IosSemanticColors.sliderActiveFill(dark)
+                    val rad = minOf(bw, bh) * 0.5f
+                    val prog = if (item.isVolume) 0.52f else 0.74f
+                    buildSquirclePath(clipPath, bx, by, bx + bw, by + bh, rad, 0.6f)
+                    canvas.save()
+                    canvas.clipPath(clipPath)
+                    cardPaint.color = track
+                    canvas.drawRect(bx, by, bx + bw, by + bh, cardPaint)
+                    cardPaint.color = fill
+                    canvas.drawRect(bx, by + bh * (1f - prog), bx + bw, by + bh, cardPaint)
+                    canvas.restore()
+                    drawGlassRim(canvas, clipPath, bx, by, bx + bw, by + bh, tokens, (s * 0.85f).coerceAtLeast(0.75f), dark)
+                    drawIcon(
+                        canvas,
+                        if (item.isVolume) BentoIcon.VOLUME else BentoIcon.BRIGHTNESS,
+                        bx + bw * 0.5f,
+                        by + bh - minOf(bw, bh) * 0.42f,
+                        20f * s,
+                        com.qsstudio.app.config.IosControlSpec.COLOR_SLIDER_DARK_ICON
+                    )
+                }
+                p.rowSpan == 1 && p.colSpan >= 2 -> {
+                    val active = isMockActive(item.id)
+                    val sem = com.qsstudio.app.config.IosSemanticColors.activeFor(item.id)
+                    val fill = if (active) com.qsstudio.app.config.IosSemanticColors.activePillWhite() else inactiveFill
+                    drawGlassBox(bx, by, bx + bw, by + bh, bh * 0.5f, fill)
+                    val bSz = bh * 0.64f
+                    val bCx = bx + bh * 0.5f; val bCy = by + bh * 0.5f
+                    badgeBgPaint.color = if (active) sem.icon else inactiveBadge
+                    canvas.drawCircle(bCx, bCy, bSz * 0.5f, badgeBgPaint)
+                    drawIcon(canvas, iconForSpec(item.id), bCx, bCy, bSz * 0.48f, if (active) Color.WHITE else inactiveIcon)
+                    val tx = bCx + bSz * 0.5f + 9f * s
+                    textPaint.color = if (active) com.qsstudio.app.config.IosSemanticColors.darkInk() else primary
+                    textPaint.textSize = 11.5f * s
+                    canvas.drawText(ellipsize(BentoItem.friendlyName(item.id), textPaint, bx + bw - tx - 10f * s), tx, bCy + 4f * s, textPaint)
+                }
+                else -> {
+                    val active = isMockActive(item.id)
+                    val sem = com.qsstudio.app.config.IosSemanticColors.activeFor(item.id)
+                    val fill = if (active) sem.fill else inactiveFill
+                    val icCol = if (active) sem.icon else inactiveIcon
+                    drawGlassBox(bx, by, bx + bw, by + bh, minOf(bw, bh) * 0.5f, fill, 0f)
+                    drawIcon(canvas, iconForSpec(item.id), bx + bw * 0.5f, by + bh * 0.5f, minOf(bw, bh) * 0.36f, icCol)
+                }
+            }
         }
     }
 

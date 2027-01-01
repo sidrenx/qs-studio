@@ -85,9 +85,45 @@ class BentoQsView(
         private set
     var onEditModeChanged: ((Boolean) -> Unit)? = null
 
+    private var lastIosExpProgress = -1f
+
     fun setOneUiExpansionProgress(progress: Float) {
         if (config.isOneUiStyle) {
             oneUiPanelView?.setExpansionProgress(progress)
+            return
+        }
+        if (config.isIosStyle) {
+            applyIosExpansionProgress(progress)
+        }
+    }
+
+    private fun applyIosExpansionProgress(progress: Float) {
+        val p = progress.coerceIn(0f, 1f)
+        if (kotlin.math.abs(p - lastIosExpProgress) < 0.002f) return
+        lastIosExpProgress = p
+        val pageHost = if (usingPagedMode) {
+            pager.getChildAt(pager.currentPage.coerceIn(0, (pager.childCount - 1).coerceAtLeast(0))) as? ViewGroup
+        } else {
+            rootColumn
+        } ?: return
+        val grid = (pageHost.getChildAt(0) as? FrameLayout) ?: return
+        val rowStepPx = dp(86).coerceAtLeast(1)
+        for (i in 0 until grid.childCount) {
+            val child = grid.getChildAt(i)
+            if (isEditing || p >= 0.995f) {
+                if (child.scaleX != 1f) child.scaleX = 1f
+                if (child.scaleY != 1f) child.scaleY = 1f
+                if (child.translationY != 0f) child.translationY = 0f
+            } else {
+                val rowIdx = (child.top / rowStepPx).coerceIn(0, 5)
+                val delay = rowIdx * 0.045f
+                val local = ((p - delay) / (1f - delay).coerceAtLeast(0.2f)).coerceIn(0f, 1f)
+                val eased = 1f - (1f - local) * (1f - local)
+                val sc = 0.90f + 0.10f * eased
+                child.scaleX = sc
+                child.scaleY = sc
+                child.translationY = (1f - eased) * (-dpF(10 + rowIdx * 3))
+            }
         }
     }
 
@@ -1314,9 +1350,10 @@ class BentoQsView(
         val cardRadiusPx = if (isSplitLand) dpF(28) else 0f
         if (config.isIosStyle) {
             val tokens = config.tokens()
-            val dimA = if (config.isGlassTinted) tokens.dimAlphaTinted else tokens.dimAlphaClear
+            val scrimColor = com.qsstudio.app.config.IosSemanticColors.panelScrimColor(pal.isDark)
+            val dimA = com.qsstudio.app.config.IosSemanticColors.panelScrimAlpha(pal.isDark, config.isGlassTinted)
             val tint = GradientDrawable().apply {
-                setColor(Color.argb(dimA, 0, 0, 0))
+                setColor(QsConfig.applyAlpha(scrimColor, dimA))
                 if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
             }
             val blurPx = dp(tokens.backdropBlurRadiusDp)
@@ -1548,8 +1585,15 @@ class BentoQsView(
         }.getOrDefault(0)
         val safeBot = (padBot + navInsetBot).coerceAtLeast(dp(if (isLand) 20 else 24))
 
-        val gapH = dp(if (isLand) config.gapH.coerceAtMost(10) else config.gapH)
-        val baseGapV = dp(if (isLand) config.gapV.coerceAtMost(10) else config.gapV)
+        val iosScale = if (config.isIosStyle && !isLand) {
+            com.qsstudio.app.config.IosControlSpec.scaleForWidth(resources.displayMetrics.widthPixels / density)
+        } else 1f
+        val gapH = if (config.isIosStyle && !isLand) {
+            (com.qsstudio.app.config.IosControlSpec.GUTTER_DP * density * iosScale).roundToInt()
+        } else {
+            dp(if (isLand) config.gapH.coerceAtMost(10) else config.gapH)
+        }
+        val baseGapV = if (config.isIosStyle && !isLand) gapH else dp(if (isLand) config.gapV.coerceAtMost(10) else config.gapV)
         val cols = config.effectiveColumns(isLand)
         val screenW = resources.displayMetrics.widthPixels
         val actualBentoW = if (width > 0) width else totalWidthPx
@@ -1580,14 +1624,22 @@ class BentoQsView(
         val maxLandCell = dp(if (isSplitLand) 92 else 72)
         val effectiveCellSize = if (isLand) cellW.coerceAtMost(maxLandCell) else cellW
         val rawTileW = (effectiveCellSize * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
-        val baseRowUnitH = if (isLand) {
+        val baseRowUnitH = if (config.isIosStyle) {
+            if (isLand) minOf(cellW, dp(if (isSplitLand) 74 else 60)) else cellW
+        } else if (isLand) {
             minOf(if (config.tileSquareLock) rawTileW else dp(config.tileHeight), dp(if (isSplitLand) 86 else 62))
         } else {
             if (config.tileSquareLock) rawTileW else dp(config.tileHeight)
         }
-        val basePillH = if (isLand) dp(config.pillHeight.coerceAtMost(if (isSplitLand) 84 else 62)) else dp(config.pillHeight)
-        val baseMediaH = if (isLand) dp(config.mediaHeight.coerceAtMost(if (isSplitLand) 182 else 136)) else dp(config.mediaHeight)
-        val baseSliderH = if (isLand) dp(config.sliderHeight.coerceAtMost(if (isSplitLand) 182 else 136)) else dp(config.sliderHeight)
+        val basePillH = if (config.isIosStyle) {
+            baseRowUnitH
+        } else if (isLand) dp(config.pillHeight.coerceAtMost(if (isSplitLand) 84 else 62)) else dp(config.pillHeight)
+        val baseMediaH = if (config.isIosStyle) {
+            baseRowUnitH * 2 + baseGapV
+        } else if (isLand) dp(config.mediaHeight.coerceAtMost(if (isSplitLand) 182 else 136)) else dp(config.mediaHeight)
+        val baseSliderH = if (config.isIosStyle) {
+            baseRowUnitH * 2 + baseGapV
+        } else if (isLand) dp(config.sliderHeight.coerceAtMost(if (isSplitLand) 182 else 136)) else dp(config.sliderHeight)
 
         val accent = pal.accent
         val activeIcon = pal.activeIcon
@@ -1750,13 +1802,23 @@ class BentoQsView(
                 val iosScale = com.qsstudio.app.config.IosControlSpec.scaleForWidth(resources.displayMetrics.widthPixels / density)
                 val btnSize = (com.qsstudio.app.config.IosControlSpec.HEADER_BTN_SIZE_DP * density * iosScale).roundToInt()
                 headerEstH = btnSize + headerBotPad + contentTopPad
-                val addBtn = IosCircleGlyphView(context, 0, config.tokens()).apply {
-                    BentoMotion.attachIosPress(this, 1.06f, { config.sliderHaptics }, BentoMotion.IosHapticKind.light)
-                    setOnClickListener { if (!isTouchGuarded()) enterEditMode(editShort = false) }
+                val addBtn = IosCircleGlyphView(context, 0, config.tokens(), pal.isDark).apply {
+                    BentoMotion.attachIosPress(this, 1.07f, { config.sliderHaptics }, onDownHaptic = null)
+                    setOnClickListener {
+                        if (!isTouchGuarded()) {
+                            if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                            enterEditMode(editShort = false)
+                        }
+                    }
                 }
-                val powerBtn = IosCircleGlyphView(context, 1, config.tokens()).apply {
-                    BentoMotion.attachIosPress(this, 1.06f, { config.sliderHaptics }, BentoMotion.IosHapticKind.light)
-                    setOnClickListener { if (!isTouchGuarded()) bridge.openPowerMenu() }
+                val powerBtn = IosCircleGlyphView(context, 1, config.tokens(), pal.isDark).apply {
+                    BentoMotion.attachIosPress(this, 1.07f, { config.sliderHaptics }, onDownHaptic = null)
+                    setOnClickListener {
+                        if (!isTouchGuarded()) {
+                            if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
+                            bridge.openPowerMenu()
+                        }
+                    }
                     setOnLongClickListener { bridge.openCustomizerApp(); true }
                 }
                 header.addView(addBtn, LinearLayout.LayoutParams(btnSize, btnSize))
@@ -1835,7 +1897,12 @@ class BentoQsView(
             tileW: Int,
             pageIdx: Int = 0
         ): Pair<FrameLayout, Int> {
-            val gridCanvas = FrameLayout(context)
+            val gridCanvas = FrameLayout(context).apply {
+            if (config.isIosStyle) {
+                clipChildren = false
+                clipToPadding = false
+            }
+        }
             val rowHeights = IntArray(packed.totalRows) { r ->
                 val overlapping = packed.placements.filter { it.row <= r && r < it.row + it.rowSpan }
                 val hasCircle = overlapping.any { !it.item.isWidget && it.colSpan == 1 && it.rowSpan == 1 }
@@ -1902,7 +1969,11 @@ class BentoQsView(
                                 else bridge.openMediaApp()
                             }
                         }
-                        val effRadius = dpF(if (st != null && st.radiusDp >= 0) st.radiusDp else if (p.colSpan == 1 && p.rowSpan == 1) config.tileRadius else config.mediaRadius)
+                        val effRadius = if (config.isIosStyle && (st == null || st.radiusDp < 0)) {
+                        (minOf(cellW, rowUnitH) * 0.5f)
+                    } else {
+                        dpF(if (st != null && st.radiusDp >= 0) st.radiusDp else if (p.colSpan == 1 && p.rowSpan == 1) config.tileRadius else config.mediaRadius)
+                    }
                         val baseMedia = if (st?.inactiveBgHex?.isNotEmpty() == true) {
                             QsConfig.parseColorSafe(st.inactiveBgHex, mediaSurface)
                         } else mediaSurface
@@ -1916,6 +1987,8 @@ class BentoQsView(
                                 accentColor = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
                                 activeIconColor = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
                                 mediaStyle = if (config.isIosStyle) 6 else config.mediaStyle
+                            iosDark = pal.isDark
+                            iosTinted = config.isGlassTinted
                                 artDimPercent = config.mediaArtDim
                                 showSeekBar = config.mediaShowSeekBar
                                 trimLetterbox = config.mediaTrimLetterbox
@@ -1984,8 +2057,10 @@ class BentoQsView(
                             accidentalTouchGuard = config.accidentalTouchGuard
                             showPercentOnLarge = (p.colSpan >= 2 && p.rowSpan >= 2) || p.colSpan >= 4
                             iosStyle = config.isIosStyle
-                            iosIsBrightness = !isVol
-                            iosIsVolume = isVol
+                        iosIsBrightness = !isVol
+                        iosIsVolume = isVol
+                        iosDark = pal.isDark
+                        iosTinted = config.isGlassTinted
                             if (iosStyle) {
                         iconSizePx = dpF(24)
                         onIosLongPress = { if (!isTouchGuarded()) showIosSliderExpanded(isVol, this) }
@@ -2364,9 +2439,9 @@ class BentoQsView(
                     }
                 } else {
                     FrameLayout(context).apply {
-                        clipChildren = true
-                        clipToPadding = true
-                        setPadding(padL, contentTopPad, padR, 0)
+                    clipChildren = !config.isIosStyle
+                    clipToPadding = !config.isIosStyle
+                    setPadding(padL, contentTopPad, padR, 0)
                         val gridLp = if (isSplitLand) {
                             LayoutParams(usableW, gridH, Gravity.CENTER_VERTICAL)
                         } else {
@@ -2494,26 +2569,35 @@ class BentoQsView(
             }
         } else null
         val displayIcon: android.graphics.drawable.Drawable = nativeIcon ?: iconDrawable
-        val subCol = Color.argb(166, Color.red(secondaryText), Color.green(secondaryText), Color.blue(secondaryText))
+        val subCol = if (dark) Color.argb(172, 255, 255, 255) else Color.argb(166, 28, 28, 30)
 
-        fun basePress(v: View, scale: Float) {
-            BentoMotion.attachIosPress(v, scale, { config.sliderHaptics }, BentoMotion.IosHapticKind.light)
+        fun attachGlassPress(v: View, scale: Float, glass: IosGlassDrawable) {
+            applyIosShadow(v, com.qsstudio.app.config.IosControlSpec.SHADOW_IDLE_ELEV_DP)
+            BentoMotion.attachIosPress(v, scale, { config.sliderHaptics }, onDownHaptic = null) { pressed ->
+                glass.setPressedHighlight(pressed)
+                applyIosShadow(
+                    v,
+                    if (pressed) com.qsstudio.app.config.IosControlSpec.SHADOW_PRESSED_ELEV_DP
+                    else com.qsstudio.app.config.IosControlSpec.SHADOW_IDLE_ELEV_DP,
+                    if (pressed) 76 else 46
+                )
+            }
         }
 
-        // 1x1 circle — 26dp icon, no label
+        // 1x1 true circle — crisp 26dp icon, zero Material ripple, glass illumination + spring lift
         if (colSpan == 1 && rowSpan == 1) {
             val radius = minOf(wPx, hPx) / 2f
-            val glass = IosGlassDrawable(inactiveFill, radius, 0f, tokens, density)
+            val glass = IosGlassDrawable(inactiveFill, radius, 0f, tokens, density, isDark = dark)
             val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else config.tileIconSize.coerceAtLeast(26))
-                .coerceAtMost(minOf(wPx, hPx) - dp(12))
+                .coerceAtMost(minOf(wPx, hPx) - dp(14))
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = makeIosRipple(glass, radius, true)
-                basePress(this, tokens.pressScale)
+                background = glass
+                attachGlassPress(this, tokens.pressScale, glass)
                 setOnClickListener {
                     if (isTouchGuarded()) return@setOnClickListener
-                    if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
+                    if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
                     bridge.toggleTileDirect(spec)
                     post { refreshTile(spec) }
                     postDelayed({ refreshTile(spec) }, 160)
@@ -2537,49 +2621,52 @@ class BentoQsView(
             return root
         }
 
-        // 2x1 / 4x1 pill tile: 44dp badge, 13sp SemiBold title, 12sp subtitle 65%
+        // 2x1 / 4x1 stadium glass pill (e.g. Focus / DND)
         if (rowSpan == 1 && colSpan >= 2) {
             val radius = minOf(hPx / 2f, wPx / 2f)
-            val badgeSize = dp(if (style != null && style.badgeSizeDp > 0) style.badgeSizeDp else config.pillBadgeSize)
-                .coerceAtMost(hPx - dp(8))
-            val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else config.pillIconSize)
-                .coerceAtMost(badgeSize - dp(10))
-            val glass = IosGlassDrawable(inactiveFill, radius, smoothing, tokens, density)
-            val badgeGlass = IosGlassDrawable(inactiveBadge, badgeSize / 2f, 0f, tokens, density)
+            val badgeSize = (hPx * 0.62f).roundToInt().coerceIn(dp(38), hPx - dp(10))
+            val iconSize = (badgeSize * 0.50f).roundToInt().coerceIn(dp(18), badgeSize - dp(10))
+            val glass = IosGlassDrawable(inactiveFill, radius, smoothing, tokens, density, isDark = dark)
+            val badgeGlass = IosGlassDrawable(inactiveBadge, badgeSize / 2f, 0f, tokens, density, isDark = dark)
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                val padStart = ((hPx - badgeSize) / 2).coerceAtLeast(dp(8))
-                setPadding(padStart, 0, dp(12), 0)
-                background = makeIosRipple(glass, radius, false)
-                basePress(this, tokens.pressScale * 0.98f)
+                val padStart = ((hPx - badgeSize) / 2).coerceAtLeast(dp(10))
+                setPadding(padStart, 0, dp(14), 0)
+                background = glass
+                attachGlassPress(this, 1.035f, glass)
                 setOnClickListener {
                     if (isTouchGuarded()) return@setOnClickListener
-                    if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
-                    bridge.openTileDialog(spec)
-                    postDelayed({ refreshTile(spec) }, 260)
+                    if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                    bridge.toggleTileDirect(spec)
+                    post { refreshTile(spec) }
+                    postDelayed({ refreshTile(spec) }, 200)
+                    postDelayed({ refreshTile(spec) }, 520)
                 }
                 setOnLongClickListener {
                     if (isTouchGuarded()) return@setOnLongClickListener true
                     if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
-                    bridge.longClickTile(spec)
+                    bridge.openTileDialog(spec)
                     true
                 }
             }
             val badge = FrameLayout(context).apply {
-                background = makeIosRipple(badgeGlass, badgeSize / 2f, true)
-                basePress(this, 1.08f)
+                background = badgeGlass
+                BentoMotion.attachIosPress(this, 1.08f, { config.sliderHaptics }, onDownHaptic = null) { p ->
+                    badgeGlass.setPressedHighlight(p)
+                }
                 setOnClickListener {
                     if (isTouchGuarded()) return@setOnClickListener
-                    if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
+                    if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
                     bridge.toggleTileDirect(spec)
+                    post { refreshTile(spec) }
                     postDelayed({ refreshTile(spec) }, 200)
-                    postDelayed({ refreshTile(spec) }, 560)
+                    postDelayed({ refreshTile(spec) }, 520)
                 }
                 setOnLongClickListener {
                     if (isTouchGuarded()) return@setOnLongClickListener true
                     if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
-                    bridge.longClickTile(spec)
+                    bridge.openTileDialog(spec)
                     true
                 }
             }
@@ -2589,19 +2676,19 @@ class BentoQsView(
 
             val texts = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), 0, 0, 0)
+                setPadding(dp(11), 0, 0, 0)
             }
             val titleTv = TextView(context).apply {
                 setTextColor(primaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (style != null && style.titleSizeSp > 0) style.titleSizeSp.toFloat() else config.pillTitleSize.toFloat().coerceAtLeast(13f))
-                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (style != null && style.titleSizeSp > 0) style.titleSizeSp.toFloat() else 13.5f)
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 includeFontPadding = false
             }
             val subTv = TextView(context).apply {
                 setTextColor(subCol)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (style != null && style.subtitleSizeSp > 0) style.subtitleSizeSp.toFloat() else config.pillSubtitleSize.toFloat().coerceAtLeast(12f))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (style != null && style.subtitleSizeSp > 0) style.subtitleSizeSp.toFloat() else 11.8f)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 includeFontPadding = false
@@ -2620,25 +2707,25 @@ class BentoQsView(
             return root
         }
 
-        // 1x2 / 2x2 / 4x2 iOS glass tile
+        // 1x2 / 2x2 / 4x2 iOS glass module
         val isBigCard = colSpan >= 2 && rowSpan >= 2
-        val radius = (if (colSpan == 1 && rowSpan >= 2) minOf(wPx / 2f, hPx / 2f) else 36f * density)
+        val radius = (if (colSpan == 1 && rowSpan >= 2) minOf(wPx / 2f, hPx / 2f) else minOf(wPx, hPx) * 0.24f)
             .coerceAtMost(minOf(wPx, hPx) / 2f)
-        val glass = IosGlassDrawable(inactiveFill, radius, if (colSpan == 1) 0f else smoothing, tokens, density)
+        val glass = IosGlassDrawable(inactiveFill, radius, if (colSpan == 1) 0f else smoothing, tokens, density, isDark = dark)
         val badgeSize = dp(if (style != null && style.badgeSizeDp > 0) style.badgeSizeDp else if (isBigCard) 54 else 44)
             .coerceAtMost(minOf(wPx, hPx) - dp(16))
-        val badgeGlass = IosGlassDrawable(inactiveBadge, badgeSize / 2f, 0f, tokens, density)
+        val badgeGlass = IosGlassDrawable(inactiveBadge, badgeSize / 2f, 0f, tokens, density, isDark = dark)
         val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else 26).coerceAtMost(badgeSize - dp(10))
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = if (isBigCard) Gravity.START else Gravity.CENTER_HORIZONTAL
             val pad = dp(if (isBigCard) 14 else 10)
             setPadding(pad, pad, pad, pad)
-            background = makeIosRipple(glass, radius, false)
-            basePress(this, tokens.pressScale * 0.97f)
+            background = glass
+            attachGlassPress(this, 1.035f, glass)
             setOnClickListener {
                 if (isTouchGuarded()) return@setOnClickListener
-                if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
+                if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
                 bridge.openTileDialog(spec)
                 postDelayed({ refreshTile(spec) }, 220)
                 postDelayed({ refreshTile(spec) }, 560)
@@ -2651,12 +2738,15 @@ class BentoQsView(
             }
         }
         val badge = FrameLayout(context).apply {
-            background = makeIosRipple(badgeGlass, badgeSize / 2f, true)
-            basePress(this, 1.07f)
+            background = badgeGlass
+            BentoMotion.attachIosPress(this, 1.07f, { config.sliderHaptics }, onDownHaptic = null) { p ->
+                badgeGlass.setPressedHighlight(p)
+            }
             setOnClickListener {
                 if (isTouchGuarded()) return@setOnClickListener
-                if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
+                if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
                 bridge.toggleTileDirect(spec)
+                post { refreshTile(spec) }
                 postDelayed({ refreshTile(spec) }, 200)
                 postDelayed({ refreshTile(spec) }, 560)
             }
@@ -2675,7 +2765,7 @@ class BentoQsView(
         val titleTv = TextView(context).apply {
             setTextColor(primaryText)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, if (style != null && style.titleSizeSp > 0) style.titleSizeSp.toFloat() else 13f)
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             gravity = if (isBigCard) Gravity.START else Gravity.CENTER
@@ -2701,7 +2791,6 @@ class BentoQsView(
         )
         return root
     }
-
     private fun applyIosTileState(holder: TileHolder, state: TileUiState, animate: Boolean) {
         val pal = currentPalette()
         val dark = pal.isDark

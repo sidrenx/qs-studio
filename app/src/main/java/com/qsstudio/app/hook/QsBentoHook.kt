@@ -1095,7 +1095,7 @@ object QsBentoHook {
         } else {
             (qsExp > 0.01f && qsExp < 0.99f) || (panelExp > 0.01f && panelExp < 0.99f && qsExp <= 0.01f)
         }
-        val targetLayer = if (transitioning && !config.isOneUiStyle) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
+        val targetLayer = if (transitioning && !config.isOneUiStyle && !config.isIosStyle) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
 
         // Overlapping smooth cross-fade curves (PixelOS / M3 Expressive motion):
         //   Portrait: QQS glides up & softly tucks away over qsExp 0.00 -> 0.28; Full QS fades in over qsExp 0.04 -> 0.48

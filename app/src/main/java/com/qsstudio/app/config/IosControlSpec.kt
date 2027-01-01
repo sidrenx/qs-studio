@@ -46,7 +46,7 @@ object IosControlSpec {
     const val SHADOW_EXPANDED_ELEV_DP = 24f
 
     // Timing (ms)
-    const val LONG_PRESS_MORPH_MS = 220L
+    const val LONG_PRESS_MORPH_MS = 340L
     const val EDIT_EMPTY_HOLD_MS = 500L
     const val MORPH_DURATION_MS = 280L
     const val MORPH_DISMISS_MS = 220L
