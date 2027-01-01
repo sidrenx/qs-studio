@@ -60,6 +60,24 @@ object QsBentoHook {
     private var splitShadeHooksInstalled = false
     private var bentoWasShown = false
     private var qqsWasShown = false
+    private var bentoPrewarmed = false
+    private var lastBentoRefreshMs = 0L
+    private var isTransitioningNow = false
+    private val deferredBentoRefreshRunnable = Runnable {
+        if (isTransitioningNow) return@Runnable
+        val b = bentoViewRef?.get() ?: return@Runnable
+        if (!b.isAttachedToWindow) return@Runnable
+        lastBentoRefreshMs = android.os.SystemClock.uptimeMillis()
+        runCatching { b.refreshAllStates() }
+    }
+
+    private fun scheduleDeferredBentoRefresh(delayMs: Long, force: Boolean = false) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!force && now - lastBentoRefreshMs < 450L) return
+        mainHandler.removeCallbacks(deferredBentoRefreshRunnable)
+        if (delayMs <= 0L) mainHandler.post(deferredBentoRefreshRunnable)
+        else mainHandler.postDelayed(deferredBentoRefreshRunnable, delayMs)
+    }
     private var keyguardManager: android.app.KeyguardManager? = null
     private var lastContainerKey = ""
     private var shadeRootRef: WeakReference<View>? = null
@@ -296,15 +314,24 @@ object QsBentoHook {
         if (kotlin.math.abs(target - start) < 0.02f) {
             lastQsExpansion = target
             applyVisibility()
+            if (target >= 0.95f) scheduleDeferredBentoRefresh(0L)
             return
         }
         expandAnimator = android.animation.ValueAnimator.ofFloat(start, target).apply {
-            duration = 290L
+            duration = 280L
             interpolator = com.qsstudio.app.ui.BentoMotion.emphasizedDecel
             addUpdateListener {
                 lastQsExpansion = (it.animatedValue as Float).coerceIn(0f, 1f)
                 applyVisibility()
             }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (animation === expandAnimator) {
+                        expandAnimator = null
+                        if (target >= 0.95f) scheduleDeferredBentoRefresh(0L)
+                    }
+                }
+            })
             start()
         }
     }
@@ -452,12 +479,14 @@ object QsBentoHook {
                             }
                             prevLandPull = newPull
                         } else {
-                            val qb = (qsExp * 20).toInt(); val pb = (panelExp * 20).toInt()
-                            com.qsstudio.app.config.MicroLogger.logIfChanged(
-                                "port_exp",
-                                "EXP",
-                                "setQsExpansion qs=${qb * 5}% panel=${pb * 5}% arg2=${param.args.getOrNull(2)}"
-                            )
+                            if (config.microLogEnabled) {
+                                val qb = (qsExp * 20).toInt(); val pb = (panelExp * 20).toInt()
+                                com.qsstudio.app.config.MicroLogger.logIfChanged(
+                                    "port_exp",
+                                    "EXP",
+                                    "setQsExpansion qs=${qb * 5}% panel=${pb * 5}% arg2=${param.args.getOrNull(2)}"
+                                )
+                            }
                             if (landAnimator != null || landAnimValue >= 0f) {
                                 cancelLandAnimator()
                                 prevLandPull = 0f
@@ -510,16 +539,13 @@ object QsBentoHook {
                                 applyVisibility()
                             }
                         } else {
-                            mainHandler.post {
-                                bentoViewRef?.get()?.refreshAllStates()
-                                qqsBarRef?.get()?.refreshAll()
+                                if (!isSplitShadeLandscape() && lastQsExpansion < 0.9f) {
+                                    animateQsExpansionTo(1f)
+                                } else {
+                                    applyVisibility()
+                                    scheduleDeferredBentoRefresh(0L)
+                                }
                             }
-                            if (!isSplitShadeLandscape() && lastQsExpansion < 0.9f) {
-                                animateQsExpansionTo(1f)
-                            } else {
-                                applyVisibility()
-                            }
-                        }
                     }
                 }
             })
@@ -636,7 +662,10 @@ object QsBentoHook {
                             cancelExpandAnimator()
                             stopMediaTicker()
                             mainHandler.removeCallbacks(tileFlushRunnable)
+                            mainHandler.removeCallbacks(deferredBentoRefreshRunnable)
                             tileFlushScheduled = false
+                            bentoPrewarmed = false
+                            isTransitioningNow = false
                             pendingTileSpecs.clear()
                             lastContainerKey = ""
                             resetQqsTouchState()
@@ -1167,8 +1196,11 @@ object QsBentoHook {
             (if (landAnimValue >= 0f) landAnimValue else minOf(qsExp, panelExp)).coerceIn(0f, 1f)
         } else 0f
 
-        // Pre-warm Bento Full QS silently once shade begins pulling so transition has ZERO frame drop
-        if (active && (panelExp > 0.04f || landPull > 0.02f) && bento.isLayoutEmpty()) {
+        val shadeOpen = active && (panelExp > 0.02f || qsExp > 0.02f || landPull > 0.02f)
+
+        // Pre-warm Bento Full QS while QQS is open (View.INVISIBLE = pre-measured & laid out,
+        // zero touch interception, zero draw cost, zero layout stall when swiping QQS -> Full QS!)
+        if (shadeOpen && bento.isLayoutEmpty()) {
             applyContainerLayoutForOrientation()
             bento.ensureLayoutBuilt()
         }
@@ -1178,86 +1210,81 @@ object QsBentoHook {
         } else {
             (qsExp > 0.01f && qsExp < 0.99f) || (panelExp > 0.01f && panelExp < 0.99f && qsExp <= 0.01f)
         }
-        val targetLayer = if (transitioning && !config.isOneUiStyle && !config.isIosStyle) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
+        isTransitioningNow = transitioning
 
-        // Overlapping smooth cross-fade curves (PixelOS / M3 Expressive motion):
-        //   Portrait: QQS glides up & softly tucks away over qsExp 0.00 -> 0.28; Full QS fades in over qsExp 0.04 -> 0.48
-        //   Landscape split-shade: Full QS card glides & extends down naturally across the entire 0 -> 1 shade pull
-        val qqsEnter = smoothStep((panelExp - 0.08f) / 0.30f)
-        val qqsExit = smoothStep(qsExp / 0.34f)
+        // Full-range finger-locked QQS <-> Full QS curves (zero halfway freeze):
+        //   QQS glides up & fades out across qsExp 0.00 -> 0.44
+        //   Full QS fades in smoothly across qsExp 0.06 -> 0.64 while gliding across 0.02 -> 1.00
+        val qqsEnter = smoothStep((panelExp - 0.06f) / 0.28f)
+        val qqsExit = smoothStep(qsExp / 0.44f)
         val qqsAlpha = if (active && !isSplitLand && !bento.isEditing && config.showBentoQqs && qqs != null) {
             (qqsEnter * (1f - qqsExit)).coerceIn(0f, 1f)
         } else 0f
 
         val editLocked = active && bento.isEditing && bridgeRef?.isDeviceLocked() != true && (if (isSplitLand) landPull > 0.18f else qsExp > 0.18f)
-        val bentoRaw = if (!active) {
+        val bentoMotionRaw = if (!active) {
             0f
         } else if (isSplitLand) {
             ((landPull - 0.01f) / 0.92f).coerceIn(0f, 1f)
-        } else if (qsExp > 0.03f) {
-            ((qsExp - 0.03f) / 0.49f).coerceIn(0f, 1f)
+        } else if (qsExp > 0.02f) {
+            ((qsExp - 0.02f) / 0.98f).coerceIn(0f, 1f)
         } else 0f
         val bentoAlpha = if (editLocked) 1f else if (isSplitLand) {
             smoothStep(((landPull - 0.01f) / 0.55f).coerceIn(0f, 1f))
-        } else {
-            smoothStep(bentoRaw)
-        }
-        val bentoMotion = if (editLocked) 1f else com.qsstudio.app.ui.BentoMotion.emphasizedDecel.getInterpolation(bentoRaw)
+        } else if (qsExp > 0.06f) {
+            smoothStep(((qsExp - 0.06f) / 0.58f).coerceIn(0f, 1f))
+        } else 0f
+        val bentoMotion = if (editLocked) 1f else com.qsstudio.app.ui.BentoMotion.emphasizedDecel.getInterpolation(bentoMotionRaw)
 
         val anyCustomVisible = active && (bentoAlpha > 0.01f || qqsAlpha > 0.01f)
 
         if (anyCustomVisible) {
-            applyContainerLayoutForOrientation()
-
-            // Full QS (Bento)
+            // 1) Full QS (Bento)
             if (bentoAlpha > 0.01f) {
-                if (bento.layerType != targetLayer) bento.setLayerType(targetLayer, null)
                 if (bento.visibility != View.VISIBLE) {
                     bento.visibility = View.VISIBLE
-                    if (!bentoWasShown) {
-                        bentoWasShown = true
-                        bento.notifyPanelOpened()
-                        bento.refreshAllStates()
-                    }
                 }
-                if (if (isSplitLand) landPull > 0.02f else qsExp > 0.06f) bringToFrontIfNeeded(bento)
-                if (isSplitLand) {
-                    if (bento.width > 0) bento.pivotX = bento.width * 0.5f
-                    bento.pivotY = 0f
-                    val slideDist = (bento.height.takeIf { it > 0 } ?: bento.resources.displayMetrics.heightPixels).toFloat() * 0.28f
-                    bento.alpha = bentoAlpha
-                    bento.translationY = (1f - bentoMotion) * (-slideDist)
-                    val bScale = 0.93f + 0.07f * bentoMotion
-                    bento.scaleX = bScale
-                    bento.scaleY = bScale
-                    bento.setOneUiExpansionProgress(if (editLocked) 1f else bentoMotion)
-                } else {
-                    if (bento.height > 0) bento.pivotY = bento.height * 0.16f
-                    bento.alpha = bentoAlpha
-                    bento.translationY = (1f - bentoMotion) * (-16f * d)
-                    val bScale = 0.972f + 0.028f * bentoMotion
-                    bento.scaleX = bScale
-                    bento.scaleY = bScale
-                    bento.setOneUiExpansionProgress(if (editLocked) 1f else bentoMotion)
+                if (!bentoWasShown) {
+                    bentoWasShown = true
+                    bento.notifyPanelOpened()
+                    // Do NOT run synchronous 20-IPC refreshAllStates() on frame 1 of swipe!
+                    // If already settled (or not transitioning), refresh on next frame; else wait for settle.
+                    if (!transitioning) scheduleDeferredBentoRefresh(0L)
+                } else if (!transitioning && (if (isSplitLand) landPull >= 0.99f else qsExp >= 0.99f)) {
+                    scheduleDeferredBentoRefresh(0L)
                 }
+                // Fixed child order + zero-layout Z-order swap (no bringToFront() requestLayout!)
+                val bentoZ = if (bentoAlpha >= qqsAlpha) 26f * d else 0f
+                if (bento.translationZ != bentoZ) bento.translationZ = bentoZ
+                val slideDist = (bento.height.takeIf { it > 0 } ?: bento.resources.displayMetrics.heightPixels).toFloat() * 0.28f
+                bento.applyExpansionTransition(
+                    alpha = bentoAlpha,
+                    motion = bentoMotion,
+                    isSplitLand = isSplitLand,
+                    transitioning = transitioning && !editLocked,
+                    slideDistPx = slideDist
+                )
             } else {
                 if (bentoWasShown) {
                     bentoWasShown = false
                     bento.resetToMainPage()
                 }
-                if (bento.layerType != View.LAYER_TYPE_NONE) bento.setLayerType(View.LAYER_TYPE_NONE, null)
-                bento.alpha = 0f
-                bento.translationY = 0f
-                bento.scaleX = 1f
-                bento.scaleY = 1f
-                bento.setOneUiExpansionProgress(0f)
-                if (bento.visibility != View.GONE) bento.visibility = View.GONE
+                bento.resetTransitionHidden()
+                if (bento.translationZ != 0f) bento.translationZ = 0f
+                // Keep INVISIBLE (pre-measured) while shade is open so QQS -> Full QS has ZERO layout hitch!
+                val hiddenVis = if (!isSplitLand && shadeOpen) View.INVISIBLE else View.GONE
+                if (bento.visibility != hiddenVis) bento.visibility = hiddenVis
+                if (!isSplitLand && shadeOpen && !bentoPrewarmed) {
+                    bentoPrewarmed = true
+                    scheduleDeferredBentoRefresh(delayMs = 110L, force = true)
+                }
             }
 
-            // Short QS (QQS)
+            // 2) Short QS (QQS)
             if (qqs != null) {
                 if (qqsAlpha > 0.01f) {
-                    if (qqs.layerType != targetLayer) qqs.setLayerType(targetLayer, null)
+                    val qqsLayer = if (transitioning) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
+                    if (qqs.layerType != qqsLayer) qqs.setLayerType(qqsLayer, null)
                     if (qqs.visibility != View.VISIBLE) {
                         qqs.visibility = View.VISIBLE
                         if (!qqsWasShown) {
@@ -1266,39 +1293,44 @@ object QsBentoHook {
                         }
                     }
                     installShadeRootTouchForwarder(qqs)
-                    if (qsExp <= 0.06f) bringToFrontIfNeeded(qqs)
+                    val qqsZ = if (qqsAlpha > bentoAlpha) 26f * d else 0f
+                    if (qqs.elevation != qqsZ) qqs.elevation = qqsZ
+                    if (qqs.translationZ != qqsZ) qqs.translationZ = qqsZ
                     if (qqs.height > 0) qqs.pivotY = 0f
-                    qqs.elevation = 24f * d
-                    qqs.translationZ = 24f * d
                     qqs.alpha = qqsAlpha
-                    qqs.translationY = (-18f * d) * qqsExit
-                    val qScale = 1f - 0.042f * qqsExit
+                    qqs.translationY = (-24f * d) * qqsExit
+                    val qScale = 1f - 0.048f * qqsExit
                     qqs.scaleX = qScale
                     qqs.scaleY = qScale
                 } else {
                     qqsWasShown = false
                     resetQqsTouchState(qqs)
                     if (qqs.layerType != View.LAYER_TYPE_NONE) qqs.setLayerType(View.LAYER_TYPE_NONE, null)
-                    qqs.elevation = 0f
-                    qqs.translationZ = 0f
+                    if (qqs.elevation != 0f) qqs.elevation = 0f
+                    if (qqs.translationZ != 0f) qqs.translationZ = 0f
                     qqs.alpha = 0f
                     qqs.translationY = 0f
                     qqs.scaleX = 1f
                     qqs.scaleY = 1f
-                    if (qqs.visibility != View.GONE) qqs.visibility = View.GONE
+                    // Keep INVISIBLE while Full QS is open so swiping back up to QQS has ZERO layout hitch!
+                    val qHidden = if (!isSplitLand && config.showBentoQqs && shadeOpen) View.INVISIBLE else View.GONE
+                    if (qqs.visibility != qHidden) qqs.visibility = qHidden
                 }
             }
-            val qqsPar = qqs?.parent as? View
-            val qB = (qsExp * 10).toInt(); val pB = (panelExp * 10).toInt(); val lB = (landPull * 10).toInt()
-            val baB = (bento.alpha * 10).toInt(); val qaB = ((qqs?.alpha ?: 0f) * 10).toInt()
-            com.qsstudio.app.config.MicroLogger.logIfChanged(
-                "vis_state",
-                if (isSplitLand) "LAND" else "EXP",
-                "applyVis qs=${qB * 10}% pan=${pB * 10}% lPull=${lB * 10}% bento=(v=${bento.visibility},a=${baB * 10}%,${bento.width}x${bento.height}) qqs=(v=${qqs?.visibility},a=${qaB * 10}%,${qqs?.width}x${qqs?.height},mh=${qqs?.measuredHeight},parH=${qqsPar?.height}) stockV=${stock?.visibility}"
-            )
+
+            if (config.microLogEnabled) {
+                val qqsPar = qqs?.parent as? View
+                val qB = (qsExp * 10).toInt(); val pB = (panelExp * 10).toInt(); val lB = (landPull * 10).toInt()
+                val baB = (bentoAlpha * 10).toInt(); val qaB = ((qqs?.alpha ?: 0f) * 10).toInt()
+                com.qsstudio.app.config.MicroLogger.logIfChanged(
+                    "vis_state",
+                    if (isSplitLand) "LAND" else "EXP",
+                    "applyVis qs=${qB * 10}% pan=${pB * 10}% lPull=${lB * 10}% bento=(v=${bento.visibility},a=${baB * 10}%,${bento.width}x${bento.height}) qqs=(v=${qqs?.visibility},a=${qaB * 10}%,${qqs?.width}x${qqs?.height},mh=${qqs?.measuredHeight},parH=${qqsPar?.height}) stockV=${stock?.visibility}"
+                )
+            }
 
             if (stock != null) {
-                stock.alpha = 0f
+                if (stock.alpha != 0f) stock.alpha = 0f
                 if (stock.visibility != View.INVISIBLE) stock.visibility = View.INVISIBLE
             }
             setStockMediaHidden(bento.rootView, true)
@@ -1306,15 +1338,17 @@ object QsBentoHook {
         } else {
             bentoWasShown = false
             qqsWasShown = false
-            if (bento.layerType != View.LAYER_TYPE_NONE) bento.setLayerType(View.LAYER_TYPE_NONE, null)
-            bento.alpha = 0f
-            bento.translationY = 0f
-            bento.scaleX = 1f
-            bento.scaleY = 1f
-            bento.setOneUiExpansionProgress(0f)
-                if (bento.visibility != View.GONE) bento.visibility = View.GONE
+            bentoPrewarmed = false
+            isTransitioningNow = false
+            mainHandler.removeCallbacks(deferredBentoRefreshRunnable)
+            bento.resetTransitionHidden()
+            if (bento.translationZ != 0f) bento.translationZ = 0f
+            if (bento.visibility != View.GONE) bento.visibility = View.GONE
             if (qqs != null) {
+                resetQqsTouchState(qqs)
                 if (qqs.layerType != View.LAYER_TYPE_NONE) qqs.setLayerType(View.LAYER_TYPE_NONE, null)
+                if (qqs.elevation != 0f) qqs.elevation = 0f
+                if (qqs.translationZ != 0f) qqs.translationZ = 0f
                 qqs.alpha = 0f
                 qqs.translationY = 0f
                 qqs.scaleX = 1f
@@ -1322,7 +1356,7 @@ object QsBentoHook {
                 if (qqs.visibility != View.GONE) qqs.visibility = View.GONE
             }
             if (stock != null) {
-                stock.alpha = 1f
+                if (stock.alpha != 1f) stock.alpha = 1f
                 if (stock.visibility != View.VISIBLE) stock.visibility = View.VISIBLE
             }
             setStockMediaHidden(bento.rootView, false)
@@ -1334,6 +1368,10 @@ object QsBentoHook {
     private val mediaTickRunnable = object : Runnable {
         override fun run() {
             if (!tickerRunning) return
+            if (isTransitioningNow) {
+                mainHandler.postDelayed(this, 260L)
+                return
+            }
             var keepTicking = false
             runCatching {
                 val bento = bentoViewRef?.get()

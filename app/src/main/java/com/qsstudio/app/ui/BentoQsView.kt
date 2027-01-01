@@ -85,48 +85,98 @@ class BentoQsView(
         private set
     var onEditModeChanged: ((Boolean) -> Unit)? = null
 
-    private var lastIosExpProgress = -1f
+    private var panelBlurDrawable: android.graphics.drawable.Drawable? = null
+    private var panelTintDrawable: android.graphics.drawable.Drawable? = null
+    private var lastBgAlpha255: Int = 255
+    private var lastResolvedTopClearance: Int = -1
+
+    private fun activeContentHost(): View =
+        if (config.isOneUiStyle && oneUiPanelView != null) oneUiPanelView!! else outerColumn
+
+    private fun syncPanelBackdropAlpha(alpha01: Float) {
+        val a255 = (alpha01.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+        if (a255 == lastBgAlpha255) return
+        lastBgAlpha255 = a255
+        panelBlurDrawable?.alpha = a255
+        panelTintDrawable?.alpha = a255
+    }
+
+    /**
+     * 120Hz zero-jank expansion driver:
+     * - Portrait: keeps root stationary so BackgroundBlurDrawable never shifts bounds;
+     *   fades blur/tint alpha smoothly while GPU hardware-layer animating only the content host.
+     * - Landscape split-shade: glides the rounded QS card cleanly without offscreen blur clipping.
+     */
+    fun applyExpansionTransition(
+        alpha: Float,
+        motion: Float,
+        isSplitLand: Boolean,
+        transitioning: Boolean,
+        slideDistPx: Float
+    ) {
+        val content = activeContentHost()
+        if (isSplitLand) {
+            syncPanelBackdropAlpha(1f)
+            if (content.layerType != View.LAYER_TYPE_NONE) content.setLayerType(View.LAYER_TYPE_NONE, null)
+            if (content.alpha != 1f) content.alpha = 1f
+            if (content.translationY != 0f) content.translationY = 0f
+            if (content.scaleX != 1f) content.scaleX = 1f
+            if (content.scaleY != 1f) content.scaleY = 1f
+            if (iosDots.visibility == View.VISIBLE && iosDots.alpha != 1f) iosDots.alpha = 1f
+
+            if (layerType != View.LAYER_TYPE_NONE) setLayerType(View.LAYER_TYPE_NONE, null)
+            if (width > 0) pivotX = width * 0.5f
+            pivotY = 0f
+            this.alpha = alpha
+            this.translationY = (1f - motion) * (-slideDistPx)
+            val bScale = 0.93f + 0.07f * motion
+            this.scaleX = bScale
+            this.scaleY = bScale
+            return
+        }
+
+        // Portrait: root stays locked at identity; only backdrop alpha + content hardware layer animate
+        if (layerType != View.LAYER_TYPE_NONE) setLayerType(View.LAYER_TYPE_NONE, null)
+        if (this.alpha != 1f) this.alpha = 1f
+        if (this.translationY != 0f) this.translationY = 0f
+        if (this.scaleX != 1f) this.scaleX = 1f
+        if (this.scaleY != 1f) this.scaleY = 1f
+
+        syncPanelBackdropAlpha(alpha)
+
+        val targetLayer = if (transitioning) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
+        if (content.layerType != targetLayer) content.setLayerType(targetLayer, null)
+        if (content.width > 0) content.pivotX = content.width * 0.5f
+        if (content.height > 0) content.pivotY = content.height * 0.12f
+        content.alpha = alpha
+        content.translationY = (1f - motion) * (-30f * density)
+        val sc = 0.945f + 0.055f * motion
+        content.scaleX = sc
+        content.scaleY = sc
+        if (iosDots.visibility == View.VISIBLE) iosDots.alpha = alpha
+    }
+
+    fun resetTransitionHidden() {
+        syncPanelBackdropAlpha(0f)
+        if (layerType != View.LAYER_TYPE_NONE) setLayerType(View.LAYER_TYPE_NONE, null)
+        if (this.alpha != 1f) this.alpha = 1f
+        if (this.translationY != 0f) this.translationY = 0f
+        if (this.scaleX != 1f) this.scaleX = 1f
+        if (this.scaleY != 1f) this.scaleY = 1f
+        val content = activeContentHost()
+        if (content.layerType != View.LAYER_TYPE_NONE) content.setLayerType(View.LAYER_TYPE_NONE, null)
+        content.alpha = 0f
+        content.translationY = 0f
+        content.scaleX = 1f
+        content.scaleY = 1f
+        if (iosDots.visibility == View.VISIBLE) iosDots.alpha = 0f
+    }
 
     fun setOneUiExpansionProgress(progress: Float) {
         if (config.isOneUiStyle) {
-            oneUiPanelView?.setExpansionProgress(progress)
-            return
-        }
-        if (config.isIosStyle) {
-            applyIosExpansionProgress(progress)
+            oneUiPanelView?.setExpansionProgress(1f)
         }
     }
-
-    private fun applyIosExpansionProgress(progress: Float) {
-        val p = progress.coerceIn(0f, 1f)
-        if (kotlin.math.abs(p - lastIosExpProgress) < 0.002f) return
-        lastIosExpProgress = p
-        val pageHost = if (usingPagedMode) {
-            pager.getChildAt(pager.currentPage.coerceIn(0, (pager.childCount - 1).coerceAtLeast(0))) as? ViewGroup
-        } else {
-            rootColumn
-        } ?: return
-        val grid = (pageHost.getChildAt(0) as? FrameLayout) ?: return
-        val rowStepPx = dp(86).coerceAtLeast(1)
-        for (i in 0 until grid.childCount) {
-            val child = grid.getChildAt(i)
-            if (isEditing || p >= 0.995f) {
-                if (child.scaleX != 1f) child.scaleX = 1f
-                if (child.scaleY != 1f) child.scaleY = 1f
-                if (child.translationY != 0f) child.translationY = 0f
-            } else {
-                val rowIdx = (child.top / rowStepPx).coerceIn(0, 5)
-                val delay = rowIdx * 0.045f
-                val local = ((p - delay) / (1f - delay).coerceAtLeast(0.2f)).coerceIn(0f, 1f)
-                val eased = 1f - (1f - local) * (1f - local)
-                val sc = 0.90f + 0.10f * eased
-                child.scaleX = sc
-                child.scaleY = sc
-                child.translationY = (1f - eased) * (-dpF(10 + rowIdx * 3))
-            }
-        }
-    }
-
     fun resetToMainPage() {
         if (config.isOneUiStyle) {
             oneUiPanelView?.resetToMainPage()
@@ -976,6 +1026,7 @@ class BentoQsView(
             }
         )
         setOnApplyWindowInsetsListener { _, insets ->
+            lastResolvedTopClearance = -1
             post { updateTopClearance() }
             insets
         }
@@ -1281,9 +1332,8 @@ class BentoQsView(
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         if (changedView === this && visibility == View.VISIBLE) {
-            ensureLayoutBuilt()
-            requestLayout()
-            post { updateTopClearance() }
+            if (isLayoutEmpty()) ensureLayoutBuilt()
+            if (lastResolvedTopClearance <= 0) post { updateTopClearance() }
         }
     }
 
@@ -1308,6 +1358,7 @@ class BentoQsView(
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
         lastBuiltWidthPx = -1
+        lastResolvedTopClearance = -1
         com.qsstudio.app.config.MicroLogger.log("FULL", "onConfigChanged orient=${newConfig?.orientation} uiMode=${newConfig?.uiMode} w=$width h=$height")
         post {
             val w = if (width > 0) width else resources.displayMetrics.widthPixels
@@ -1324,12 +1375,14 @@ class BentoQsView(
     private fun tryCreateBackgroundBlur(blurRadiusPx: Int): android.graphics.drawable.Drawable? {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return null
         if (!isAttachedToWindow || blurRadiusPx <= 0) return null
+        // Cap full-screen live blur at 48dp (~120px) for locked 120Hz GPU fill-rate while keeping creamy frost
+        val safeRadius = blurRadiusPx.coerceAtMost(dp(48))
         return runCatching {
             val mGetRoot = View::class.java.getMethod("getViewRootImpl")
             val vri = mGetRoot.invoke(this) ?: return@runCatching null
             val mCreate = vri.javaClass.getMethod("createBackgroundBlurDrawable")
             val blurD = mCreate.invoke(vri) as? android.graphics.drawable.Drawable ?: return@runCatching null
-            blurD.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).invoke(blurD, blurRadiusPx)
+            blurD.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).invoke(blurD, safeRadius)
             blurD
         }.getOrNull()
     }
@@ -1348,6 +1401,30 @@ class BentoQsView(
         val alpha = pal.panelAlpha
         val isSplitLand = isLandscapeView() && config.landscapeSplitShade
         val cardRadiusPx = if (isSplitLand) dpF(28) else 0f
+        val effectiveAlpha255 = if (isSplitLand) 255 else lastBgAlpha255.coerceIn(0, 255)
+
+        fun installBackdrop(blur: android.graphics.drawable.Drawable?, tint: android.graphics.drawable.Drawable?) {
+            panelBlurDrawable = blur
+            panelTintDrawable = tint
+            blur?.alpha = effectiveAlpha255
+            tint?.alpha = effectiveAlpha255
+            val rawBg: android.graphics.drawable.Drawable? = when {
+                blur != null && tint != null -> android.graphics.drawable.LayerDrawable(arrayOf(blur, tint))
+                tint != null -> tint
+                blur != null -> blur
+                else -> null
+            }
+            background = if (rawBg != null && isSplitLand) {
+                noPadInset(rawBg, dp(4), dp(2), dp(10), dp(10))
+            } else {
+                rawBg
+            }
+            clipToOutline = false
+            if (paddingLeft != 0 || paddingTop != 0 || paddingRight != 0 || paddingBottom != 0) {
+                setPadding(0, 0, 0, 0)
+            }
+        }
+
         if (config.isIosStyle) {
             val tokens = config.tokens()
             val scrimColor = com.qsstudio.app.config.IosSemanticColors.panelScrimColor(pal.isDark)
@@ -1356,75 +1433,34 @@ class BentoQsView(
                 setColor(QsConfig.applyAlpha(scrimColor, dimA))
                 if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
             }
-            val blurPx = dp(tokens.backdropBlurRadiusDp)
-            val blur = tryCreateBackgroundBlur(blurPx)?.also { bd ->
+            val blur = tryCreateBackgroundBlur(dp(tokens.backdropBlurRadiusDp))?.also { bd ->
                 if (cardRadiusPx > 0f) {
                     runCatching {
                         bd.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(bd, cardRadiusPx)
                     }
                 }
             }
-            val rawBg: android.graphics.drawable.Drawable = if (blur != null) {
-                android.graphics.drawable.LayerDrawable(arrayOf(blur, tint))
-            } else tint
-            background = if (isSplitLand) noPadInset(rawBg, dp(4), dp(2), dp(10), dp(10)) else rawBg
-            clipToOutline = false
-            if (paddingLeft != 0 || paddingTop != 0 || paddingRight != 0 || paddingBottom != 0) {
-                setPadding(0, 0, 0, 0)
-            }
+            installBackdrop(blur, tint)
             return
         }
-        if (config.isRealmeStyle) {
+        if (config.isRealmeStyle || config.isOneUiStyle) {
             val tokens = config.tokens()
             val tint = GradientDrawable().apply {
                 setColor(QsConfig.applyAlpha(base, alpha))
                 if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
             }
-            val blurPx = dp(tokens.backdropBlurRadiusDp)
-            val blur = tryCreateBackgroundBlur(blurPx)?.also { bd ->
+            val blur = tryCreateBackgroundBlur(dp(tokens.backdropBlurRadiusDp))?.also { bd ->
                 if (cardRadiusPx > 0f) {
                     runCatching {
                         bd.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(bd, cardRadiusPx)
                     }
                 }
             }
-            val rawBg: android.graphics.drawable.Drawable = if (blur != null) {
-                android.graphics.drawable.LayerDrawable(arrayOf(blur, tint))
-            } else tint
-            background = if (isSplitLand) noPadInset(rawBg, dp(4), dp(2), dp(10), dp(10)) else rawBg
-            clipToOutline = false
-            if (paddingLeft != 0 || paddingTop != 0 || paddingRight != 0 || paddingBottom != 0) {
-                setPadding(0, 0, 0, 0)
-            }
-            return
-        }
-        if (config.isOneUiStyle) {
-            val tokens = config.tokens()
-            val tint = GradientDrawable().apply {
-                setColor(QsConfig.applyAlpha(base, alpha))
-                if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
-            }
-            val blurPx = dp(tokens.backdropBlurRadiusDp)
-            val blur = tryCreateBackgroundBlur(blurPx)?.also { bd ->
-                if (cardRadiusPx > 0f) {
-                    runCatching {
-                        bd.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(bd, cardRadiusPx)
-                    }
-                }
-            }
-            val rawBg: android.graphics.drawable.Drawable = if (blur != null) {
-                android.graphics.drawable.LayerDrawable(arrayOf(blur, tint))
-            } else tint
-            background = if (isSplitLand) noPadInset(rawBg, dp(4), dp(2), dp(10), dp(10)) else rawBg
-            clipToOutline = false
-            if (paddingLeft != 0 || paddingTop != 0 || paddingRight != 0 || paddingBottom != 0) {
-                setPadding(0, 0, 0, 0)
-            }
+            installBackdrop(blur, tint)
             return
         }
         if (alpha <= 0 && !(config.panelTranslucentMode && config.transparencyIntensity > 0)) {
-            background = null
-            clipToOutline = false
+            installBackdrop(null, null)
         } else if (config.panelTranslucentMode) {
             val topA = (alpha * 0.42f).roundToInt().coerceIn(0, 255)
             val tint = GradientDrawable(
@@ -1433,7 +1469,6 @@ class BentoQsView(
             ).apply {
                 if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
             }
-            // Scale subtle frosted blur radius cleanly from transparency intensity (10..100% -> 14..78px)
             val blurPx = (14 + ((config.transparencyIntensity.coerceIn(0, 100) / 100f) * 64f)).roundToInt()
             val blur = if (config.transparencyIntensity > 0) tryCreateBackgroundBlur(blurPx)?.also { bd ->
                 if (cardRadiusPx > 0f) {
@@ -1442,31 +1477,13 @@ class BentoQsView(
                     }
                 }
             } else null
-            val rawBg: android.graphics.drawable.Drawable = if (blur != null) {
-                android.graphics.drawable.LayerDrawable(arrayOf(blur, tint))
-            } else {
-                tint
-            }
-            background = if (isSplitLand) {
-                noPadInset(rawBg, dp(4), dp(2), dp(10), dp(10))
-            } else {
-                rawBg
-            }
-            clipToOutline = false
+            installBackdrop(blur, tint)
         } else {
             val solid = GradientDrawable().apply {
                 setColor(QsConfig.applyAlpha(base, alpha))
                 if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
             }
-            background = if (isSplitLand) {
-                noPadInset(solid, dp(4), dp(2), dp(10), dp(10))
-            } else {
-                solid
-            }
-            clipToOutline = false
-        }
-        if (paddingLeft != 0 || paddingTop != 0 || paddingRight != 0 || paddingBottom != 0) {
-            setPadding(0, 0, 0, 0)
+            installBackdrop(null, solid)
         }
     }
 
@@ -3317,6 +3334,7 @@ class BentoQsView(
         val isLand = isLandscapeView()
         val isSplitLand = isLand && config.landscapeSplitShade
         val targetTop = resolveTopPaddingPx(isLand) + if (isSplitLand) dp(2) else 0
+        lastResolvedTopClearance = targetTop
         if (config.isOneUiStyle) {
             oneUiPanelView?.syncLandscapeBounds(targetTop)
         }

@@ -297,8 +297,16 @@ class IosConnectivityView(
     private fun dpF(v: Float) = v * density
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val cardRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
     private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var cardPressed = false
+    private var cachedW = -1f
+    private var cachedH = -1f
+    private var cachedDark = true
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = dpF(0.75f)
@@ -459,33 +467,53 @@ class IosConnectivityView(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val scale = min(w, h) / 160f
-        val inset = if (tokens.rimStrokeDp > 0f && tokens.rimTopAlpha > 0) (tokens.rimStrokeDp * density) * 0.5f else 0f
-        val cardRadius = (IosControlSpec.RADIUS_MODULE_DP * scale - inset)
-            .coerceAtLeast(0f)
-            .coerceAtMost(min(w, h) * 0.5f)
-        buildSquirclePath(cardPath, inset, inset, w - inset, h - inset, cardRadius, tokens.cornerSmoothing)
+        val hasRim = tokens.rimStrokeDp > 0f && tokens.rimTopAlpha > 0
+        if (w != cachedW || h != cachedH || isDark != cachedDark) {
+            cachedW = w; cachedH = h; cachedDark = isDark
+            val scale = min(w, h) / 160f
+            val inset = if (hasRim) (tokens.rimStrokeDp * density) * 0.5f else 0f
+            val cardRadius = (IosControlSpec.RADIUS_MODULE_DP * scale - inset)
+                .coerceAtLeast(0f)
+                .coerceAtMost(min(w, h) * 0.5f)
+            buildSquirclePath(cardPath, inset, inset, w - inset, h - inset, cardRadius, tokens.cornerSmoothing)
+            sheenPaint.shader = LinearGradient(
+                inset, inset, inset, h - inset,
+                intArrayOf(
+                    Color.argb(if (isDark) 34 else 76, 255, 255, 255),
+                    Color.argb(if (isDark) 6 else 14, 255, 255, 255),
+                    Color.argb(if (isDark) 18 else 36, 255, 255, 255)
+                ),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            if (hasRim) {
+                val topA = if (isDark) tokens.rimTopAlpha else (tokens.rimTopAlpha * 1.75f).toInt().coerceAtMost(195)
+                val midA = if (isDark) tokens.rimMidAlpha else (tokens.rimMidAlpha * 2.8f).toInt().coerceAtMost(64)
+                val botA = if (isDark) tokens.rimBottomAlpha else (tokens.rimBottomAlpha * 1.9f).toInt().coerceAtMost(112)
+                cardRimPaint.strokeWidth = tokens.rimStrokeDp * density
+                cardRimPaint.shader = LinearGradient(
+                    inset, inset, w - inset, h - inset,
+                    intArrayOf(
+                        Color.argb(topA, 255, 255, 255),
+                        Color.argb(midA, 255, 255, 255),
+                        Color.argb(botA, 255, 255, 255)
+                    ),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            } else {
+                cardRimPaint.shader = null
+            }
+            layoutCells()
+        }
         fillPaint.color = IosSemanticColors.inactiveTileFill(isDark, tinted)
         canvas.drawPath(cardPath, fillPaint)
-        sheenPaint.shader = LinearGradient(
-            inset, inset, inset, h - inset,
-            intArrayOf(
-                Color.argb(if (isDark) 34 else 76, 255, 255, 255),
-                Color.argb(if (isDark) 6 else 14, 255, 255, 255),
-                Color.argb(if (isDark) 18 else 36, 255, 255, 255)
-            ),
-            floatArrayOf(0f, 0.52f, 1f),
-            Shader.TileMode.CLAMP
-        )
         canvas.drawPath(cardPath, sheenPaint)
-        sheenPaint.shader = null
         if (cardPressed) {
             pressPaint.color = Color.argb(if (isDark) 32 else 48, 255, 255, 255)
             canvas.drawPath(cardPath, pressPaint)
         }
-        drawGlassRim(canvas, cardPath, inset, inset, w - inset, h - inset, tokens, density, isDark)
-
-        layoutCells()
+        if (hasRim) canvas.drawPath(cardPath, cardRimPaint)
         for (i in cells.indices) {
             val c = cells[i]
             if (!cellInit[i]) {

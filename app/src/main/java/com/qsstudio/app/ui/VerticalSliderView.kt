@@ -162,6 +162,9 @@ class VerticalSliderView(
     private val iconDrawable = BentoIconDrawable(icon, iconColorOnFill, density = density)
     private val muteIconDrawable by lazy { BentoIconDrawable(BentoIcon.VOLUME_MUTE, iconColorOnFill, density = density) }
     private val iosSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var lastIosDrawW = -1f
+    private var lastIosDrawH = -1f
+    private var lastIosDrawDark = true
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     private var downX = 0f
@@ -310,29 +313,42 @@ class VerticalSliderView(
     private fun drawIosSlider(canvas: Canvas, w: Float, h: Float, iconSize: Float, half: Int) {
         val strokeW = 1f * density
         val inset = strokeW * 0.5f
-        val r = (minOf(w, h) * 0.5f - inset).coerceAtLeast(0f)
-        rect.set(inset, inset, w - inset, h - inset)
-        buildSquirclePath(iosPath, inset, inset, w - inset, h - inset, r, 0.6f)
+        if (w != lastIosDrawW || h != lastIosDrawH || iosDark != lastIosDrawDark) {
+            lastIosDrawW = w; lastIosDrawH = h; lastIosDrawDark = iosDark
+            val r = (minOf(w, h) * 0.5f - inset).coerceAtLeast(0f)
+            buildSquirclePath(iosPath, inset, inset, w - inset, h - inset, r, 0.6f)
+            iosSheenPaint.shader = LinearGradient(
+                0f, 0f, 0f, h,
+                intArrayOf(
+                    Color.argb(if (iosDark) 30 else 64, 255, 255, 255),
+                    Color.argb(6, 255, 255, 255),
+                    Color.argb(if (iosDark) 14 else 28, 255, 255, 255)
+                ),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            val rimTop = if (iosDark) 97 else 172
+            val rimMid = if (iosDark) 15 else 44
+            val rimBot = if (iosDark) 46 else 92
+            iosRimPaint.strokeWidth = strokeW
+            iosRimPaint.shader = LinearGradient(
+                inset, inset, w - inset, h - inset,
+                intArrayOf(
+                    Color.argb(rimTop, 255, 255, 255),
+                    Color.argb(rimMid, 255, 255, 255),
+                    Color.argb(rimBot, 255, 255, 255)
+                ),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
 
         canvas.save()
         canvas.clipPath(iosPath)
         iosTrackPaint.color = com.qsstudio.app.config.IosSemanticColors.sliderTrackFill(iosDark, iosTinted)
         iosFillPaint.color = com.qsstudio.app.config.IosSemanticColors.sliderActiveFill(iosDark)
         canvas.drawRect(0f, 0f, w, h, iosTrackPaint)
-
-        // Subtle optical vertical sheen across the translucent glass track
-        iosSheenPaint.shader = LinearGradient(
-            0f, 0f, 0f, h,
-            intArrayOf(
-                Color.argb(if (iosDark) 30 else 64, 255, 255, 255),
-                Color.argb(6, 255, 255, 255),
-                Color.argb(if (iosDark) 14 else 28, 255, 255, 255)
-            ),
-            floatArrayOf(0f, 0.5f, 1f),
-            Shader.TileMode.CLAMP
-        )
         canvas.drawRect(0f, 0f, w, h, iosSheenPaint)
-        iosSheenPaint.shader = null
 
         val p = progress.coerceIn(0f, 1f)
         val fillTop = if (isHorizontal) 0f else h * (1f - p)
@@ -344,23 +360,7 @@ class VerticalSliderView(
         }
         canvas.restore()
 
-        // 1dp diagonal specular glass rim (boosted cleanly in light mode)
-        val rimTop = if (iosDark) 97 else 172
-        val rimMid = if (iosDark) 15 else 44
-        val rimBot = if (iosDark) 46 else 92
-        iosRimPaint.strokeWidth = strokeW
-        iosRimPaint.shader = LinearGradient(
-            inset, inset, w - inset, h - inset,
-            intArrayOf(
-                Color.argb(rimTop, 255, 255, 255),
-                Color.argb(rimMid, 255, 255, 255),
-                Color.argb(rimBot, 255, 255, 255)
-            ),
-            floatArrayOf(0f, 0.5f, 1f),
-            Shader.TileMode.CLAMP
-        )
         canvas.drawPath(iosPath, iosRimPaint)
-        iosRimPaint.shader = null
 
         val cx = if (isHorizontal) (h / 2f).coerceIn(iconSize / 2f, w / 2f) else w / 2f
         val cy = if (isHorizontal) h / 2f else (h - 20f * density - iconSize / 2f).coerceIn(iconSize / 2f, h - iconSize / 2f)
