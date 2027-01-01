@@ -5,9 +5,12 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.abs
+import kotlin.math.sqrt
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
@@ -110,8 +113,7 @@ object BentoMotion {
 
     /** Crisp iOS Taptic-Engine haptic vocabulary mapped to Android 12–17 linear motor constants. */
     fun performIosHaptic(view: View, kind: IosHapticKind) {
-        val flag = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or
-            HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+        val flag = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
         val constant = when (kind) {
             IosHapticKind.light -> if (Build.VERSION.SDK_INT >= 30) {
                 HapticFeedbackConstants.CONFIRM
@@ -267,8 +269,7 @@ object BentoMotion {
      * falling back to Vibrator.vibrate(VibrationEffect) only when the view feedback fails.
      */
     fun performHaptic(view: View, kind: HapticKind) {
-        val flag = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or
-            HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+        val flag = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
         val constant = when (kind) {
             HapticKind.TOGGLE_ON -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
             HapticKind.TOGGLE_OFF -> HapticFeedbackConstants.VIRTUAL_KEY
@@ -300,6 +301,114 @@ object BentoMotion {
                 HapticKind.TAP -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
             }
             vib.vibrate(effect)
+        }
+    }
+
+    /** Whisper-light haptic detent when crossing the 1-Swipe QQS <-> Full QS threshold. */
+    fun performDetentHaptic(view: View, closing: Boolean = false) {
+        val flag = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
+        val constant = if (Build.VERSION.SDK_INT >= 34) {
+            if (closing) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+            else HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+        } else {
+            HapticFeedbackConstants.CLOCK_TICK
+        }
+        runCatching { view.performHapticFeedback(constant, flag) }
+    }
+
+    /**
+     * Zero-dependency 120Hz VSYNC-locked damped harmonic spring solver (Choreographer).
+     * Carries real swipe velocity, handles mid-flight retargeting cleanly, and uses
+     * 2-substep semi-implicit Euler integration for stability at high stiffness.
+     */
+    class SpringRunner(
+        var stiffness: Float = 380f,
+        var dampingRatio: Float = 0.80f,
+        private val valueThreshold: Float = 0.001f,
+        private val velocityThreshold: Float = 0.01f,
+        private val onUpdate: (Float) -> Unit,
+        private val onEnd: (() -> Unit)? = null
+    ) : Choreographer.FrameCallback {
+
+        var value: Float = 0f
+            private set
+        var velocity: Float = 0f
+            private set
+        var target: Float = 0f
+            private set
+        var isRunning: Boolean = false
+            private set
+
+        private var lastFrameNs: Long = 0L
+
+        fun snapTo(v: Float) {
+            cancel()
+            value = v
+            target = v
+            velocity = 0f
+        }
+
+        fun setTarget(newTarget: Float, initialVelocity: Float? = null) {
+            target = newTarget
+            if (initialVelocity != null) velocity = initialVelocity
+            if (!isRunning) {
+                isRunning = true
+                lastFrameNs = 0L
+                Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+
+        fun impulse(velocityImpulse: Float, restTarget: Float = 0f) {
+            target = restTarget
+            velocity += velocityImpulse
+            if (!isRunning) {
+                isRunning = true
+                lastFrameNs = 0L
+                Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+
+        fun cancel() {
+            if (isRunning) {
+                isRunning = false
+                Choreographer.getInstance().removeFrameCallback(this)
+            }
+            lastFrameNs = 0L
+        }
+
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!isRunning) return
+            val dt = if (lastFrameNs == 0L) {
+                1f / 120f
+            } else {
+                ((frameTimeNanos - lastFrameNs) * 1e-9f).coerceIn(0.001f, 0.032f)
+            }
+            lastFrameNs = frameTimeNanos
+
+            val k = stiffness.coerceIn(40f, 1800f)
+            val c = 2f * dampingRatio.coerceIn(0.25f, 1.5f) * sqrt(k)
+            val subDt = dt * 0.5f
+
+            // 2-substep semi-implicit Euler for unconditionally crisp 60–120Hz stability
+            for (step in 0 until 2) {
+                val force = k * (target - value) - c * velocity
+                velocity += force * subDt
+                value += velocity * subDt
+            }
+
+            if (abs(target - value) <= valueThreshold && abs(velocity) <= velocityThreshold) {
+                value = target
+                velocity = 0f
+                isRunning = false
+                lastFrameNs = 0L
+                onUpdate(value)
+                onEnd?.invoke()
+            } else {
+                onUpdate(value)
+                if (isRunning) {
+                    Choreographer.getInstance().postFrameCallback(this)
+                }
+            }
         }
     }
 }

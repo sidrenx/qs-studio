@@ -320,25 +320,77 @@ class OneUiPanelView(
         }
     }
 
-    /** Finger-locked staggered depth cascade across the 5 modular One UI cards during pull-down. */
+    /** Finger-locked staggered depth cascade across the 5 modular One UI cards. */
     fun setExpansionProgress(progress: Float) {
+        setElasticExpansion(progress, velocityPerSec = 0f, elasticOvershoot = 0f, isClosing = false)
+    }
+
+    /**
+     * Weighted One UI 8.5 card-by-card elastic accordion:
+     * - Opening: cards unfold smoothly from top with feathered alpha + micro-scale + velocity breathing
+     * - Closing: lower cards compress upward slightly faster for a crisp, weightless dismiss
+     * - Rubber-band settle: stretches inter-card vertical spacing softly and springs back to rest
+     */
+    fun setElasticExpansion(
+        progress: Float,
+        velocityPerSec: Float,
+        elasticOvershoot: Float,
+        isClosing: Boolean
+    ) {
         val p = progress.coerceIn(0f, 1f)
         lastExpansionProgress = p
         if (isEditing || normalCardViews.isEmpty()) return
-        if (p >= 0.999f) {
+
+        val oversh = elasticOvershoot.coerceIn(-0.18f, 0.25f)
+        if (p >= 0.999f && abs(oversh) < 0.0015f) {
+            if (headerSlot.translationY != 0f) headerSlot.translationY = 0f
+            if (headerSlot.alpha != 1f) headerSlot.alpha = 1f
             normalCardViews.forEach { card ->
                 if (card.translationY != 0f) card.translationY = 0f
                 if (card.scaleX != 1f) card.scaleX = 1f
                 if (card.scaleY != 1f) card.scaleY = 1f
+                if (card.alpha != 1f) card.alpha = 1f
             }
             return
         }
+
         val inv = 1f - p
+        val velBoost = (abs(velocityPerSec) / 3.5f).coerceIn(0f, 1f)
+        val count = normalCardViews.size
+        val maxIdx = (count - 1).coerceAtLeast(1).toFloat()
+
+        // Header glides lightly with zero overshoot
+        headerSlot.translationY = -inv * sdpF(if (isClosing) 14f else 10f)
+        headerSlot.alpha = ((p - 0.02f) / 0.36f).coerceIn(0f, 1f)
+
         normalCardViews.forEachIndexed { idx, card ->
-            card.translationY = -inv * sdpF(5f + idx * 7f)
-            val sc = 1f - inv * (0.014f + idx * 0.004f)
+            val depth = idx / maxIdx // 0.0 (top card) -> 1.0 (bottom card)
+            val stagger = if (isClosing) (1f - depth) * 0.07f else depth * 0.14f
+            val local = ((p - stagger) / (1f - stagger).coerceAtLeast(0.25f)).coerceIn(0f, 1f)
+            val localInv = 1f - local
+
+            // Calm weighted One UI accordion lag + gentle velocity breathing + rubber-band stretch
+            val lagDp = if (isClosing) {
+                10f + depth * 22f
+            } else {
+                8f + depth * (20f + 10f * velBoost)
+            }
+            val stretchDp = oversh * (6f + depth * 26f)
+            card.translationY = (-localInv * sdpF(lagDp)) + sdpF(stretchDp)
+
+            val scaleDrop = (0.018f + depth * 0.026f) * localInv
+            val sc = (1f - scaleDrop).coerceIn(0.92f, 1.0f)
+            if (card.width > 0) card.pivotX = card.width * 0.5f
+            card.pivotY = 0f
             card.scaleX = sc
             card.scaleY = sc
+
+            val cardAlpha = if (isClosing) {
+                (local * 1.15f).coerceIn(0f, 1f)
+            } else {
+                ((local - 0.02f) / 0.62f).coerceIn(0f, 1f)
+            }
+            card.alpha = cardAlpha
         }
     }
 

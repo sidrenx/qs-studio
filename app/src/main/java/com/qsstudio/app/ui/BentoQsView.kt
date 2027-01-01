@@ -89,9 +89,36 @@ class BentoQsView(
     private var panelTintDrawable: android.graphics.drawable.Drawable? = null
     private var lastBgAlpha255: Int = 255
     private var lastResolvedTopClearance: Int = -1
+    private var lastExpProgress: Float = 0f
+    private var lastExpVel: Float = 0f
+    private var lastExpClosing: Boolean = false
+    private var lastExpSplitLand: Boolean = false
+    private var elasticOvershoot: Float = 0f
+
+    private val elasticSpring = BentoMotion.SpringRunner(
+        stiffness = 340f,
+        dampingRatio = 0.76f,
+        valueThreshold = 0.001f,
+        velocityThreshold = 0.008f,
+        onUpdate = { v ->
+            elasticOvershoot = v
+            if (!isEditing && !lastExpSplitLand && visibility == View.VISIBLE) {
+                applyRowParallax(lastExpProgress, lastExpVel, elasticOvershoot, lastExpClosing)
+            }
+        }
+    )
 
     private fun activeContentHost(): View =
         if (config.isOneUiStyle && oneUiPanelView != null) oneUiPanelView!! else outerColumn
+
+    private fun activeGridCanvas(): FrameLayout? {
+        val pageHost = if (usingPagedMode) {
+            pager.getChildAt(pager.currentPage.coerceIn(0, (pager.childCount - 1).coerceAtLeast(0))) as? ViewGroup
+        } else {
+            rootColumn
+        } ?: return null
+        return pageHost.getChildAt(0) as? FrameLayout
+    }
 
     private fun syncPanelBackdropAlpha(alpha01: Float) {
         val a255 = (alpha01.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
@@ -101,21 +128,164 @@ class BentoQsView(
         panelTintDrawable?.alpha = a255
     }
 
+    /** Fires a velocity-scaled rubber-band landing impulse when arriving at Full QS after a fast pull. */
+    fun triggerLandingElastic(openVelocityPerSec: Float) {
+        if (isEditing || lastExpSplitLand || visibility != View.VISIBLE) return
+        val clamped = openVelocityPerSec.coerceIn(0f, 6.5f)
+        if (clamped < 0.55f) return
+
+        // Style-matched spring character
+        when {
+            config.isIosStyle -> {
+                elasticSpring.stiffness = 340f
+                elasticSpring.dampingRatio = 0.70f // Liquid iOS spring settle
+            }
+            config.isOneUiStyle -> {
+                elasticSpring.stiffness = 300f
+                elasticSpring.dampingRatio = 0.88f // Calm weighted One UI settle
+            }
+            else -> {
+                elasticSpring.stiffness = 410f
+                elasticSpring.dampingRatio = 0.75f // Snappy M3 Expressive settle
+            }
+        }
+        val amp = when {
+            config.isIosStyle -> 0.56f
+            config.isOneUiStyle -> 0.28f
+            else -> 0.44f
+        }
+        elasticSpring.snapTo(0f)
+        elasticSpring.impulse(clamped * amp, restTarget = 0f)
+    }
+
+    private fun applyRowParallax(
+        p: Float,
+        velocityPerSec: Float,
+        overshoot: Float,
+        isClosing: Boolean
+    ) {
+        if (config.isOneUiStyle) {
+            oneUiPanelView?.setElasticExpansion(p, velocityPerSec, overshoot, isClosing)
+            return
+        }
+        val grid = activeGridCanvas()
+        if (isEditing || (p >= 0.999f && kotlin.math.abs(overshoot) < 0.0015f)) {
+            if (headerSlot.translationY != 0f) headerSlot.translationY = 0f
+            if (headerSlot.alpha != 1f) headerSlot.alpha = 1f
+            if (grid != null) {
+                for (i in 0 until grid.childCount) {
+                    val child = grid.getChildAt(i)
+                    if (child.translationY != 0f) child.translationY = 0f
+                    if (child.scaleX != 1f) child.scaleX = 1f
+                    if (child.scaleY != 1f) child.scaleY = 1f
+                }
+            }
+            return
+        }
+
+        val inv = 1f - p
+        val velBoost = (kotlin.math.abs(velocityPerSec) / 3.2f).coerceIn(0f, 1f)
+        val isIos = config.isIosStyle
+
+        // Header glides cleanly ahead of the grid
+        headerSlot.translationY = -inv * dpF(if (isClosing) 14 else 10)
+        headerSlot.alpha = ((p - 0.02f) / 0.38f).coerceIn(0f, 1f)
+
+        if (grid == null || grid.childCount == 0) return
+        val gridW = grid.width.toFloat().coerceAtLeast(1f)
+        val rowStepPx = dp(82).coerceAtLeast(1).toFloat()
+
+        for (i in 0 until grid.childCount) {
+            val child = grid.getChildAt(i)
+            val rowNorm = (child.top / rowStepPx / 4.5f).coerceIn(0f, 1f)
+
+            // Style-matched spatial depth wave:
+            // - iOS Control: diagonal liquid wave (top-right leading slightly ahead of bottom-left)
+            // - Axion / Realme: crisp row-by-row M3 Expressive unfold
+            val waveDepth = if (isIos) {
+                val colNorm = ((child.left + child.width * 0.5f) / gridW).coerceIn(0f, 1f)
+                (rowNorm * 0.84f + (1f - colNorm) * 0.16f).coerceIn(0f, 1f)
+            } else {
+                rowNorm
+            }
+
+            // Asymmetric open vs close: opening unfolds smoothly; closing compresses lower rows up quickly
+            val stagger = if (isClosing) {
+                (1f - waveDepth) * 0.08f
+            } else {
+                waveDepth * (if (isIos) 0.18f else 0.14f)
+            }
+            val local = ((p - stagger) / (1f - stagger).coerceAtLeast(0.24f)).coerceIn(0f, 1f)
+            val localInv = 1f - local
+            val easedInv = localInv * localInv
+
+            val lagDp = if (isClosing) {
+                12f + waveDepth * 26f
+            } else {
+                10f + waveDepth * ((if (isIos) 28f else 22f) + 12f * velBoost)
+            }
+            val stretchDp = overshoot * (5f + waveDepth * (if (isIos) 30f else 22f))
+            child.translationY = (-easedInv * lagDp * density) + (stretchDp * density)
+
+            val scaleDrop = (if (isIos) 0.068f else 0.048f) * (0.45f + 0.55f * waveDepth) * easedInv
+            val sc = (1f - scaleDrop).coerceIn(0.89f, 1.0f)
+            if (child.width > 0) child.pivotX = child.width * 0.5f
+            if (child.height > 0) child.pivotY = child.height * 0.25f
+            child.scaleX = sc
+            child.scaleY = sc
+        }
+    }
+
+    private fun applyHorizontalPageParallax(position: Float) {
+        if (isEditing || !usingPagedMode || pager.childCount <= 1) return
+        val rowStepPx = dp(82).coerceAtLeast(1).toFloat()
+        for (pgIdx in 0 until pager.childCount) {
+            val host = pager.getChildAt(pgIdx) as? ViewGroup ?: continue
+            val grid = host.getChildAt(0) as? FrameLayout ?: continue
+            val offset = (position - pgIdx).coerceIn(-1f, 1f)
+            val nearRest = kotlin.math.abs(offset) < 0.004f
+            for (i in 0 until grid.childCount) {
+                val child = grid.getChildAt(i)
+                if (nearRest) {
+                    if (child.translationX != 0f) child.translationX = 0f
+                } else {
+                    val rowNorm = (child.top / rowStepPx / 4.5f).coerceIn(0f, 1f)
+                    // Lower rows trail subtly by up to 4.5dp during horizontal page flips
+                    child.translationX = -offset * rowNorm * (4.5f * density)
+                }
+            }
+        }
+    }
+
     /**
-     * 120Hz zero-jank expansion driver:
+     * 120Hz zero-jank 1:1 finger-coupled expansion driver:
      * - Portrait: keeps root stationary so BackgroundBlurDrawable never shifts bounds;
-     *   fades blur/tint alpha smoothly while GPU hardware-layer animating only the content host.
+     *   fades backdrop alpha smoothly while driving style-matched per-row RenderNode parallax.
      * - Landscape split-shade: glides the rounded QS card cleanly without offscreen blur clipping.
      */
     fun applyExpansionTransition(
         alpha: Float,
-        motion: Float,
+        rawProgress: Float,
+        velocityPerSec: Float = 0f,
+        isClosing: Boolean = false,
         isSplitLand: Boolean,
         transitioning: Boolean,
         slideDistPx: Float
     ) {
+        val p = rawProgress.coerceIn(0f, 1f)
+        lastExpProgress = p
+        lastExpVel = velocityPerSec
+        lastExpClosing = isClosing
+        lastExpSplitLand = isSplitLand
+        if (p < 0.96f && elasticSpring.isRunning) {
+            elasticSpring.cancel()
+            elasticOvershoot = 0f
+        }
+
         val content = activeContentHost()
         if (isSplitLand) {
+            elasticSpring.cancel()
+            elasticOvershoot = 0f
             syncPanelBackdropAlpha(1f)
             if (content.layerType != View.LAYER_TYPE_NONE) content.setLayerType(View.LAYER_TYPE_NONE, null)
             if (content.alpha != 1f) content.alpha = 1f
@@ -128,14 +298,16 @@ class BentoQsView(
             if (width > 0) pivotX = width * 0.5f
             pivotY = 0f
             this.alpha = alpha
-            this.translationY = (1f - motion) * (-slideDistPx)
-            val bScale = 0.93f + 0.07f * motion
+            val eased = BentoMotion.emphasizedDecel.getInterpolation(p)
+            this.translationY = (1f - eased) * (-slideDistPx)
+            val bScale = 0.93f + 0.07f * eased
             this.scaleX = bScale
             this.scaleY = bScale
             return
         }
 
-        // Portrait: root stays locked at identity; only backdrop alpha + content hardware layer animate
+        // Portrait: root stays locked at identity; content uses LAYER_TYPE_NONE so per-row
+        // RenderNode transforms run directly on GPU without re-rasterizing a parent FBO!
         if (layerType != View.LAYER_TYPE_NONE) setLayerType(View.LAYER_TYPE_NONE, null)
         if (this.alpha != 1f) this.alpha = 1f
         if (this.translationY != 0f) this.translationY = 0f
@@ -144,19 +316,24 @@ class BentoQsView(
 
         syncPanelBackdropAlpha(alpha)
 
-        val targetLayer = if (transitioning) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
-        if (content.layerType != targetLayer) content.setLayerType(targetLayer, null)
-        if (content.width > 0) content.pivotX = content.width * 0.5f
-        if (content.height > 0) content.pivotY = content.height * 0.12f
-        content.alpha = alpha
-        content.translationY = (1f - motion) * (-30f * density)
-        val sc = 0.945f + 0.055f * motion
-        content.scaleX = sc
-        content.scaleY = sc
+        if (content.layerType != View.LAYER_TYPE_NONE) content.setLayerType(View.LAYER_TYPE_NONE, null)
+        if (content.translationY != 0f) content.translationY = 0f
+        if (content.scaleX != 1f) content.scaleX = 1f
+        if (content.scaleY != 1f) content.scaleY = 1f
+
+        // One UI drives feathered per-card alpha itself; other styles fade outerColumn cleanly
+        content.alpha = if (config.isOneUiStyle) 1f else alpha
         if (iosDots.visibility == View.VISIBLE) iosDots.alpha = alpha
+
+        applyRowParallax(p, velocityPerSec, elasticOvershoot, isClosing)
     }
 
     fun resetTransitionHidden() {
+        elasticSpring.cancel()
+        elasticOvershoot = 0f
+        lastExpProgress = 0f
+        lastExpVel = 0f
+        lastExpClosing = false
         syncPanelBackdropAlpha(0f)
         if (layerType != View.LAYER_TYPE_NONE) setLayerType(View.LAYER_TYPE_NONE, null)
         if (this.alpha != 1f) this.alpha = 1f
@@ -170,11 +347,16 @@ class BentoQsView(
         content.scaleX = 1f
         content.scaleY = 1f
         if (iosDots.visibility == View.VISIBLE) iosDots.alpha = 0f
+        if (config.isOneUiStyle) {
+            oneUiPanelView?.setElasticExpansion(0f, 0f, 0f, false)
+        } else {
+            applyRowParallax(1f, 0f, 0f, false)
+        }
     }
 
     fun setOneUiExpansionProgress(progress: Float) {
         if (config.isOneUiStyle) {
-            oneUiPanelView?.setExpansionProgress(1f)
+            oneUiPanelView?.setExpansionProgress(progress)
         }
     }
     fun resetToMainPage() {
@@ -825,6 +1007,7 @@ class BentoQsView(
     }
 
     private fun updatePageDotsContinuous(position: Float) {
+        applyHorizontalPageParallax(position)
         val pal = currentPalette()
         val inactiveColor = if (pal.isDark) Color.argb(95, 255, 255, 255) else Color.argb(72, 17, 28, 34)
         val minW = dp(6)
@@ -1327,6 +1510,11 @@ class BentoQsView(
             updateTopClearance()
             refreshAllStates()
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        elasticSpring.cancel()
+        super.onDetachedFromWindow()
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {

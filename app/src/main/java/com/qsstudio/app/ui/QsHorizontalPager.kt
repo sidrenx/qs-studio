@@ -7,7 +7,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.widget.OverScroller
+
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -21,7 +21,15 @@ import kotlin.math.roundToInt
  */
 class QsHorizontalPager(context: Context) : ViewGroup(context) {
 
-    private val scroller = OverScroller(context, BentoMotion.emphasizedDecel)
+    private val snapSpring = BentoMotion.SpringRunner(
+        stiffness = 380f,
+        dampingRatio = 0.84f,
+        valueThreshold = 0.5f,
+        velocityThreshold = 8f,
+        onUpdate = { x ->
+            scrollTo(x.roundToInt(), 0)
+        }
+    )
     private val vc = ViewConfiguration.get(context)
     private val touchSlop = vc.scaledTouchSlop.toFloat()
     private val minFlingVelocity = (420f * context.resources.displayMetrics.density).roundToInt()
@@ -49,7 +57,7 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
         pages.forEach { addView(it) }
         val target = if (pages.isEmpty()) 0 else initialPage.coerceIn(0, pages.lastIndex)
         currentPage = target
-        scroller.abortAnimation()
+        snapSpring.snapTo((target * width).toFloat())
         if (width > 0) {
             scrollTo(target * width, 0)
             if (target != prevPage) onPageChanged?.invoke(target)
@@ -67,13 +75,12 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
         currentPage = target
         val targetX = target * width
         if (smooth) {
-            val dx = targetX - scrollX
-            if (dx != 0) {
-                scroller.startScroll(scrollX, 0, dx, 0, 340)
-                postInvalidateOnAnimation()
+            if (targetX != scrollX) {
+                snapSpring.snapTo(scrollX.toFloat())
+                snapSpring.setTarget(targetX.toFloat())
             }
         } else {
-            scroller.abortAnimation()
+            snapSpring.snapTo(targetX.toFloat())
             scrollTo(targetX, 0)
         }
         if (changed) onPageChanged?.invoke(target)
@@ -110,7 +117,7 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
             val child = getChildAt(i)
             child.layout(i * w, 0, (i + 1) * w, h)
         }
-        if (w > 0 && !isDragging && scroller.isFinished) {
+        if (w > 0 && !isDragging && !snapSpring.isRunning) {
             val clamped = currentPage.coerceIn(0, (childCount - 1).coerceAtLeast(0))
             if (scrollX != clamped * w) scrollTo(clamped * w, 0)
         }
@@ -125,10 +132,7 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
     }
 
     override fun computeScroll() {
-        if (scroller.computeScrollOffset()) {
-            scrollTo(scroller.currX, scroller.currY)
-            postInvalidateOnAnimation()
-        }
+        // Driven directly by 120Hz Choreographer SpringRunner
     }
 
     private val tmpLoc = IntArray(2)
@@ -185,8 +189,8 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
                 touchRinger = curChild?.let { findRingerAt(it, ev.rawX, ev.rawY) }
                 touchRingerOnThumb = touchRinger?.isRawPointOnThumb(ev.rawX, ev.rawY) == true
                 yieldToHorizChild = curChild != null && hasHorizontalControlAt(curChild, ev.rawX, ev.rawY)
-                if (!scroller.isFinished && !yieldToHorizChild && touchRinger == null) {
-                    scroller.abortAnimation()
+                if (snapSpring.isRunning && !yieldToHorizChild && touchRinger == null) {
+                    snapSpring.cancel()
                     isDragging = true
                     lastDragEndMs = SystemClock.uptimeMillis()
                     parent?.requestDisallowInterceptTouchEvent(true)
@@ -247,7 +251,7 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
                 lastX = ev.x
                 isDragging = false
                 rejectedVertical = false
-                scroller.abortAnimation()
+                snapSpring.cancel()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -291,8 +295,9 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
                     val changed = target != currentPage
                     currentPage = target
                     val destX = target * width
-                    scroller.startScroll(scrollX, 0, destX - scrollX, 0, 310)
-                    postInvalidateOnAnimation()
+                    snapSpring.snapTo(scrollX.toFloat())
+                    // Inherit real horizontal finger velocity (scrollX moves opposite to finger dx)
+                    snapSpring.setTarget(destX.toFloat(), initialVelocity = (-vx).coerceIn(-6500f, 6500f))
                     if (changed) onPageChanged?.invoke(target)
                 }
                 isDragging = false
@@ -307,7 +312,7 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
     }
 
     override fun onDetachedFromWindow() {
-        scroller.abortAnimation()
+        snapSpring.cancel()
         velocityTracker?.recycle()
         velocityTracker = null
         interceptVel?.recycle()

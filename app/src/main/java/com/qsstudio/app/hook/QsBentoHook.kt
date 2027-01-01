@@ -63,6 +63,11 @@ object QsBentoHook {
     private var bentoPrewarmed = false
     private var lastBentoRefreshMs = 0L
     private var isTransitioningNow = false
+    private var lastQsExpTimeNs = 0L
+    private var qsVelocityPerSec = 0f
+    private var peakOpenVelocity = 0f
+    private var isClosingQs = false
+    private var detentInFull = false
     private val deferredBentoRefreshRunnable = Runnable {
         if (isTransitioningNow) return@Runnable
         val b = bentoViewRef?.get() ?: return@Runnable
@@ -260,11 +265,11 @@ object QsBentoHook {
         }
     }
 
-    private var expandAnimator: android.animation.ValueAnimator? = null
+    private var expandSpring: com.qsstudio.app.ui.BentoMotion.SpringRunner? = null
 
     private fun cancelExpandAnimator() {
-        expandAnimator?.cancel()
-        expandAnimator = null
+        expandSpring?.cancel()
+        expandSpring = null
     }
 
     private fun isSplitShadeLandscape(): Boolean {
@@ -317,23 +322,30 @@ object QsBentoHook {
             if (target >= 0.95f) scheduleDeferredBentoRefresh(0L)
             return
         }
-        expandAnimator = android.animation.ValueAnimator.ofFloat(start, target).apply {
-            duration = 280L
-            interpolator = com.qsstudio.app.ui.BentoMotion.emphasizedDecel
-            addUpdateListener {
-                lastQsExpansion = (it.animatedValue as Float).coerceIn(0f, 1f)
+        val initialVel = if (target > start) qsVelocityPerSec.coerceAtLeast(1.4f) else qsVelocityPerSec.coerceAtMost(-1.4f)
+        val spring = com.qsstudio.app.ui.BentoMotion.SpringRunner(
+            stiffness = 340f,
+            dampingRatio = 0.88f,
+            valueThreshold = 0.004f,
+            velocityThreshold = 0.02f,
+            onUpdate = { v ->
+                val clamped = v.coerceIn(0f, 1f)
+                isClosingQs = clamped < lastQsExpansion - 0.001f
+                qsVelocityPerSec = expandSpring?.velocity ?: 0f
+                lastQsExpansion = clamped
                 applyVisibility()
+            },
+            onEnd = {
+                expandSpring = null
+                lastQsExpansion = target
+                qsVelocityPerSec = 0f
+                applyVisibility()
+                if (target >= 0.95f) scheduleDeferredBentoRefresh(0L)
             }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    if (animation === expandAnimator) {
-                        expandAnimator = null
-                        if (target >= 0.95f) scheduleDeferredBentoRefresh(0L)
-                    }
-                }
-            })
-            start()
-        }
+        )
+        spring.snapTo(start)
+        expandSpring = spring
+        spring.setTarget(target, initialVelocity = initialVel)
     }
 
     private fun enqueueTileRefresh(spec: String) {
@@ -498,9 +510,38 @@ object QsBentoHook {
                         if (bentoViewRef?.get()?.isEditing == true && curEditExp <= 0.18f) {
                             bentoViewRef?.get()?.exitEditMode(save = false)
                         }
+                        val nowNs = System.nanoTime()
+                        val prevExp = lastQsExpansion
+                        if (lastQsExpTimeNs > 0L && (nowNs - lastQsExpTimeNs) < 120_000_000L) {
+                            val dtSec = ((nowNs - lastQsExpTimeNs) * 1e-9f).coerceIn(0.004f, 0.08f)
+                            val instVel = ((qsExp - prevExp) / dtSec).coerceIn(-12f, 12f)
+                            qsVelocityPerSec = qsVelocityPerSec * 0.55f + instVel * 0.45f
+                        } else {
+                            qsVelocityPerSec = 0f
+                        }
+                        lastQsExpTimeNs = nowNs
+
+                        if (qsExp < prevExp - 0.0015f) {
+                            isClosingQs = true
+                            peakOpenVelocity = 0f
+                        } else if (qsExp > prevExp + 0.0015f) {
+                            isClosingQs = false
+                            if (qsExp in 0.12f..0.985f) {
+                                peakOpenVelocity = maxOf(peakOpenVelocity * 0.90f, qsVelocityPerSec)
+                            }
+                        }
+
                         lastQsExpansion = qsExp
                         lastPanelExpansion = panelExp
                         applyVisibility()
+
+                        if (!isSplitShadeLandscape() && !isClosingQs && prevExp < 0.985f && qsExp >= 0.985f) {
+                            val launchVel = maxOf(peakOpenVelocity, qsVelocityPerSec)
+                            peakOpenVelocity = 0f
+                            if (launchVel > 0.55f) {
+                                bentoViewRef?.get()?.triggerLandingElastic(launchVel)
+                            }
+                        }
                     }
                 }
             })
@@ -1234,7 +1275,8 @@ object QsBentoHook {
         } else if (qsExp > 0.06f) {
             smoothStep(((qsExp - 0.06f) / 0.58f).coerceIn(0f, 1f))
         } else 0f
-        val bentoMotion = if (editLocked) 1f else com.qsstudio.app.ui.BentoMotion.emphasizedDecel.getInterpolation(bentoMotionRaw)
+        // True 1:1 finger coupling during drag — no artificial double-curve lag!
+        val bentoMotion = if (editLocked) 1f else bentoMotionRaw
 
         val anyCustomVisible = active && (bentoAlpha > 0.01f || qqsAlpha > 0.01f)
 
@@ -1257,9 +1299,23 @@ object QsBentoHook {
                 val bentoZ = if (bentoAlpha >= qqsAlpha) 26f * d else 0f
                 if (bento.translationZ != bentoZ) bento.translationZ = bentoZ
                 val slideDist = (bento.height.takeIf { it > 0 } ?: bento.resources.displayMetrics.heightPixels).toFloat() * 0.28f
+                // Subtle tactile detent tick when crossing QQS <-> Full QS threshold (with hysteresis)
+                if (!isSplitLand && !bento.isEditing && config.sliderHaptics) {
+                    if (!detentInFull && qsExp >= 0.28f) {
+                        detentInFull = true
+                        com.qsstudio.app.ui.BentoMotion.performDetentHaptic(bento, closing = false)
+                    } else if (detentInFull && qsExp <= 0.14f) {
+                        detentInFull = false
+                        if (panelExp > 0.15f) {
+                            com.qsstudio.app.ui.BentoMotion.performDetentHaptic(bento, closing = true)
+                        }
+                    }
+                }
                 bento.applyExpansionTransition(
                     alpha = bentoAlpha,
-                    motion = bentoMotion,
+                    rawProgress = bentoMotion,
+                    velocityPerSec = qsVelocityPerSec,
+                    isClosing = isClosingQs,
                     isSplitLand = isSplitLand,
                     transitioning = transitioning && !editLocked,
                     slideDistPx = slideDist
@@ -1340,6 +1396,11 @@ object QsBentoHook {
             qqsWasShown = false
             bentoPrewarmed = false
             isTransitioningNow = false
+            qsVelocityPerSec = 0f
+            peakOpenVelocity = 0f
+            isClosingQs = false
+            detentInFull = false
+            lastQsExpTimeNs = 0L
             mainHandler.removeCallbacks(deferredBentoRefreshRunnable)
             bento.resetTransitionHidden()
             if (bento.translationZ != 0f) bento.translationZ = 0f
