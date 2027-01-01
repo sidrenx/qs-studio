@@ -1485,6 +1485,7 @@ class BentoQsView(
                 }
             }
             panel.visibility = View.VISIBLE
+            panel.setTopClearancePx(resolveTopPaddingPx(isLandscapeView()))
             panel.rebuild(totalWidthPx)
             return
         } else {
@@ -3190,6 +3191,9 @@ class BentoQsView(
         val isLand = isLandscapeView()
         val isSplitLand = isLand && config.landscapeSplitShade
         val targetTop = resolveTopPaddingPx(isLand) + if (isSplitLand) dp(2) else 0
+        if (config.isOneUiStyle) {
+            oneUiPanelView?.setTopClearancePx(targetTop)
+        }
         if (outerColumn.paddingTop != targetTop) {
             outerColumn.setPadding(0, targetTop, 0, 0)
         }

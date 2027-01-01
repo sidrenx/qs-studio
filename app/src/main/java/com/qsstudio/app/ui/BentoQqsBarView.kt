@@ -259,7 +259,7 @@ class BentoQqsBarView(
             val isSplitLand = isLand && config.landscapeSplitShade
             val (insetL, insetR) = horizontalInsets()
             val s = (totalW / density / 390f).coerceIn(0.80f, 1.32f)
-            val padH = if (isLand) dp(14) else (24f * density * s).roundToInt()
+            val padH = if (isLand) dp(14) else dp(16)
             val padL = padH + insetL
             val padR = if (isSplitLand) dp(10) else padH + insetR
             val padTop = resolveQqsTopPaddingPx(isLand)

@@ -110,9 +110,9 @@ class OneUiCompactView(
         val screenDp = availableWidthPx / density
         scaleFactor = (screenDp / 390f).coerceIn(0.80f, 1.32f)
 
-        val gap = sdp(12f)
-        val pillH = sdp(64f)
-        val pillR = sdpF(24f)
+        val gap = sdp(10f)
+        val pillH = sdp(68f)
+        val pillR = pillH * 0.5f // True One UI stadium pill curve
 
         // ---- Row 1: Wi-Fi & Bluetooth 165 x 64 dp pills ----
         val connRow = LinearLayout(context).apply {
@@ -128,8 +128,8 @@ class OneUiCompactView(
 
         // ---- Row 2: Unified Frosted Card (4 Circular Toggles + 44dp Brightness Slider) ----
         val cardGlass = IosGlassDrawable(
-            fillColor = if (dark) Color.argb(54, 28, 32, 40) else Color.argb(156, 255, 255, 255),
-            radiusPx = sdpF(26f),
+            fillColor = OneUiSemanticColors.cardFill(dark),
+            radiusPx = sdpF(30f),
             smoothing = 0.6f,
             tokens = tokens,
             density = density
@@ -226,7 +226,7 @@ class OneUiCompactView(
             }
         }
         brightSlider = sl
-        slRow.addView(sl, LayoutParams(0, sdp(44f), 1f).apply { marginEnd = sdp(10f) })
+        slRow.addView(sl, LayoutParams(0, sdp(46f), 1f).apply { marginEnd = sdp(10f) })
 
         val aBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -250,7 +250,7 @@ class OneUiCompactView(
                 true
             }
         }
-        slRow.addView(autoBtn, LayoutParams(sdp(34f), sdp(34f)))
+        slRow.addView(autoBtn, LayoutParams(sdp(38f), sdp(38f)))
         mainCard.addView(slRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = sdp(12f) })
 
         addView(mainCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = gap })
@@ -267,13 +267,13 @@ class OneUiCompactView(
         tokens: com.qsstudio.app.config.ThemeTokens
     ): View {
         val glass = IosGlassDrawable(
-            fillColor = if (dark) Color.argb(54, 28, 32, 40) else Color.argb(156, 255, 255, 255),
+            fillColor = OneUiSemanticColors.cardFill(dark),
             radiusPx = radiusPx,
             smoothing = 0.6f,
             tokens = tokens,
             density = density
         )
-        val badgeSz = sdp(42f)
+        val badgeSz = sdp(46f)
         val badgeBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(OneUiSemanticColors.inactiveBadge(dark))
@@ -422,11 +422,8 @@ class OneUiCompactView(
 
     private fun applyPill(ref: PillRef, st: TileUiState, dark: Boolean, accent: Int) {
         val active = st.active
-        val baseGlass = if (dark) Color.argb(54, 28, 32, 40) else Color.argb(156, 255, 255, 255)
-        ref.glass.fillColor = if (active) {
-            if (dark) Color.argb(68, Color.red(accent), Color.green(accent), Color.blue(accent))
-            else Color.argb(46, Color.red(accent), Color.green(accent), Color.blue(accent))
-        } else baseGlass
+        // Real One UI keeps the pill body velvety frosted while the circular icon badge lights up Samsung Blue
+        ref.glass.fillColor = OneUiSemanticColors.cardFill(dark)
         ref.glass.invalidateSelf()
         ref.badgeBg.setColor(if (active) accent else OneUiSemanticColors.inactiveBadge(dark))
         ref.iconDr.iconTint = if (active) Color.WHITE else if (dark) Color.argb(150, 255, 255, 255) else Color.argb(165, 24, 28, 32)

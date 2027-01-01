@@ -180,6 +180,15 @@ class OneUiPanelView(
     private var lastBuiltW = -1
     private var lastOrient = -1
     private var lastNight = -1
+    private var externalTopClearancePx = -1
+
+    fun setTopClearancePx(topPx: Int) {
+        if (topPx <= 0 || topPx == externalTopClearancePx) return
+        externalTopClearancePx = topPx
+        if (outerCol.paddingTop != topPx) {
+            outerCol.setPadding(0, topPx, 0, 0)
+        }
+    }
 
     init {
         clipChildren = false
@@ -336,9 +345,10 @@ class OneUiPanelView(
             rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
         }.getOrDefault(0)
 
-        val padTop = if (isSplitLand) sdp(10f) else maxOf(sdp(if (isLand) 18f else 52f), insetTop + sdp(8f))
-        val padH = if (isSplitLand) sdp(14f) else sdp(if (isLand) 20f else 24f)
-        val padBot = maxOf(sdp(if (isLand) 18f else 34f), insetBot + sdp(16f))
+        val fallbackTop = if (isSplitLand) sdp(10f) else maxOf(sdp(if (isLand) 18f else 104f), insetTop + sdp(56f))
+        val padTop = if (externalTopClearancePx > 0) externalTopClearancePx else fallbackTop
+        val padH = if (isSplitLand) sdp(12f) else sdp(if (isLand) 16f else 16f)
+        val padBot = maxOf(sdp(if (isLand) 18f else 28f), insetBot + sdp(16f))
         val cardGap = sdp(12f)
 
         outerCol.setPadding(0, padTop, 0, 0)
@@ -349,7 +359,7 @@ class OneUiPanelView(
         if (isEditing) {
             headerSlot.addView(buildEditHeader(dark, accent), LayoutParams(LayoutParams.MATCH_PARENT, sdp(46f)))
         } else {
-            headerSlot.addView(buildNormalHeader(dark), LayoutParams(LayoutParams.MATCH_PARENT, sdp(48f)))
+            headerSlot.addView(buildNormalHeader(dark), LayoutParams(LayoutParams.MATCH_PARENT, sdp(38f)))
         }
 
         // ---- 2) MODULAR CARDS ----
@@ -412,40 +422,46 @@ class OneUiPanelView(
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val clockCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val cTv = TextView(context).apply {
-            text = formatTimeNow()
-            setTextColor(primary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            includeFontPadding = false
+        if (config.showHeaderDate) {
+            val clockCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            val cTv = TextView(context).apply {
+                text = formatTimeNow()
+                setTextColor(primary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                includeFontPadding = false
+            }
+            val dTv = TextView(context).apply {
+                text = formatDateNow()
+                setTextColor(secondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                includeFontPadding = false
+                setPadding(0, sdp(2f), 0, 0)
+            }
+            clockTv = cTv
+            dateTv = dTv
+            clockCol.addView(cTv)
+            clockCol.addView(dTv)
+            row.addView(clockCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        } else {
+            clockTv = null
+            dateTv = null
+            row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         }
-        val dTv = TextView(context).apply {
-            text = formatDateNow()
-            setTextColor(secondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            includeFontPadding = false
-            setPadding(0, sdp(2f), 0, 0)
-        }
-        clockTv = cTv
-        dateTv = dTv
-        clockCol.addView(cTv)
-        clockCol.addView(dTv)
-        row.addView(clockCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
-        val btnSz = sdp(32f)
-        val gap = sdp(10f)
-        val pwrBtn = makeHeaderIconBtn(0, primary, dark) { bridge.openPowerMenu() }
-        val setBtn = makeHeaderIconBtn(1, primary, dark) { bridge.openSettings() }.apply {
+        val btnSz = sdp(36f)
+        val gap = sdp(6f)
+        val iconCol = Color.argb(235, Color.red(primary), Color.green(primary), Color.blue(primary))
+        // Real Samsung One UI 7 / 8.5 header order: Edit (Pencil) · Power · Settings (clean borderless icons)
+        val edtBtn = makeHeaderIconBtn(2, iconCol, dark) { enterEditMode() }
+        val pwrBtn = makeHeaderIconBtn(0, iconCol, dark) { bridge.openPowerMenu() }
+        val setBtn = makeHeaderIconBtn(1, iconCol, dark) { bridge.openSettings() }.apply {
             setOnLongClickListener { bridge.openCustomizerApp(); true }
         }
-        val edtBtn = makeHeaderIconBtn(2, Color.argb(217, Color.red(primary), Color.green(primary), Color.blue(primary)), dark) {
-            enterEditMode()
-        }
+        row.addView(edtBtn, LinearLayout.LayoutParams(btnSz, btnSz).apply { marginEnd = gap })
         row.addView(pwrBtn, LinearLayout.LayoutParams(btnSz, btnSz).apply { marginEnd = gap })
-        row.addView(setBtn, LinearLayout.LayoutParams(btnSz, btnSz).apply { marginEnd = gap })
-        row.addView(edtBtn, LinearLayout.LayoutParams(btnSz, btnSz))
+        row.addView(setBtn, LinearLayout.LayoutParams(btnSz, btnSz))
         return row
     }
 
@@ -496,11 +512,14 @@ class OneUiPanelView(
     }
 
     private fun makeHeaderIconBtn(kind: Int, color: Int, dark: Boolean, onClick: () -> Unit): View {
+        val rippleCol = if (dark) Color.argb(46, 255, 255, 255) else Color.argb(32, 24, 28, 36)
+        val mask = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }
         val box = FrameLayout(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(if (dark) Color.argb(32, 255, 255, 255) else Color.argb(24, 24, 28, 36))
-            }
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(rippleCol),
+                null,
+                mask
+            )
             attachPress(this)
             setOnClickListener {
                 if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
@@ -512,14 +531,14 @@ class OneUiPanelView(
                 private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     this.color = color
                     style = Paint.Style.STROKE
-                    strokeWidth = 1.8f * density
+                    strokeWidth = 1.9f * density
                     strokeCap = Paint.Cap.ROUND
                 }
                 private val r = RectF()
                 override fun onDraw(canvas: Canvas) {
                     val cx = width * 0.5f
                     val cy = height * 0.5f
-                    val rad = minOf(width, height) * 0.34f
+                    val rad = minOf(width, height) * 0.35f
                     r.set(cx - rad, cy - rad + rad * 0.1f, cx + rad, cy + rad + rad * 0.1f)
                     canvas.drawArc(r, -55f, 290f, false, p)
                     canvas.drawLine(cx, cy - rad * 1.15f, cx, cy - rad * 0.08f, p)
@@ -531,7 +550,7 @@ class OneUiPanelView(
                 setImageDrawable(BentoIconDrawable.forContext(context, ic, color))
             }
         }
-        box.addView(glyph, LayoutParams(sdp(17f), sdp(17f), Gravity.CENTER))
+        box.addView(glyph, LayoutParams(sdp(19f), sdp(19f), Gravity.CENTER))
         return box
     }
 
@@ -544,9 +563,9 @@ class OneUiPanelView(
             clipChildren = false
             clipToPadding = false
         }
-        val gap = sdp(12f)
-        val h = sdp(64f)
-        val r = sdpF(24f)
+        val gap = sdp(10f)
+        val h = sdp(68f)
+        val r = h * 0.5f
         row.addView(makeConnPill("wifi", "Wi-Fi", BentoIcon.WIFI, r, dark, accent, tokens), LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap / 2 })
         row.addView(makeConnPill("bt", "Bluetooth", BentoIcon.BLUETOOTH, r, dark, accent, tokens), LinearLayout.LayoutParams(0, h, 1f).apply { marginStart = gap / 2 })
         return row
@@ -562,13 +581,13 @@ class OneUiPanelView(
         tokens: com.qsstudio.app.config.ThemeTokens
     ): View {
         val glass = IosGlassDrawable(
-            fillColor = if (dark) Color.argb(56, 28, 32, 40) else OneUiSemanticColors.cardGlassTint(false),
+            fillColor = OneUiSemanticColors.cardFill(dark),
             radiusPx = radiusPx,
             smoothing = 0.6f,
             tokens = tokens,
             density = density
         )
-        val badgeSz = sdp(42f)
+        val badgeSz = sdp(46f)
         val badgeBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(OneUiSemanticColors.inactiveBadge(dark))
@@ -659,8 +678,8 @@ class OneUiPanelView(
         tokens: com.qsstudio.app.config.ThemeTokens
     ): View {
         val cardGlass = IosGlassDrawable(
-            fillColor = if (dark) Color.argb(56, 28, 32, 40) else OneUiSemanticColors.cardGlassTint(false),
-            radiusPx = sdpF(28f),
+            fillColor = OneUiSemanticColors.cardFill(dark),
+            radiusPx = sdpF(30f),
             smoothing = 0.6f,
             tokens = tokens,
             density = density
@@ -831,8 +850,8 @@ class OneUiPanelView(
     // CARD 3 — COMPACT MEDIA PLAYER CARD (342 x 84 dp, r=24 dp)
     // -------------------------------------------------------------------------
     private fun buildMediaCard(dark: Boolean, accent: Int, tokens: com.qsstudio.app.config.ThemeTokens): View {
-        val baseFill = if (dark) Color.argb(56, 28, 32, 40) else OneUiSemanticColors.cardGlassTint(false)
-        val glass = IosGlassDrawable(baseFill, sdpF(24f), 0.6f, tokens, density)
+        val baseFill = OneUiSemanticColors.cardFill(dark)
+        val glass = IosGlassDrawable(baseFill, sdpF(30f), 0.6f, tokens, density)
         mediaCardGlass = glass
 
         val card = LinearLayout(context).apply {
@@ -855,7 +874,7 @@ class OneUiPanelView(
             }
         }
 
-        val artSz = sdp(52f)
+        val artSz = sdp(56f)
         val artIv = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = GradientDrawable().apply {
@@ -1004,8 +1023,8 @@ class OneUiPanelView(
     // -------------------------------------------------------------------------
     private fun buildSlidersCard(dark: Boolean, accent: Int, tokens: com.qsstudio.app.config.ThemeTokens): View {
         val cardGlass = IosGlassDrawable(
-            fillColor = if (dark) Color.argb(56, 28, 32, 40) else OneUiSemanticColors.cardGlassTint(false),
-            radiusPx = sdpF(24f),
+            fillColor = OneUiSemanticColors.cardFill(dark),
+            radiusPx = sdpF(30f),
             smoothing = 0.6f,
             tokens = tokens,
             density = density
@@ -1017,8 +1036,8 @@ class OneUiPanelView(
             applyIosShadow(this, 8f, 34)
         }
 
-        val slH = sdp(44f)
-        val subSz = sdp(32f)
+        val slH = sdp(46f)
+        val subSz = sdp(38f)
 
         // Row 1: Brightness Slider + Auto-Brightness circular sub-button
         val row1 = LinearLayout(context).apply {
@@ -1143,13 +1162,13 @@ class OneUiPanelView(
     // -------------------------------------------------------------------------
     private fun buildUtilityCard(dark: Boolean, accent: Int, tokens: com.qsstudio.app.config.ThemeTokens): View {
         val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        val gap = sdp(12f)
-        val h = sdp(48f)
+        val gap = sdp(10f)
+        val h = sdp(52f)
 
         fun makeUtilPill(label: String, icon: BentoIcon, spec: String): View {
             val glass = IosGlassDrawable(
-                fillColor = if (dark) Color.argb(56, 28, 32, 40) else OneUiSemanticColors.cardGlassTint(false),
-                radiusPx = sdpF(24f),
+            fillColor = OneUiSemanticColors.cardFill(dark),
+                radiusPx = h * 0.5f,
                 smoothing = 0.6f,
                 tokens = tokens,
                 density = density
@@ -1512,17 +1531,20 @@ class OneUiPanelView(
                 iv.setImageBitmap(proc.croppedThumb)
                 // Ambient color tint wash behind the frosted media card
                 val dom = proc.dominantColor
+                val base = OneUiSemanticColors.cardFill(dark)
                 mediaCardGlass?.fillColor = if (dark) {
-                    Color.argb(92, Color.red(dom), Color.green(dom), Color.blue(dom))
-                } else {
-                    Color.argb(156, 255, 255, 255)
-                }
+                    // Subtle 24% ambient art tint blended cleanly into the frosted slate base
+                    val r = (Color.red(base) * 0.76f + Color.red(dom) * 0.24f).roundToInt()
+                    val g = (Color.green(base) * 0.76f + Color.green(dom) * 0.24f).roundToInt()
+                    val b = (Color.blue(base) * 0.76f + Color.blue(dom) * 0.24f).roundToInt()
+                    Color.argb(160, r, g, b)
+                } else base
                 mediaCardGlass?.invalidateSelf()
             } else if (iv != null) {
                 val p = sdp(12f)
                 iv.setPadding(p, p, p, p)
                 iv.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, OneUiSemanticColors.primaryText(dark)))
-                mediaCardGlass?.fillColor = if (dark) Color.argb(56, 28, 32, 40) else OneUiSemanticColors.cardGlassTint(false)
+                mediaCardGlass?.fillColor = OneUiSemanticColors.cardFill(dark)
                 mediaCardGlass?.invalidateSelf()
             }
         }
@@ -1530,11 +1552,7 @@ class OneUiPanelView(
 
     private fun applyConnHolder(h: ConnPillHolder, st: TileUiState, dark: Boolean, accent: Int) {
         val active = st.active
-        val baseGlass = if (dark) Color.argb(56, 28, 32, 40) else OneUiSemanticColors.cardGlassTint(false)
-        h.glass.fillColor = if (active) {
-            if (dark) Color.argb(68, Color.red(accent), Color.green(accent), Color.blue(accent))
-            else Color.argb(46, Color.red(accent), Color.green(accent), Color.blue(accent))
-        } else baseGlass
+        h.glass.fillColor = OneUiSemanticColors.cardFill(dark)
         h.glass.invalidateSelf()
         h.badgeBg.setColor(if (active) accent else OneUiSemanticColors.inactiveBadge(dark))
         h.iconDr.iconTint = if (active) Color.WHITE else if (dark) Color.argb(150, 255, 255, 255) else Color.argb(165, 24, 28, 32)

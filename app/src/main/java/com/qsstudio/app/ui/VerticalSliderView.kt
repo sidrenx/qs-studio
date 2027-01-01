@@ -345,17 +345,16 @@ class VerticalSliderView(
      * - QuickStar 10.0 embedded numerical % readout (tabular numerals, auto contrast)
      */
     private fun drawOneUiSlider(canvas: Canvas, w: Float, h: Float, iconSize: Float, half: Int) {
-        val strokeW = (0.75f * density).coerceAtLeast(1f)
-        val inset = strokeW * 0.5f
-        val maxR = (minOf(w, h) * 0.5f - inset).coerceAtLeast(0f)
+        val maxR = minOf(w, h) * 0.5f
         val r = cornerRadiusPx.coerceIn(0f, maxR)
-        buildSquirclePath(iosPath, inset, inset, w - inset, h - inset, r, 0.6f)
+        iosPath.reset()
+        iosPath.addRoundRect(0f, 0f, w, h, r, r, Path.Direction.CW)
 
         val trackCol = com.qsstudio.app.config.OneUiSemanticColors.sliderTrack(oneUiDark)
         val fillCol = com.qsstudio.app.config.OneUiSemanticColors.sliderFill(oneUiDark, oneUiAccentColor)
         val fillLight = com.qsstudio.app.config.QsConfig.isLightColor(fillCol)
-        val onFillInk = if (fillLight) Color.parseColor("#181C20") else Color.WHITE
-        val onTrackInk = if (oneUiDark) Color.argb(232, 255, 255, 255) else Color.parseColor("#181C20")
+        val onFillInk = if (fillLight) Color.parseColor("#1A1E24") else Color.WHITE
+        val onTrackInk = if (oneUiDark) Color.argb(232, 255, 255, 255) else Color.parseColor("#1A1E24")
 
         canvas.save()
         canvas.clipPath(iosPath)
@@ -381,20 +380,20 @@ class VerticalSliderView(
 
             if (showOneUiPercent && w >= 120f * density) {
                 val pct = "${(progress * 100f).roundToInt()}%"
-                textPaint.textSize = 13f * density
-                textPaint.isFakeBoldText = true
+                textPaint.textSize = 11.8f * density
+                textPaint.isFakeBoldText = false
                 textPaint.fontFeatureSettings = "tnum"
                 val textW = textPaint.measureText(pct)
-                val placeInsideFill = fillRight >= iconCx + half + textW + 24f * density
+                val placeInsideFill = fillRight >= iconCx + half + textW + 26f * density
                 val tx = if (placeInsideFill) {
                     (fillRight - 14f * density - textW * 0.5f)
                 } else {
-                    (w - 18f * density - textW * 0.5f)
+                    (w - 16f * density - textW * 0.5f)
                 }
-                textPaint.color = if (placeInsideFill) onFillInk else onTrackInk
+                val baseInk = if (placeInsideFill) onFillInk else onTrackInk
+                textPaint.color = Color.argb(185, Color.red(baseInk), Color.green(baseInk), Color.blue(baseInk))
                 val baseline = iconCy - (textPaint.descent() + textPaint.ascent()) * 0.5f
                 canvas.drawText(pct, tx, baseline, textPaint)
-                textPaint.isFakeBoldText = false
             }
         } else {
             val fillTop = h * (1f - progress.coerceIn(0f, 1f))
@@ -412,21 +411,15 @@ class VerticalSliderView(
 
             if (showOneUiPercent && h >= 110f * density) {
                 val pct = "${(progress * 100f).roundToInt()}%"
-                textPaint.textSize = 11.5f * density
-                textPaint.isFakeBoldText = true
-                val ty = 22f * density
-                textPaint.color = if (fillTop <= ty) onFillInk else onTrackInk
-                canvas.drawText(pct, iconCx, ty, textPaint)
+                textPaint.textSize = 11f * density
                 textPaint.isFakeBoldText = false
+                val ty = 22f * density
+                val baseInk = if (fillTop <= ty) onFillInk else onTrackInk
+                textPaint.color = Color.argb(185, Color.red(baseInk), Color.green(baseInk), Color.blue(baseInk))
+                canvas.drawText(pct, iconCx, ty, textPaint)
             }
         }
         canvas.restore()
-
-        // 1px anti-bleed outline stroke
-        iosRimPaint.shader = null
-        iosRimPaint.strokeWidth = strokeW
-        iosRimPaint.color = com.qsstudio.app.config.OneUiSemanticColors.antiBleedStroke(oneUiDark)
-        canvas.drawPath(iosPath, iosRimPaint)
     }
 
     /** AxionOS 2.8 M3 Expressive slider tokens. */

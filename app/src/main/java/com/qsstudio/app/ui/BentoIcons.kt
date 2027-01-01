@@ -22,7 +22,7 @@ enum class BentoIcon {
     SOUND, MESSAGE_ENHANCE, SONG_SEARCH, DATA_SAVER, SYNC, HOME_CONTROLS, WALLET,
     VOLUME, VOLUME_MUTE, BRIGHTNESS, MUSIC, PHONE_DEVICE, PREV, PLAY, PAUSE, NEXT,
     VIBRATE, SILENT, EXPAND,
-    EDIT, SETTINGS, MORE, QR, DOLBY, GRID
+    EDIT, SETTINGS, MORE, QR, DOLBY, NFC, GRID
 }
 
 fun iconForSpec(spec: String): BentoIcon {
@@ -59,6 +59,7 @@ fun iconForSpec(spec: String): BentoIcon {
         s == "mictoggle" || s == "mic" || cls.contains("mictoggle") -> BentoIcon.MIC
         s == "sound" || s == "ringer" || cls.contains("ringer") -> BentoIcon.SOUND
         s == "qr" || s == "qr_code_scanner" || cls.contains("qrcode") || cls.contains("qrscanner") -> BentoIcon.QR
+        s == "nfc" || cls.contains("nfc") -> BentoIcon.NFC
         else -> BentoIcon.GRID
     }
 }
@@ -562,6 +563,18 @@ class BentoIconDrawable(
                 canvas.drawRect(4f, 14f, 10f, 20f, strokePaint)
                 canvas.drawRect(14.5f, 14.5f, 17f, 17f, fillPaint)
                 canvas.drawRect(18f, 18f, 20.5f, 20.5f, fillPaint)
+            }
+
+            BentoIcon.NFC -> {
+                // Clean Samsung/Android NFC contactless rounded frame + bold 'N'
+                rect.set(4.2f, 4.2f, 19.8f, 19.8f)
+                canvas.drawRoundRect(rect, 3.6f, 3.6f, strokePaint)
+                path.reset()
+                path.moveTo(8.5f, 16.2f)
+                path.lineTo(8.5f, 7.8f)
+                path.lineTo(15.5f, 16.2f)
+                path.lineTo(15.5f, 7.8f)
+                canvas.drawPath(path, strokePaint)
             }
 
             BentoIcon.GRID -> {

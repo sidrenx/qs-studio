@@ -104,23 +104,23 @@ object ThemePresets {
     )
 
     val OneUi85 = ThemeTokens(
-        cornerSmoothing = 0.6f,         // Smooth continuous card corners (24–28dp)
-        rimTopAlpha = 41,               // Top-left #FFFFFF @ 16%
-        rimMidAlpha = 26,               // Center #FFFFFF @ 10%
-        rimBottomAlpha = 10,            // Bottom-right #FFFFFF @ 4%
-        rimStrokeDp = 1.0f,             // 1.0 dp inner specular border
+        cornerSmoothing = 0.6f,         // Soft continuous squircle curves
+        rimTopAlpha = 0,                // Real One UI 7/8.5 stock cards are borderless!
+        rimMidAlpha = 0,
+        rimBottomAlpha = 0,
+        rimStrokeDp = 0f,
         pressScaleDirection = -1,
-        pressScale = 0.94f,             // Scale to 0.94 over 110ms
+        pressScale = 0.94f,
         pressStiffness = 340f,
         pressDamping = 0.76f,
         releaseStiffness = 340f,
         releaseDamping = 0.76f,
         morphScale = 1.04f,
-        activeColorStrategy = 3,        // Samsung Blue #1A73E8 + semantic Amber/Green
-        backdropBlurRadiusDp = 76,      // 70–85 dp Gaussian blur
-        dimAlphaClear = 84,             // Frosted backdrop scrim
-        dimAlphaTinted = 122,
-        saturationBoost = 1.4f,
+        activeColorStrategy = 3,
+        backdropBlurRadiusDp = 76,      // Deep frosted Gaussian blur
+        dimAlphaClear = 86,
+        dimAlphaTinted = 124,
+        saturationBoost = 1.35f,
         revealStartScale = 0.94f,
         staggerMsPerCell = 6,
         pageSnapStiffness = 340f,
@@ -251,7 +251,7 @@ object RealmeSemanticColors {
  * - Disabled / Unavailable: 0% transparent fill + 1px semi-transparent outline + low-contrast gray
  */
 object OneUiSemanticColors {
-    val ONE_UI_BLUE = Color.parseColor("#1A73E8")
+    val ONE_UI_BLUE = Color.parseColor("#1B76FF")
     val AMBER_AIRPLANE = Color.parseColor("#FF8C00")
     val GREEN_POWER = Color.parseColor("#34C759")
     val WARM_EYE_COMFORT = Color.parseColor("#FF9500")
@@ -261,16 +261,14 @@ object OneUiSemanticColors {
     val DISABLED_FG_LIGHT = Color.parseColor("#757C85")
 
     fun cardFill(isDark: Boolean): Int =
-        if (isDark) Color.argb(46, 31, 33, 40)        // #1F2128 frosted dark card over blur
-        else Color.argb(156, 255, 255, 255)           // #FFFFFF @ ~61% frosted light card
+        if (isDark) Color.argb(148, 34, 38, 46)       // Velvety borderless One UI frosted dark card
+        else Color.argb(214, 245, 247, 251)           // Soft frosted white card in light mode
 
-    fun cardGlassTint(isDark: Boolean): Int =
-        if (isDark) Color.argb(31, 255, 255, 255)     // #FFFFFF @ 12%
-        else Color.argb(140, 255, 255, 255)           // #FFFFFF @ 55%
+    fun cardGlassTint(isDark: Boolean): Int = cardFill(isDark)
 
     fun inactiveTileFill(isDark: Boolean): Int =
-        if (isDark) Color.argb(31, 255, 255, 255)     // #FFFFFF @ 12%
-        else Color.argb(34, 24, 28, 36)
+        if (isDark) Color.argb(38, 255, 255, 255)     // #FFFFFF @ 15% soft circle inside card
+        else Color.argb(28, 24, 28, 36)
 
     fun activeCircleColor(spec: String, accent: Int): Int {
         val s = spec.lowercase()
@@ -282,35 +280,35 @@ object OneUiSemanticColors {
         }
     }
 
-    fun mediaSurface(isDark: Boolean): Int = cardGlassTint(isDark)
+    fun mediaSurface(isDark: Boolean): Int = cardFill(isDark)
 
     fun sliderTrack(isDark: Boolean): Int =
-        if (isDark) Color.argb(36, 255, 255, 255)     // #FFFFFF @ 14%
-        else Color.argb(46, 24, 28, 36)
+        if (isDark) Color.argb(42, 255, 255, 255)     // Borderless soft track (#FFFFFF @ 16%)
+        else Color.argb(32, 24, 28, 36)
 
     fun sliderFill(isDark: Boolean, accent: Int): Int =
-        if (isDark) Color.argb(242, 255, 255, 255)    // #FFFFFF @ 95%
+        if (isDark) Color.argb(245, 245, 247, 250)    // Crisp One UI frosted white active bar
         else accent
 
     fun inactiveBadge(isDark: Boolean): Int =
-        if (isDark) Color.argb(36, 255, 255, 255)
+        if (isDark) Color.argb(40, 255, 255, 255)
         else Color.argb(26, 24, 28, 32)
 
     fun antiBleedStroke(isDark: Boolean): Int =
-        if (isDark) Color.argb(38, 255, 255, 255)
-        else Color.argb(36, 18, 24, 32)
+        if (isDark) Color.argb(24, 255, 255, 255)     // Only used for hairline dividers inside dialogs
+        else Color.argb(24, 18, 24, 32)
 
     fun primaryText(isDark: Boolean): Int =
         if (isDark) Color.WHITE else Color.parseColor("#181C20")
 
     fun secondaryText(isDark: Boolean): Int =
-        if (isDark) Color.argb(178, 255, 255, 255)    // 70% white
+        if (isDark) Color.argb(176, 235, 240, 246)
         else Color.argb(166, 24, 28, 32)
 
     fun panelScrimColor(isDark: Boolean): Int =
-        if (isDark) Color.parseColor("#0D1017") else Color.parseColor("#E9EEF4")
+        if (isDark) Color.parseColor("#0B0E14") else Color.parseColor("#E9EEF4")
 
     fun panelScrimAlpha(isDark: Boolean): Int =
-        if (isDark) 88 else 64
+        if (isDark) 86 else 64
 }
 
