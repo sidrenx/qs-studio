@@ -1385,7 +1385,7 @@ class BentoQsView(
             }
             return
         }
-        if (alpha <= 0) {
+        if (alpha <= 0 && !(config.panelTranslucentMode && config.transparencyIntensity > 0)) {
             background = null
             clipToOutline = false
         } else if (config.panelTranslucentMode) {

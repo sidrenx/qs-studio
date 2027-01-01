@@ -149,8 +149,7 @@ class MainActivity : Activity() {
     private fun inferStyleName(cfg: QsConfig): String = when {
         cfg.isOneUiStyle -> "One UI"
         cfg.isIosStyle -> "iOS Control"
-        !cfg.panelTranslucentMode && cfg.themeMode == 1 -> "Solid Dark"
-        else -> "Bento Classic"
+        else -> "Axion OS"
     }
 
     private fun isLandscape(): Boolean =
@@ -582,94 +581,91 @@ class MainActivity : Activity() {
         fun metaFor(name: String): StyleMeta = when (name) {
             "One UI" -> StyleMeta("5 frosted cards · In-shade editor", Color.parseColor("#1B76FF"))
             "iOS Control" -> StyleMeta("Liquid Glass · Semantic controls", Color.parseColor("#0A84FF"))
-            "Solid Dark" -> StyleMeta("Opaque high-contrast Bento", Color.parseColor("#546E7A"))
-            else -> StyleMeta("M3 Expressive · 2D custom grid", Color.parseColor("#67B7F7"))
+            else -> StyleMeta("Inspired by Axion OS · Solid by default, blur optional", Color.parseColor("#67B7F7"))
         }
 
         val currentStyleName = inferStyleName(config)
         val presets = QsConfig.presets
         var idx = 0
         while (idx < presets.size) {
+            val isLastSingle = (idx == presets.lastIndex && presets.size % 2 == 1)
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (c in 0 until 2) {
-                val entry = presets.getOrNull(idx + c)
-                if (entry != null) {
-                    val (name, presetCfg) = entry
-                    val meta = metaFor(name)
-                    val sel = activePresetName == name || (activePresetName == "Custom" && currentStyleName == name)
-                    val bg = if (sel) t.accentContainer else t.bgCard
-                    val titleCol = if (sel) t.onAccentContainer else t.textPrimary
-                    val subCol = if (sel) t.onAccentContainer else t.textSecondary
+            val colsInRow = if (isLastSingle) 1 else 2
+            for (c in 0 until colsInRow) {
+                val entry = presets.getOrNull(idx + c) ?: continue
+                val (name, presetCfg) = entry
+                val meta = metaFor(name)
+                val sel = activePresetName == name || (activePresetName == "Custom" && currentStyleName == name)
+                val bg = if (sel) t.accentContainer else t.bgCard
+                val titleCol = if (sel) t.onAccentContainer else t.textPrimary
+                val subCol = if (sel) t.onAccentContainer else t.textSecondary
 
-                    val card = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        isClickable = true
-                        isFocusable = true
-                        background = m3Ripple(bg, t.ripple, dpF(20))
-                        setPadding(dp(14), dp(13), dp(14), dp(13))
-                        setOnClickListener {
-                            if (::contentScroll.isInitialized) savedScrollY = contentScroll.scrollY
-                            setActivePreset(name)
-                            applyConfig(
-                                presetCfg.copy(
-                                    enabled = config.enabled,
-                                    themeMode = if (name == "Solid Dark") 1 else config.themeMode,
-                                    crashGuardEnabled = config.crashGuardEnabled,
-                                    microLogEnabled = config.microLogEnabled,
-                                    forceBypass = config.forceBypass
-                                ),
-                                immediateSave = true,
-                                rebuildThemeIfChanged = true,
-                                rerenderTab = true,
-                                fromPreset = true
-                            )
-                            toast("Switched to $name")
-                        }
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    background = m3Ripple(bg, t.ripple, dpF(20))
+                    setPadding(dp(14), dp(13), dp(14), dp(13))
+                    setOnClickListener {
+                        if (::contentScroll.isInitialized) savedScrollY = contentScroll.scrollY
+                        setActivePreset(name)
+                        applyConfig(
+                            presetCfg.copy(
+                                enabled = config.enabled,
+                                crashGuardEnabled = config.crashGuardEnabled,
+                                microLogEnabled = config.microLogEnabled,
+                                forceBypass = config.forceBypass
+                            ),
+                            immediateSave = true,
+                            rebuildThemeIfChanged = true,
+                            rerenderTab = true,
+                            fromPreset = true
+                        )
+                        toast("Switched to $name")
                     }
-
-                    val topRow = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                    }
-                    topRow.addView(View(this).apply {
-                        background = m3Rounded(meta.dotColor, 999f)
-                    }, LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(8) })
-                    topRow.addView(TextView(this).apply {
-                        text = name
-                        setTextColor(titleCol)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                    if (sel) {
-                        topRow.addView(UiIconView(this, "check", titleCol), LinearLayout.LayoutParams(dp(15), dp(15)))
-                    }
-                    card.addView(topRow)
-
-                    card.addView(TextView(this).apply {
-                        text = meta.desc
-                        setTextColor(subCol)
-                        alpha = if (sel) 0.78f else 1f
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                        maxLines = 2
-                        ellipsize = TextUtils.TruncateAt.END
-                        setPadding(0, dp(5), 0, 0)
-                    })
-
-                    row.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                        if (c == 0) marginEnd = dp(8)
-                    })
-                } else {
-                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
                 }
+
+                val topRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                topRow.addView(View(this).apply {
+                    background = m3Rounded(meta.dotColor, 999f)
+                }, LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(8) })
+                topRow.addView(TextView(this).apply {
+                    text = name
+                    setTextColor(titleCol)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                if (sel) {
+                    topRow.addView(UiIconView(this, "check", titleCol), LinearLayout.LayoutParams(dp(15), dp(15)))
+                }
+                card.addView(topRow)
+
+                card.addView(TextView(this).apply {
+                    text = meta.desc
+                    setTextColor(subCol)
+                    alpha = if (sel) 0.78f else 1f
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(5), 0, 0)
+                })
+
+                row.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    if (!isLastSingle && c == 0) marginEnd = dp(8)
+                })
             }
             contentColumn.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 if (idx > 0) topMargin = dp(8)
             })
-            idx += 2
+            idx += colsInRow
         }
     }
+
 
     private fun showOneUiEditHelpDialog() {
         val t = tokens()
@@ -723,18 +719,61 @@ class MainActivity : Activity() {
                     applyConfig(config.copy(glassTintMode = idx), immediateSave = true)
                 }
             } else {
-                sliderItem(
-                    "Glass transparency",
-                    config.transparencyIntensity, 0, 100, "%",
-                    quickChips = listOf("Solid" to 0, "Frost" to 45, "Glass" to 65, "Clear" to 85)
-                ) { v ->
-                    applyConfig(config.copy(transparencyIntensity = v, panelTranslucentMode = v > 0))
+                switchItem(
+                    "Background blur",
+                    if (config.panelTranslucentMode) "Frosted live blur on — adjust below"
+                    else "Off — solid surface matching device theme",
+                    config.panelTranslucentMode
+                ) { blurOn ->
+                    if (blurOn) {
+                        val restoreInt = appPrefs.getInt("axion_last_blur_intensity", 55).coerceIn(10, 100)
+                        val restoreTint = appPrefs.getInt("axion_last_blur_tint", 72).coerceIn(0, 96)
+                        applyConfig(
+                            config.copy(
+                                panelTranslucentMode = true,
+                                transparencyIntensity = restoreInt,
+                                panelTintAlpha = restoreTint
+                            ),
+                            immediateSave = true,
+                            rerenderTab = true
+                        )
+                    } else {
+                        if (config.transparencyIntensity > 0) {
+                            appPrefs.edit()
+                                .putInt("axion_last_blur_intensity", config.transparencyIntensity)
+                                .putInt("axion_last_blur_tint", config.panelTintAlpha.coerceIn(0, 96))
+                                .apply()
+                        }
+                        applyConfig(
+                            config.copy(
+                                panelTranslucentMode = false,
+                                transparencyIntensity = 0,
+                                panelTintAlpha = 225
+                            ),
+                            immediateSave = true,
+                            rerenderTab = true
+                        )
+                    }
+                }
+                if (config.panelTranslucentMode) {
+                    sliderItem(
+                        "Blur transparency",
+                        config.transparencyIntensity.coerceIn(10, 100), 10, 100, "%",
+                        quickChips = listOf("Soft" to 30, "Frost" to 55, "Glass" to 70, "Clear" to 85)
+                    ) { v ->
+                        appPrefs.edit().putInt("axion_last_blur_intensity", v).apply()
+                        applyConfig(config.copy(transparencyIntensity = v, panelTranslucentMode = true))
+                    }
+                    sliderItem("Backdrop tint", config.panelTintAlpha.coerceIn(0, 96), 0, 96, "") { v ->
+                        appPrefs.edit().putInt("axion_last_blur_tint", v).apply()
+                        applyConfig(config.copy(panelTintAlpha = v))
+                    }
+                    switchItem("Adaptive frost tint", "Blend neutral tint while blur is enabled", config.useAxionGlassTint) {
+                        applyConfig(config.copy(useAxionGlassTint = it))
+                    }
                 }
                 switchItem("Dynamic wallpaper accent", "Follow system Monet palette", config.useMonetAccent) {
                     applyConfig(config.copy(useMonetAccent = it), rerenderTab = true)
-                }
-                switchItem("Adaptive frost tint", "Blend neutral glass when blur is enabled", config.useAxionGlassTint) {
-                    applyConfig(config.copy(useAxionGlassTint = it))
                 }
                 actionItem(
                     "Custom colors",
@@ -800,7 +839,7 @@ class MainActivity : Activity() {
             }
         }
 
-        // 4) BENTO LAYOUT & SHAPES (ONLY shown for Bento Classic / Solid Dark)
+        // 4) AXION OS LAYOUT & SHAPES (ONLY shown for Axion OS)
         if (isBento) {
             addSectionGroup("Grid & tile shapes", t) {
                 segmentedItem("Columns", listOf("4 columns", "5 columns"), if (config.columns == 5) 1 else 0) { idx ->

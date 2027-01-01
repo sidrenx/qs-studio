@@ -37,9 +37,9 @@ data class QsConfig(
     val themeMode: Int = 0,           // 0 = Auto (Follow System), 1 = Dark, 2 = Light
     val themeStyle: Int = 0,          // 0 = Classic / Material, 1 = iOS 18–26 Liquid Glass, 2 = Realme UI 7.0 Misty Glass
     val glassTintMode: Int = 0,       // 0 = Clear glass, 1 = Tinted glass
-    val panelTranslucentMode: Boolean = true, // let PixelOS 17 live blur show through
-    val transparencyIntensity: Int = 55, // 0..100% (0 = Solid, 55 = Frosted Glass, 100 = Ultra Clear)
-    val panelTintAlpha: Int = 48,     // 0..255 base scrim tint ceiling
+    val panelTranslucentMode: Boolean = false, // off by default (Axion OS solid); user can toggle blur on in Customize
+    val transparencyIntensity: Int = 0, // 0..100% (used when panelTranslucentMode is on)
+    val panelTintAlpha: Int = 225,     // 0..255 base scrim tint ceiling
     val panelTintColor: String = "#0C181D",
 
     // Header
@@ -566,9 +566,8 @@ data class QsConfig(
                     BentoItem(BentoItem.ID_MEDIA, 2, 2)
                 )
             ),
-            "Bento Classic" to QsConfig(),
-            "Solid Dark" to QsConfig(
-                themeMode = 1,
+            "Axion OS" to QsConfig(
+                themeMode = 0,
                 panelTranslucentMode = false, transparencyIntensity = 0, panelTintAlpha = 225,
                 useAxionGlassTint = false, tileBgAlpha = 215, mediaBgAlpha = 220, sliderTrackAlpha = 225
             )
