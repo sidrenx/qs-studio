@@ -57,7 +57,8 @@ class BentoQqsBarView(
         var curBorderW: Int = -1,
         var curActive: Boolean = false,
         var stateAnim: android.animation.ValueAnimator? = null,
-        val nativeIcon: android.graphics.drawable.Drawable? = null
+        val nativeIcon: android.graphics.drawable.Drawable? = null,
+        var glassBg: IosGlassDrawable? = null
     )
 
     private val holders = mutableListOf<Holder>()
@@ -416,6 +417,19 @@ class BentoQqsBarView(
                         hapticsEnabled = config.sliderHaptics
                         accidentalTouchGuard = config.accidentalTouchGuard
                         showPercentOnLarge = p.colSpan >= 4 || (p.colSpan >= 2 && p.rowSpan >= 2)
+                    oneUiStyle = config.isOneUiStyle
+                    oneUiDark = pal.isDark
+                    oneUiAccentColor = accent
+                    showOneUiPercent = true
+                    if (oneUiStyle) {
+                        onOneUiLongPress = {
+                            if (isVol) {
+                                OneUiExpandedOverlay.showVolumeMixer(context, bridge, this, pal.isDark, accent, config.sliderHaptics) { refreshAll() }
+                            } else {
+                                OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, pal.isDark, accent, config.sliderHaptics) { refreshAll() }
+                            }
+                        }
+                    }
                         if (wBorder != null) foreground = wBorder
                         progress = if (isVol) bridge.getVolumeProgress() else bridge.getBrightnessProgress()
                         onProgressChange = { prog, fromUser ->
@@ -521,10 +535,17 @@ class BentoQqsBarView(
         if (colSpan == 1 && rowSpan == 1) {
             val r = dpF(if (style != null && style.radiusDp >= 0) style.radiusDp else config.tileRadius).coerceAtMost(minOf(wPx, hPx) / 2f)
             val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else config.tileIconSize).coerceAtMost(minOf(wPx, hPx) - dp(12))
+            val oneUiGlass = if (config.isOneUiStyle) {
+                val t = config.tokens()
+                IosGlassDrawable(inactiveSurface, r, t.cornerSmoothing, t, density)
+            } else null
             val btn = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = makeRipple(inactiveSurface, r)
+                background = if (oneUiGlass != null) {
+                    val mask = GradientDrawable().apply { cornerRadius = r; setColor(Color.WHITE) }
+                    RippleDrawable(ColorStateList.valueOf(currentPalette().ripple), oneUiGlass, mask)
+                } else makeRipple(inactiveSurface, r)
                 BentoMotion.attachAxionPress(this, 0.90f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
                 setOnClickListener {
                     BentoMotion.pulsePop(this)
@@ -552,7 +573,7 @@ class BentoQqsBarView(
                     setPadding(dp(6), dp(2), dp(6), 0)
                 }.also { btn.addView(it, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
             } else null
-            holders.add(Holder(spec, false, btn, null, iv, labelTv, null, d, 0, r, style, nativeIcon = nativeIcon))
+            holders.add(Holder(spec, false, btn, null, iv, labelTv, null, d, 0, r, style, nativeIcon = nativeIcon, glassBg = oneUiGlass))
             return btn
         }
 
@@ -735,14 +756,15 @@ class BentoQqsBarView(
             else -> config.pillShowSubtitle
         }
 
-        val rootBgD = h.rootBgDrawable ?: run {
+        val glassBgD = h.glassBg
+        val rootBgD: GradientDrawable? = if (glassBgD != null) null else (h.rootBgDrawable ?: run {
             val content = GradientDrawable().apply { cornerRadius = h.cornerRadiusPx }
             val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = h.cornerRadiusPx }
             h.root.background = RippleDrawable(ColorStateList.valueOf(pal.ripple), content, mask)
             h.rootBgDrawable = content
             content
-        }
-        if (h.curBorderW != borderW || h.curBorderColor != borderCol) {
+        })
+        if (rootBgD != null && (h.curBorderW != borderW || h.curBorderColor != borderCol)) {
             h.curBorderW = borderW
             h.curBorderColor = borderCol
             if (borderW > 0 && borderCol != Color.TRANSPARENT) rootBgD.setStroke(borderW, borderCol)
@@ -795,7 +817,12 @@ class BentoQqsBarView(
             h.curBadgeColor = bC
             h.curIconColor = iC
             h.curTitleColor = tC
-            rootBgD.setColor(rC)
+            if (glassBgD != null) {
+                glassBgD.fillColor = rC
+                glassBgD.invalidateSelf()
+            } else {
+                rootBgD?.setColor(rC)
+            }
             if (badgeBgD != null) {
                 badgeBgD.setColor(bC)
                 if (h.nativeIcon == null) h.drawable.cutoutColor = bC

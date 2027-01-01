@@ -1336,6 +1336,30 @@ class BentoQsView(
             }
             return
         }
+        if (config.isOneUiStyle) {
+            val tokens = config.tokens()
+            val tint = GradientDrawable().apply {
+                setColor(QsConfig.applyAlpha(base, alpha))
+                if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
+            }
+            val blurPx = dp(tokens.backdropBlurRadiusDp)
+            val blur = tryCreateBackgroundBlur(blurPx)?.also { bd ->
+                if (cardRadiusPx > 0f) {
+                    runCatching {
+                        bd.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(bd, cardRadiusPx)
+                    }
+                }
+            }
+            val rawBg: android.graphics.drawable.Drawable = if (blur != null) {
+                android.graphics.drawable.LayerDrawable(arrayOf(blur, tint))
+            } else tint
+            background = if (isSplitLand) noPadInset(rawBg, dp(4), dp(2), dp(10), dp(10)) else rawBg
+            clipToOutline = false
+            if (paddingLeft != 0 || paddingTop != 0 || paddingRight != 0 || paddingBottom != 0) {
+                setPadding(0, 0, 0, 0)
+            }
+            return
+        }
         if (alpha <= 0) {
             background = null
             clipToOutline = false
@@ -1904,9 +1928,16 @@ class BentoQsView(
                             iosIsBrightness = !isVol
                             iosIsVolume = isVol
                             if (iosStyle) {
-                                iconSizePx = dpF(24)
-                                onIosLongPress = { if (!isTouchGuarded()) showIosSliderExpanded(isVol, this) }
-                            }
+                        iconSizePx = dpF(24)
+                        onIosLongPress = { if (!isTouchGuarded()) showIosSliderExpanded(isVol, this) }
+                    }
+                    oneUiStyle = config.isOneUiStyle
+                    oneUiDark = pal.isDark
+                    oneUiAccentColor = accent
+                    showOneUiPercent = true
+                    if (oneUiStyle) {
+                        onOneUiLongPress = { if (!isTouchGuarded()) showOneUiSliderOverlay(isVol, this) }
+                    }
                             if (wBorder != null) foreground = wBorder
                             progress = if (isVol) bridge.getVolumeProgress() else bridge.getBrightnessProgress()
                             onProgressChange = { prog, fromUser ->
@@ -2047,6 +2078,61 @@ class BentoQsView(
                     // Only the selected tile shows a crisp pill accent border + border-straddling capsule handle!
                     var rightHandle: View? = null
                     var bottomHandle: View? = null
+                    var remBtn: View? = null
+                    if (config.isOneUiStyle) {
+                        val dashR = when {
+                            st != null && st.radiusDp >= 0 -> dpF(st.radiusDp)
+                            item.isMedia -> dpF(config.mediaRadius)
+                            item.isSlider -> dpF(config.sliderRadius)
+                            p.colSpan == 1 && p.rowSpan == 1 -> dpF(config.tileRadius)
+                            else -> dpF(config.pillRadius)
+                        }.coerceAtMost(minOf(lp.width, lp.height) / 2f)
+                        val dashedOutline = View(context).apply {
+                            background = GradientDrawable().apply {
+                                setColor(Color.TRANSPARENT)
+                                cornerRadius = dashR
+                                setStroke(
+                                    dp(1).coerceAtLeast(2),
+                                    if (isSel) accent else Color.argb(128, 255, 255, 255),
+                                    dpF(5),
+                                    dpF(4)
+                                )
+                            }
+                            isClickable = false
+                            isFocusable = false
+                        }
+                        wrap.addView(dashedOutline, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+
+                        val minusBadge = TextView(context).apply {
+                            text = "−"
+                            setTextColor(Color.WHITE)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                            typeface = android.graphics.Typeface.DEFAULT_BOLD
+                            gravity = Gravity.CENTER
+                            includeFontPadding = false
+                            background = GradientDrawable().apply {
+                                shape = GradientDrawable.OVAL
+                                setColor(Color.parseColor("#F53D68"))
+                            }
+                            elevation = dpF(6)
+                            setOnClickListener {
+                                val l = activeEditList()
+                                if (p.index in l.indices) {
+                                    val curPage = if (usingPagedMode) pager.currentPage else -1
+                                    val oldPositions = captureEditPositions(curPage)
+                                    l.removeAt(p.index)
+                                    editSelectedIndex = -1
+                                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                                    rebuildWithReflow(oldPositions, curPage)
+                                }
+                            }
+                        }
+                        wrap.addView(minusBadge, LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.START).apply {
+                            leftMargin = -dp(5)
+                            topMargin = -dp(5)
+                        })
+                        remBtn = minusBadge
+                    }
                     if (isSel) {
                         val outlineR = when {
                             st != null && st.radiusDp >= 0 -> dpF(st.radiusDp)
@@ -2143,7 +2229,7 @@ class BentoQsView(
                     val baseKey = BentoItem.canonicalKey(item.id)
                     val occ = editTargets.count { it.itemKey.substringBefore('#') == baseKey }
                     val itemKey = "$baseKey#$occ"
-                    editTargets.add(EditTileTarget(p.index, itemKey, wrap, null, rightHandle, bottomHandle, pageIdx))
+                    editTargets.add(EditTileTarget(p.index, itemKey, wrap, remBtn, rightHandle, bottomHandle, pageIdx))
                     gridCanvas.clipChildren = false
                     gridCanvas.clipToPadding = false
                     gridCanvas.addView(wrap, lp)
@@ -2607,7 +2693,7 @@ class BentoQsView(
         val targetSubColor = if (holder.badge != null && active) {
             if (isWhiteActiveFill) Color.argb(166, 28, 28, 30) else Color.argb(200, 255, 255, 255)
         } else Color.argb(166, Color.red(secondaryText), Color.green(secondaryText), Color.blue(secondaryText))
-        val targetAlpha = if (state.available) 1f else 0.45f
+        val targetAlpha = if (state.available || config.isOneUiStyle) 1f else 0.45f
         if (holder.root.alpha != targetAlpha) {
             if (animate && holder.animInitialized) holder.root.animate().alpha(targetAlpha).setDuration(180L).start()
             else holder.root.alpha = targetAlpha
@@ -2717,6 +2803,51 @@ class BentoQsView(
 
         // 1x1 circle / squircle icon tile
         if (colSpan == 1 && rowSpan == 1) {
+            if (config.isOneUiStyle) {
+                val t = config.tokens()
+                val radius = dpF(effRadiusDp).coerceAtMost(minOf(wPx, hPx) / 2f)
+                val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else config.tileIconSize)
+                    .coerceAtMost(minOf(wPx, hPx) - dp(24))
+                val oneUiGlass = IosGlassDrawable(inactiveSurface, radius, t.cornerSmoothing, t, density)
+                val root = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setPadding(dp(6), dp(8), dp(6), dp(8))
+                    background = makeIosRipple(oneUiGlass, radius, isCircle = false)
+                    BentoMotion.attachAxionPress(this, 0.94f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+                    setOnClickListener {
+                        if (isTouchGuarded()) return@setOnClickListener
+                        BentoMotion.pulsePop(this)
+                        if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                        bridge.toggleTileDirect(spec)
+                        post { refreshTile(spec) }
+                        postDelayed({ refreshTile(spec) }, 160)
+                        postDelayed({ refreshTile(spec) }, 480)
+                    }
+                    setOnLongClickListener {
+                        if (isTouchGuarded()) return@setOnLongClickListener true
+                        if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+                        bridge.longClickTile(spec)
+                        true
+                    }
+                }
+                val iv = ImageView(context).apply { setImageDrawable(displayIcon) }
+                root.addView(iv, LinearLayout.LayoutParams(iconSize, iconSize))
+                val labelTv = if (effShowSingleLabel) {
+                    TextView(context).apply {
+                        setTextColor(primaryText)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (style != null && style.titleSizeSp > 0) style.titleSizeSp.toFloat() else 10.5f)
+                        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        gravity = Gravity.CENTER
+                        includeFontPadding = false
+                        setPadding(dp(2), dp(5), dp(2), 0)
+                    }.also { root.addView(it, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
+                } else null
+                tileHolders.add(TileHolder(spec, colSpan, rowSpan, root, null, iv, labelTv, null, iconDrawable, 0, radius, style, nativeIcon = nativeIcon, glassBg = oneUiGlass))
+                return root
+            }
             if (config.isRealmeStyle) {
                 val t = config.tokens()
                 val labelReservePx = if (effShowSingleLabel) dp(18) else 0
@@ -2810,7 +2941,7 @@ class BentoQsView(
             val radius = dpF(effPillRadiusDp).coerceAtMost(minOf(wPx, hPx) / 2f)
             val badgeSize = dp(if (style != null && style.badgeSizeDp > 0) style.badgeSizeDp else config.pillBadgeSize).coerceAtMost(hPx - dp(12))
             val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else config.pillIconSize).coerceAtMost(badgeSize - dp(8))
-            val realmeGlass = if (config.isRealmeStyle) {
+            val realmeGlass = if (config.isRealmeStyle || config.isOneUiStyle) {
                 val t = config.tokens()
                 IosGlassDrawable(inactiveSurface, radius, t.cornerSmoothing, t, density)
             } else null
@@ -3353,10 +3484,24 @@ class BentoQsView(
             }
         } else {
             badgeBgD = null
-            targetRootCol = if (state.active) effActiveBg else inactiveSurface
+            val oneUiDisabled = config.isOneUiStyle && !state.available
+            val disabledInk = if (pal.isDark) com.qsstudio.app.config.OneUiSemanticColors.DISABLED_FG_DARK else com.qsstudio.app.config.OneUiSemanticColors.DISABLED_FG_LIGHT
+            targetRootCol = when {
+                oneUiDisabled -> Color.TRANSPARENT
+                state.active -> effActiveBg
+                else -> inactiveSurface
+            }
             targetBadgeCol = targetRootCol
-            targetIconCol = if (state.active) activeIcon else primaryText
-            targetTitleCol = if (state.active && !config.isRealmeStyle) activeIcon else primaryText
+            targetIconCol = when {
+                oneUiDisabled -> disabledInk
+                state.active -> activeIcon
+                else -> primaryText
+            }
+            targetTitleCol = when {
+                oneUiDisabled -> disabledInk
+                state.active && !config.isRealmeStyle -> activeIcon
+                else -> primaryText
+            }
             holder.titleView?.text = effLabel
         }
 
@@ -3462,6 +3607,40 @@ class BentoQsView(
     private fun dismissIosOverlay() {
         runCatching { SystemUiDialogs.dismissActive() }
         runCatching { IosExpandedOverlay.dismissActive() }
+        runCatching { OneUiExpandedOverlay.dismissActive() }
+    }
+
+    private fun showOneUiSliderOverlay(isVolume: Boolean, anchor: View? = null) {
+        val pal = currentPalette()
+        if (isVolume) {
+            OneUiExpandedOverlay.showVolumeMixer(
+                context = context,
+                bridge = bridge,
+                anchorView = anchor,
+                isDark = pal.isDark,
+                accentColor = pal.accent,
+                hapticsEnabled = config.sliderHaptics,
+                onChanged = {
+                    refreshSliders()
+                    refreshControls()
+                    refreshAllStates()
+                }
+            )
+        } else {
+            OneUiExpandedOverlay.showBrightnessMenu(
+                context = context,
+                bridge = bridge,
+                anchorView = anchor,
+                isDark = pal.isDark,
+                accentColor = pal.accent,
+                hapticsEnabled = config.sliderHaptics,
+                onChanged = {
+                    refreshSliders()
+                    refreshControls()
+                    refreshAllStates()
+                }
+            )
+        }
     }
 
     private fun showIosConnectivityOverlay(anchor: View? = null) {

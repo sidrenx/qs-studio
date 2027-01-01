@@ -103,9 +103,34 @@ object ThemePresets {
         pageSnapDamping = 0.82f
     )
 
+    val OneUi85 = ThemeTokens(
+        cornerSmoothing = 0.6f,         // C2 Continuous Squircle
+        rimTopAlpha = 56,               // Crisp 1px anti-bleed stroke (#FFFFFF @ 22%)
+        rimMidAlpha = 46,
+        rimBottomAlpha = 56,
+        rimStrokeDp = 0.65f,            // ~1-1.5px crisp anti-bleed outline on 400dpi
+        pressScaleDirection = -1,
+        pressScale = 0.94f,
+        pressStiffness = 360f,          // Spring-mass-damper (zeta = 0.65)
+        pressDamping = 0.65f,
+        releaseStiffness = 320f,
+        releaseDamping = 0.65f,
+        morphScale = 1.04f,
+        activeColorStrategy = 3,        // One UI Blue (#0381FE) or Monet Expand Palette
+        backdropBlurRadiusDp = 32,      // Real-time Gaussian blur mask
+        dimAlphaClear = 78,             // Subtle translucent dark/light blur scrim
+        dimAlphaTinted = 118,
+        saturationBoost = 1.15f,
+        revealStartScale = 0.94f,
+        staggerMsPerCell = 5,
+        pageSnapStiffness = 340f,
+        pageSnapDamping = 0.72f
+    )
+
     fun of(style: Int): ThemeTokens = when (style) {
         1 -> Ios26
         2 -> Realme7
+        3 -> OneUi85
         else -> Classic
     }
 }
@@ -217,5 +242,54 @@ object RealmeSemanticColors {
     fun glassRimStroke(isDark: Boolean): Int =
         if (isDark) Color.argb(82, 255, 255, 255)  // ~32% inner specular glow
         else Color.argb(166, 255, 255, 255)        // ~65% bright light-mode ice edge
+}
+
+/**
+ * Samsung One UI 8.5 / 9.0 Quick Panel colors & anti-bleed glass recipes:
+ * - Active ON: One UI Blue (#0381FE) with #FFFFFF foreground (or Monet palette when enabled)
+ * - Inactive OFF: Slate (#2A2A2A @ 60% dark / #F4F6F9 @ 82% light) + 1px anti-bleed stroke
+ * - Disabled / Unavailable: 0% transparent fill + 1px semi-transparent outline + low-contrast gray
+ */
+object OneUiSemanticColors {
+    val ONE_UI_BLUE = Color.parseColor("#0381FE")
+    val DISABLED_FG_DARK = Color.parseColor("#8A909A")
+    val DISABLED_FG_LIGHT = Color.parseColor("#757C85")
+
+    fun inactiveTileFill(isDark: Boolean): Int =
+        if (isDark) Color.argb(153, 42, 42, 42)     // #2A2A2A @ 60%
+        else Color.argb(209, 244, 246, 249)          // #F4F6F9 @ 82%
+
+    fun mediaSurface(isDark: Boolean): Int =
+        if (isDark) Color.argb(166, 36, 38, 42)
+        else Color.argb(218, 244, 246, 249)
+
+    fun sliderTrack(isDark: Boolean): Int =
+        if (isDark) Color.argb(153, 42, 42, 42)     // #2A2A2A @ 60%
+        else Color.argb(198, 226, 232, 240)
+
+    fun sliderFill(isDark: Boolean, accent: Int): Int =
+        if (isDark) Color.argb(238, 242, 245, 250)  // Crisp One UI 8.5 bright frosted bar
+        else accent
+
+    fun inactiveBadge(isDark: Boolean): Int =
+        if (isDark) Color.argb(46, 255, 255, 255)
+        else Color.argb(26, 24, 28, 32)
+
+    fun antiBleedStroke(isDark: Boolean): Int =
+        if (isDark) Color.argb(56, 255, 255, 255)   // Crisp 1px semi-transparent edge
+        else Color.argb(38, 18, 24, 32)
+
+    fun primaryText(isDark: Boolean): Int =
+        if (isDark) Color.WHITE else Color.parseColor("#181C20")
+
+    fun secondaryText(isDark: Boolean): Int =
+        if (isDark) Color.argb(176, 235, 240, 246)
+        else Color.argb(166, 24, 28, 32)
+
+    fun panelScrimColor(isDark: Boolean): Int =
+        if (isDark) Color.parseColor("#0B0E13") else Color.parseColor("#E9EEF4")
+
+    fun panelScrimAlpha(isDark: Boolean): Int =
+        if (isDark) 78 else 64
 }
 

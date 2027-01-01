@@ -244,6 +244,7 @@ data class QsConfig(
 
     val isIosStyle: Boolean get() = themeStyle == 1
     val isRealmeStyle: Boolean get() = themeStyle == 2
+    val isOneUiStyle: Boolean get() = themeStyle == 3
     fun tokens(): ThemeTokens = ThemePresets.of(themeStyle)
     /** True when iOS glass tint should use the stronger tinted fill/blur recipe. */
     val isGlassTinted: Boolean get() = glassTintMode == 1
@@ -324,7 +325,7 @@ data class QsConfig(
                     gapH = j.optInt("gapH", d.gapH).coerceIn(4, 28),
                     gapV = j.optInt("gapV", d.gapV).coerceIn(4, 28),
                     themeMode = j.optInt("themeMode", d.themeMode).coerceIn(0, 2),
-                    themeStyle = j.optInt("themeStyle", d.themeStyle).coerceIn(0, 2),
+                    themeStyle = j.optInt("themeStyle", d.themeStyle).coerceIn(0, 3),
                     glassTintMode = j.optInt("glassTintMode", d.glassTintMode).coerceIn(0, 1),
                     panelTranslucentMode = j.optBoolean("panelTranslucentMode", d.panelTranslucentMode),
                     transparencyIntensity = j.optInt("transparencyIntensity", d.transparencyIntensity).coerceIn(0, 100),
@@ -527,27 +528,33 @@ data class QsConfig(
                 )
             ),
             "One UI" to QsConfig(
-                columns = 4, qsRowsPerPage = 6,
-                panelTranslucentMode = true, transparencyIntensity = 42, panelTintAlpha = 68,
-                outerPaddingH = 16, gapH = 12, gapV = 12,
+                themeStyle = 3, glassTintMode = 0,
+                columns = 4, qsRowsPerPage = 7,
+                panelTranslucentMode = true, transparencyIntensity = 62, panelTintAlpha = 78,
+                panelTintColor = "#0B0E13",
+                outerPaddingH = 16, gapH = 10, gapV = 10,
+                outerPaddingBottom = 22,
+                showHeader = true, headerBottomGap = 10,
                 headerBtnSize = 36, headerBtnRadius = 999,
-                mediaStyle = 2, mediaHeight = 158, mediaRadius = 26, mediaPadding = 16, mediaBgAlpha = 178, mediaPlayBtnPos = 0,
-                pillHeight = 74, pillRadius = 24, pillBadgeSize = 44, pillIconSize = 22, pillShowSubtitle = true,
-                sliderStyle = 0, sliderWidthPercent = 86, sliderHeight = 172, sliderRadius = 26, sliderTrackAlpha = 172,
-                tileSquareLock = true, tileHeight = 70, tileWidthPercent = 94, tileRadius = 24, tileIconSize = 22, tileBgAlpha = 176, tileShowLabel = true,
-                useMonetAccent = true, useAxionGlassTint = false, areaPressScale = true,
-                qqsTileHeight = 60,
+                mediaStyle = 3, mediaHeight = 156, mediaRadius = 28, mediaPadding = 16, mediaArtDim = 38, mediaBgAlpha = 166, mediaPlayBtnPos = 0,
+                pillHeight = 68, pillRadius = 24, pillBadgeSize = 42, pillIconSize = 22, pillTitleSize = 13, pillSubtitleSize = 11, pillShowSubtitle = true,
+                sliderStyle = 0, sliderWidthPercent = 100, sliderHeight = 156, sliderRadius = 28, sliderIconSize = 22, sliderTrackAlpha = 153, sliderHaptics = true,
+                tileSquareLock = true, tileHeight = 76, tileWidthPercent = 100, tileRadius = 24, tileIconSize = 24, tileBgAlpha = 153, tileShowLabel = true,
+                accentColor = "#0381FE",
+                useMonetAccent = false, useAxionGlassTint = false, areaPressScale = true,
+                qqsTileHeight = 64,
                 qsLayoutJson = layoutJson(
                     BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
-                    BentoItem("flashlight", 1, 1), BentoItem("sound", 1, 1), BentoItem("rotation", 1, 1), BentoItem("airplane", 1, 1),
-                    BentoItem("dnd", 1, 1), BentoItem("dark", 1, 1), BentoItem("hotspot", 1, 1), BentoItem("location", 1, 1),
+                    BentoItem("sound", 1, 1), BentoItem("rotation", 1, 1), BentoItem("flashlight", 1, 1), BentoItem("airplane", 1, 1),
+                    BentoItem("cell", 1, 1), BentoItem("location", 1, 1), BentoItem("hotspot", 1, 1), BentoItem("dark", 1, 1),
                     BentoItem(BentoItem.ID_BRIGHTNESS, 4, 1),
                     BentoItem(BentoItem.ID_VOLUME, 4, 1),
-                    BentoItem(BentoItem.ID_MEDIA, 4, 2)
+                    BentoItem(BentoItem.ID_MEDIA, 4, 2),
+                    BentoItem("dnd", 2, 1), BentoItem("controls", 2, 1)
                 ),
                 qqsLayoutJson = layoutJson(
-                    BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1),
-                    BentoItem("flashlight", 1, 1), BentoItem("sound", 1, 1), BentoItem("rotation", 1, 1), BentoItem("airplane", 1, 1)
+                    BentoItem("wifi", 1, 1), BentoItem("bt", 1, 1), BentoItem("cell", 1, 1), BentoItem("flashlight", 1, 1),
+                    BentoItem(BentoItem.ID_BRIGHTNESS, 4, 1)
                 )
             ),
             "OriginOS" to QsConfig(
@@ -820,6 +827,38 @@ data class QsPalette(
                     dialogBg = dialogBg,
                     dialogStroke = rimStroke,
                     dialogChipBg = if (dark) Color.argb(46, 255, 255, 255) else Color.argb(26, 20, 30, 42)
+                )
+            }
+
+            if (config.isOneUiStyle) {
+                val monetAccent = if (config.useMonetAccent && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    runCatching {
+                        context.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
+                    }.getOrDefault(OneUiSemanticColors.ONE_UI_BLUE)
+                } else {
+                    OneUiSemanticColors.ONE_UI_BLUE
+                }
+                val activeInk = if (QsConfig.isLightColor(monetAccent)) Color.parseColor("#11161C") else Color.WHITE
+                val stroke = OneUiSemanticColors.antiBleedStroke(dark)
+                val dialogBg = if (dark) Color.argb(232, 24, 27, 32) else Color.argb(242, 246, 248, 251)
+                return QsPalette(
+                    isDark = dark,
+                    panelBase = OneUiSemanticColors.panelScrimColor(dark),
+                    panelAlpha = OneUiSemanticColors.panelScrimAlpha(dark),
+                    accent = monetAccent,
+                    activeIcon = activeInk,
+                    inactiveSurface = OneUiSemanticColors.inactiveTileFill(dark),
+                    mediaSurface = OneUiSemanticColors.mediaSurface(dark),
+                    sliderTrack = OneUiSemanticColors.sliderTrack(dark),
+                    primaryText = OneUiSemanticColors.primaryText(dark),
+                    secondaryText = OneUiSemanticColors.secondaryText(dark),
+                    inactiveBadge = OneUiSemanticColors.inactiveBadge(dark),
+                    ripple = if (dark) Color.argb(56, 255, 255, 255) else Color.argb(36, 3, 129, 254),
+                    cutoutInactive = if (dark) Color.argb(60, 42, 42, 42) else Color.argb(40, 200, 208, 218),
+                    glassStroke = stroke,
+                    dialogBg = dialogBg,
+                    dialogStroke = stroke,
+                    dialogChipBg = if (dark) Color.argb(56, 255, 255, 255) else Color.argb(26, 24, 28, 32)
                 )
             }
 

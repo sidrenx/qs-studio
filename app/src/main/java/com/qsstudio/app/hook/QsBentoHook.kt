@@ -167,6 +167,7 @@ object QsBentoHook {
                         com.qsstudio.app.ui.SystemUiDialogs.dismissActive()
                         com.qsstudio.app.ui.IosExpandedOverlay.dismissActive()
                         com.qsstudio.app.ui.IosTorchOverlay.dismissActive()
+                        com.qsstudio.app.ui.OneUiExpandedOverlay.dismissActive()
                     }
 
                     "android.media.VOLUME_CHANGED_ACTION" -> {
@@ -476,6 +477,7 @@ object QsBentoHook {
                                 com.qsstudio.app.ui.SystemUiDialogs.dismissActive()
                                 com.qsstudio.app.ui.IosExpandedOverlay.dismissActive()
                                 com.qsstudio.app.ui.IosTorchOverlay.dismissActive()
+                        com.qsstudio.app.ui.OneUiExpandedOverlay.dismissActive()
                             if (animateLandClose) {
                                 animateLandProgress(closeFrom, 0f, 210L, com.qsstudio.app.ui.BentoMotion.emphasizedAccel)
                             } else {
@@ -522,6 +524,7 @@ object QsBentoHook {
                             com.qsstudio.app.ui.SystemUiDialogs.dismissActive()
                             com.qsstudio.app.ui.IosExpandedOverlay.dismissActive()
                             com.qsstudio.app.ui.IosTorchOverlay.dismissActive()
+                        com.qsstudio.app.ui.OneUiExpandedOverlay.dismissActive()
                         if (animateLandClose) {
                             animateLandProgress(closeFrom, 0f, 200L, com.qsstudio.app.ui.BentoMotion.emphasizedAccel)
                         } else {

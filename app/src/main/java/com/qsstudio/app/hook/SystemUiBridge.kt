@@ -1574,6 +1574,27 @@ class SystemUiBridge(
         onTileStateChanged?.invoke("volume_mute")
     }
 
+    fun getStreamVolumeProgress(streamType: Int): Float {
+        val am = audioManager ?: return 0.5f
+        return runCatching {
+            val max = am.getStreamMaxVolume(streamType).coerceAtLeast(1)
+            val cur = am.getStreamVolume(streamType).coerceIn(0, max)
+            (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+        }.getOrDefault(0.5f)
+    }
+
+    fun setStreamVolumeProgress(streamType: Int, progress: Float) {
+        val am = audioManager ?: return
+        runCatching {
+            val max = am.getStreamMaxVolume(streamType).coerceAtLeast(1)
+            val target = (progress.coerceIn(0f, 1f) * max).roundToInt().coerceIn(0, max)
+            if (streamType == AudioManager.STREAM_MUSIC && target > 0) {
+                lastNonZeroVolume = target
+            }
+            am.setStreamVolume(streamType, target, 0)
+        }
+    }
+
     // ---- Ringer Mode (0=Silent, 1=Vibrate, 2=Ring) ----
 
     fun getRingerModeIndex(): Int {

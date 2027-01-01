@@ -104,10 +104,33 @@ class VerticalSliderView(
             }
         }
     var iosIsVolume: Boolean = false
+    var oneUiStyle: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var oneUiDark: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var oneUiAccentColor: Int = Color.parseColor("#0381FE")
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var showOneUiPercent: Boolean = true
     var onProgressChange: ((Float, Boolean) -> Unit)? = null
     var onProgressCommit: ((Float) -> Unit)? = null
     var onIconTap: (() -> Unit)? = null
     var onIosLongPress: (() -> Unit)? = null
+    var onOneUiLongPress: (() -> Unit)? = null
     var isUserDragging: Boolean = false
         private set
 
@@ -149,6 +172,12 @@ class VerticalSliderView(
             animate().cancel()
             animate().scaleX(1.06f).scaleY(1.03f).setDuration(140L).start()
             onIosLongPress?.invoke()
+        } else if (oneUiStyle && !dragging && onOneUiLongPress != null) {
+            iosLongFired = true
+            if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
+            animate().cancel()
+            animate().scaleX(0.96f).scaleY(0.96f).setDuration(120L).start()
+            onOneUiLongPress?.invoke()
         }
     }
 
@@ -165,6 +194,11 @@ class VerticalSliderView(
 
         if (iosStyle) {
             drawIosSlider(canvas, w, h, iconSize, half)
+            return
+        }
+
+        if (oneUiStyle) {
+            drawOneUiSlider(canvas, w, h, iconSize, half)
             return
         }
 
@@ -304,6 +338,97 @@ class VerticalSliderView(
         }
     }
 
+    /**
+     * Samsung One UI 8.5 / 9.0 adaptive slider:
+     * - C2 continuous squircle track with 1px anti-bleed outline stroke
+     * - Crisp bright/accent active fill bar
+     * - QuickStar 10.0 embedded numerical % readout (tabular numerals, auto contrast)
+     */
+    private fun drawOneUiSlider(canvas: Canvas, w: Float, h: Float, iconSize: Float, half: Int) {
+        val strokeW = (0.75f * density).coerceAtLeast(1f)
+        val inset = strokeW * 0.5f
+        val maxR = (minOf(w, h) * 0.5f - inset).coerceAtLeast(0f)
+        val r = cornerRadiusPx.coerceIn(0f, maxR)
+        buildSquirclePath(iosPath, inset, inset, w - inset, h - inset, r, 0.6f)
+
+        val trackCol = com.qsstudio.app.config.OneUiSemanticColors.sliderTrack(oneUiDark)
+        val fillCol = com.qsstudio.app.config.OneUiSemanticColors.sliderFill(oneUiDark, oneUiAccentColor)
+        val fillLight = com.qsstudio.app.config.QsConfig.isLightColor(fillCol)
+        val onFillInk = if (fillLight) Color.parseColor("#181C20") else Color.WHITE
+        val onTrackInk = if (oneUiDark) Color.argb(232, 255, 255, 255) else Color.parseColor("#181C20")
+
+        canvas.save()
+        canvas.clipPath(iosPath)
+        iosTrackPaint.color = trackCol
+        iosFillPaint.color = fillCol
+        canvas.drawRect(0f, 0f, w, h, iosTrackPaint)
+
+        if (isHorizontal) {
+            val minPillW = h.coerceAtMost(w)
+            val fillRight = (minPillW + (w - minPillW) * progress.coerceIn(0f, 1f)).coerceIn(0f, w)
+            if (progress > 0.005f) {
+                segRect.set(0f, 0f, fillRight, h)
+                canvas.drawRoundRect(segRect, r, r, iosFillPaint)
+            }
+            val iconCx = (h * 0.5f).coerceIn(iconSize * 0.5f + 8f * density, w * 0.5f)
+            val iconCy = h * 0.5f
+            iconDrawable.iconTint = if (progress > 0.02f) onFillInk else onTrackInk
+            iconDrawable.setBounds(
+                iconCx.roundToInt() - half, iconCy.roundToInt() - half,
+                iconCx.roundToInt() + half, iconCy.roundToInt() + half
+            )
+            iconDrawable.draw(canvas)
+
+            if (showOneUiPercent && w >= 120f * density) {
+                val pct = "${(progress * 100f).roundToInt()}%"
+                textPaint.textSize = 13f * density
+                textPaint.isFakeBoldText = true
+                textPaint.fontFeatureSettings = "tnum"
+                val textW = textPaint.measureText(pct)
+                val placeInsideFill = fillRight >= iconCx + half + textW + 24f * density
+                val tx = if (placeInsideFill) {
+                    (fillRight - 14f * density - textW * 0.5f)
+                } else {
+                    (w - 18f * density - textW * 0.5f)
+                }
+                textPaint.color = if (placeInsideFill) onFillInk else onTrackInk
+                val baseline = iconCy - (textPaint.descent() + textPaint.ascent()) * 0.5f
+                canvas.drawText(pct, tx, baseline, textPaint)
+                textPaint.isFakeBoldText = false
+            }
+        } else {
+            val fillTop = h * (1f - progress.coerceIn(0f, 1f))
+            if (fillTop < h) {
+                canvas.drawRect(0f, fillTop, w, h, iosFillPaint)
+            }
+            val iconCx = w * 0.5f
+            val iconCy = (h - 18f * density - iconSize * 0.5f).coerceIn(iconSize * 0.5f, h - iconSize * 0.5f)
+            iconDrawable.iconTint = if (fillTop <= iconCy) onFillInk else onTrackInk
+            iconDrawable.setBounds(
+                iconCx.roundToInt() - half, iconCy.roundToInt() - half,
+                iconCx.roundToInt() + half, iconCy.roundToInt() + half
+            )
+            iconDrawable.draw(canvas)
+
+            if (showOneUiPercent && h >= 110f * density) {
+                val pct = "${(progress * 100f).roundToInt()}%"
+                textPaint.textSize = 11.5f * density
+                textPaint.isFakeBoldText = true
+                val ty = 22f * density
+                textPaint.color = if (fillTop <= ty) onFillInk else onTrackInk
+                canvas.drawText(pct, iconCx, ty, textPaint)
+                textPaint.isFakeBoldText = false
+            }
+        }
+        canvas.restore()
+
+        // 1px anti-bleed outline stroke
+        iosRimPaint.shader = null
+        iosRimPaint.strokeWidth = strokeW
+        iosRimPaint.color = com.qsstudio.app.config.OneUiSemanticColors.antiBleedStroke(oneUiDark)
+        canvas.drawPath(iosPath, iosRimPaint)
+    }
+
     /** AxionOS 2.8 M3 Expressive slider tokens. */
     private fun drawExpressiveSlider(canvas: Canvas, w: Float, h: Float, iconSize: Float, half: Int) {
         val gap = 6f * density
@@ -413,6 +538,9 @@ class VerticalSliderView(
                 if (iosStyle) {
                     iosHandler.removeCallbacks(iosLongRunnable)
                     iosHandler.postDelayed(iosLongRunnable, IosControlSpec.LONG_PRESS_MORPH_MS)
+                } else if (oneUiStyle && onOneUiLongPress != null) {
+                    iosHandler.removeCallbacks(iosLongRunnable)
+                    iosHandler.postDelayed(iosLongRunnable, 410L)
                 }
                 parent?.requestDisallowInterceptTouchEvent(true)
                 if (!accidentalTouchGuard) {
@@ -440,7 +568,7 @@ class VerticalSliderView(
                         if (along > touchSlop * 1.15f && along > perp * 1.2f) {
                             dragging = true
                             isUserDragging = true
-                            if (iosStyle) iosHandler.removeCallbacks(iosLongRunnable)
+                            iosHandler.removeCallbacks(iosLongRunnable)
                             animate().cancel()
                             if (!iosStyle) {
                                 animate().scaleX(0.97f).scaleY(0.985f).setDuration(70L).start()
@@ -451,7 +579,7 @@ class VerticalSliderView(
                     } else if ((if (isHorizontal) dx else dy) > touchSlop) {
                         dragging = true
                         isUserDragging = true
-                        if (iosStyle) iosHandler.removeCallbacks(iosLongRunnable)
+                        iosHandler.removeCallbacks(iosLongRunnable)
                     }
                 }
                 if (dragging) updateFromTouch(event.x, event.y, true)
@@ -543,6 +671,9 @@ class VerticalSliderView(
                     if (step == 0 || step == 10) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.rigid)
                     else BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.selection)
                 }
+            } else if (oneUiStyle && step != lastHapticStep) {
+                if (step == 0 || step == 10) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                else BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
             } else if (step != lastHapticStep && (step == 0 || step == 10)) {
                 BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
             } else if (step != lastHapticStep && step == 5) {
