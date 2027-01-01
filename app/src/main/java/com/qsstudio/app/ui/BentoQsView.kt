@@ -76,6 +76,16 @@ class BentoQsView(
     private val connectivityViews = mutableListOf<IosConnectivityView>()
     private var oneUiPanelView: OneUiPanelView? = null
     private var iosOverlay: FrameLayout? = null
+    private var iosRail: IosPageIndicatorRail? = null
+    private var iosSubPages: IosControlPagesView? = null
+    private var iosActiveSubPage: Int = 0 // 0 = Favorites, 1 = Now Playing, 2 = Connectivity
+    private val iosJiggleAnims = mutableListOf<android.animation.ObjectAnimator>()
+    private val tiltRefreshCb: () -> Unit = {
+        if (config.isIosStyle && visibility == View.VISIBLE && !isEditing && !elasticSpring.isRunning) {
+            tileHolders.forEach { it.glassBg?.invalidateSelf() }
+            connectivityViews.forEach { it.invalidate() }
+        }
+    }
     private var iosRevealPlayed = false
     private var lastPanelOpenMs = 0L
     private var usingPagedMode = false
@@ -324,6 +334,7 @@ class BentoQsView(
         // One UI drives feathered per-card alpha itself; other styles fade outerColumn cleanly
         content.alpha = if (config.isOneUiStyle) 1f else alpha
         if (iosDots.visibility == View.VISIBLE) iosDots.alpha = alpha
+        iosRail?.alpha = alpha
 
         applyRowParallax(p, velocityPerSec, elasticOvershoot, isClosing)
     }
@@ -347,6 +358,7 @@ class BentoQsView(
         content.scaleX = 1f
         content.scaleY = 1f
         if (iosDots.visibility == View.VISIBLE) iosDots.alpha = 0f
+        iosRail?.alpha = 0f
         if (config.isOneUiStyle) {
             oneUiPanelView?.setElasticExpansion(0f, 0f, 0f, false)
         } else {
@@ -365,6 +377,7 @@ class BentoQsView(
             return
         }
         if (isEditing) return
+        if (iosActiveSubPage != 0) switchIosSubPage(0, animate = false)
         if (pager.childCount > 0 && pager.currentPage != 0) {
             pager.setCurrentPage(0, smooth = false)
             updatePageDots(0)
@@ -385,6 +398,7 @@ class BentoQsView(
         val removeBtn: View? = null,
         val resizeRightHandle: View? = null,
         val resizeBottomHandle: View? = null,
+        val resizeCornerHandle: View? = null,
         val pageIdx: Int
     )
 
@@ -817,12 +831,12 @@ class BentoQsView(
         val cols = config.effectiveColumns(isLandscapeView())
         val (colRange, rowRange) = spanBoundsFor(item, cols)
 
-        val newCs = if (resizeAxis == 1) {
+        val newCs = if (resizeAxis == 1 || resizeAxis == 3) {
             val deltaCols = ((rawX - resizeDownRawX) / lastCellStepX.coerceAtLeast(dpF(40))).roundToInt()
             (resizeStartColSpan + deltaCols).coerceIn(colRange)
         } else item.colSpan
 
-        val newRs = if (resizeAxis == 2) {
+        val newRs = if (resizeAxis == 2 || resizeAxis == 3) {
             val deltaRows = ((rawY - resizeDownRawY) / lastCellStepY.coerceAtLeast(dpF(40))).roundToInt()
             (resizeStartRowSpan + deltaRows).coerceIn(rowRange)
         } else item.rowSpan
@@ -880,12 +894,34 @@ class BentoQsView(
                 removeCallbacks(longPressRunnable)
                 dragCandidate = null
 
-                // 1) Priority: Android 17 edge drag-to-resize handles on the selected tile
+                // 1) Priority: Resize handles (iOS bottom-right curved arc on ANY tile, or PixelOS handles on selected tile)
                 val curPage = if (usingPagedMode) pager.currentPage else -1
+                if (config.isIosStyle) {
+                    val hitPad = dpF(12)
+                    val cornerTarget = editTargets.firstOrNull { t ->
+                        (!usingPagedMode || t.pageIdx == curPage) &&
+                            t.resizeCornerHandle?.let { isRawPointInView(it, rawX, rawY, hitPad) } == true
+                    }
+                    if (cornerTarget != null) {
+                        val item = activeEditList().getOrNull(cornerTarget.index)
+                        if (item != null) {
+                            resizeAxis = 3
+                            resizeTargetIndex = cornerTarget.index
+                            editSelectedIndex = cornerTarget.index
+                            resizeDownRawX = rawX
+                            resizeDownRawY = rawY
+                            resizeStartColSpan = item.colSpan
+                            resizeStartRowSpan = item.rowSpan
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                            if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.selection)
+                            return true
+                        }
+                    }
+                }
                 val selTarget = editTargets.firstOrNull {
                     it.index == editSelectedIndex && (!usingPagedMode || it.pageIdx == curPage)
                 }
-                if (selTarget != null) {
+                if (selTarget != null && !config.isIosStyle) {
                     val hitPad = dpF(10)
                     val hitRight = selTarget.resizeRightHandle?.let { isRawPointInView(it, rawX, rawY, hitPad) } == true
                     val hitBottom = selTarget.resizeBottomHandle?.let { isRawPointInView(it, rawX, rawY, hitPad) } == true
@@ -904,6 +940,7 @@ class BentoQsView(
                         }
                     }
                 }
+
 
                 // 2) Let chrome controls (header, inspector, add tray, dots, remove badges) handle taps normally
                 val inChrome = isRawPointInView(headerSlot, rawX, rawY) ||
@@ -959,12 +996,22 @@ class BentoQsView(
                 val movedDist = maxOf(kotlin.math.abs(rawX - dragDownRawX), kotlin.math.abs(rawY - dragDownRawY))
                 val hitRem = cand?.removeBtn?.let { isRawPointInView(it, rawX, rawY) } == true
                 if (cand != null && movedDist <= editTouchSlop * 1.15f && !hitRem) {
-                    editSelectedIndex = if (editSelectedIndex == cand.index) -1 else cand.index
-                    pendingSelectPopIndex = editSelectedIndex
-                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
-                    val w = if (width > 0) width else resources.displayMetrics.widthPixels
-                    if (w > 0) rebuildLayoutSafe(w)
+                    if (!config.isIosStyle) {
+                        editSelectedIndex = if (editSelectedIndex == cand.index) -1 else cand.index
+                        pendingSelectPopIndex = editSelectedIndex
+                        if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                        val w = if (width > 0) width else resources.displayMetrics.widthPixels
+                        if (w > 0) rebuildLayoutSafe(w)
+                    }
                     return true
+                } else if (config.isIosStyle && cand == null && movedDist <= editTouchSlop * 1.15f) {
+                    val inChrome = isRawPointInView(headerSlot, rawX, rawY) ||
+                        isRawPointInView(editAddTray, rawX, rawY)
+                    if (!inChrome && findEditTileAt(rawX, rawY) == null) {
+                        if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                        exitEditMode(save = true)
+                        return true
+                    }
                 }
             }
             android.view.MotionEvent.ACTION_CANCEL -> {
@@ -1305,6 +1352,53 @@ class BentoQsView(
             editAddTray.background = null
             return
         }
+        if (config.isIosStyle) {
+            val pal = currentPalette()
+            val dark = pal.isDark
+            editAddTray.visibility = View.VISIBLE
+            editAddTray.background = null
+            editAddTray.setPadding(0, dp(20), 0, safeBot + dp(8))
+            val pillGlass = IosGlassDrawable(
+                fillColor = IosSemanticColors.inactiveTileFill(dark, config.isGlassTinted),
+                radiusPx = dpF(26),
+                smoothing = 0.6f,
+                tokens = config.tokens(),
+                density = density,
+                isDark = dark
+            )
+            val addControlPill = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                background = pillGlass
+                setPadding(dp(22), dp(13), dp(22), dp(13))
+                applyIosShadow(this, com.qsstudio.app.config.IosControlSpec.SHADOW_IDLE_ELEV_DP)
+                addView(TextView(context).apply {
+                    text = "+  Add a Control"
+                    setTextColor(if (dark) Color.WHITE else IosSemanticColors.darkInk())
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+                })
+                BentoMotion.attachIosPress(this, 1.05f, { config.sliderHaptics }, onDownHaptic = null) { p ->
+                    pillGlass.setPressedHighlight(p)
+                }
+                setOnClickListener {
+                    if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                    openIosControlsGallery()
+                }
+            }
+            editAddTray.addView(
+                addControlPill,
+                LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
+            )
+            return
+        }
+        if (false) {
+            editAddTray.visibility = View.GONE
+            editAddTray.background = null
+            return
+        }
         val pal = currentPalette()
         editAddTray.visibility = View.VISIBLE
         editAddTray.background = null
@@ -1514,14 +1608,79 @@ class BentoQsView(
 
     override fun onDetachedFromWindow() {
         elasticSpring.cancel()
+        stopIosJiggle()
+        IosTiltLighting.removeListener(tiltRefreshCb)
+        IosTiltLighting.stop()
         super.onDetachedFromWindow()
+    }
+
+    private fun stopIosJiggle() {
+        iosJiggleAnims.forEach { it.cancel() }
+        iosJiggleAnims.clear()
+    }
+
+    private fun switchIosSubPage(pageIndex: Int, animate: Boolean = true) {
+        val target = pageIndex.coerceIn(0, 2)
+        iosActiveSubPage = target
+        iosRail?.activePage = target
+        val sub = iosSubPages
+        val mainGridHost = if (usingPagedMode) pager else scrollView
+        if (target == 0) {
+            sub?.visibility = View.GONE
+            mainGridHost.visibility = View.VISIBLE
+            if (animate) {
+                mainGridHost.animate().cancel()
+                mainGridHost.alpha = 0f
+                mainGridHost.translationY = -dpF(18)
+                mainGridHost.animate().alpha(1f).translationY(0f).setDuration(220L)
+                    .setInterpolator(BentoMotion.emphasizedDecel).start()
+            } else {
+                mainGridHost.alpha = 1f
+                mainGridHost.translationY = 0f
+            }
+        } else {
+            mainGridHost.visibility = View.GONE
+            sub?.visibility = View.VISIBLE
+            sub?.showSubPage(target - 1, animate = animate)
+        }
+    }
+
+    private fun openIosControlsGallery() {
+        val pal = currentPalette()
+        val availableSpecs = bridge.getTileOrderFromSystem(config.tileOrder)
+        val used = activeEditList().map { BentoItem.canonicalKey(it.id) }.toSet()
+        IosControlsGallerySheet.show(
+            context = context,
+            bridge = bridge,
+            availableSpecs = availableSpecs,
+            usedKeys = used,
+            isDark = pal.isDark,
+            tinted = config.isGlassTinted,
+            hapticsEnabled = config.sliderHaptics,
+            onAddControl = { item ->
+                val list = activeEditList()
+                val cols = config.effectiveColumns(isLandscapeView())
+                list.add(item.normalized(cols))
+                val w = if (width > 0) width else resources.displayMetrics.widthPixels
+                if (w > 0) rebuildLayoutSafe(w)
+            }
+        )
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        if (changedView === this && visibility == View.VISIBLE) {
-            if (isLayoutEmpty()) ensureLayoutBuilt()
-            if (lastResolvedTopClearance <= 0) post { updateTopClearance() }
+        if (changedView === this) {
+            if (visibility == View.VISIBLE) {
+                if (isLayoutEmpty()) ensureLayoutBuilt()
+                if (lastResolvedTopClearance <= 0) post { updateTopClearance() }
+                if (config.isIosStyle) {
+                    IosTiltLighting.addListener(tiltRefreshCb)
+                    IosTiltLighting.start(context)
+                }
+            } else {
+                IosTiltLighting.removeListener(tiltRefreshCb)
+                IosTiltLighting.stop()
+            }
         }
     }
 
@@ -1778,6 +1937,12 @@ class BentoQsView(
         iosPageDotViews.clear()
         iosDots.visibility = View.GONE
         connectivityViews.clear()
+        stopIosJiggle()
+        iosRail?.let { removeView(it) }
+        iosRail = null
+        iosSubPages?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        iosSubPages = null
+        iosActiveSubPage = 0
         dismissIosOverlay()
         editTargets.clear()
         tileHolders.forEach { it.stateAnim?.cancel(); it.stateAnim = null }
@@ -1875,7 +2040,55 @@ class BentoQsView(
 
         // ---- 1) Pinned Header Row (stays cleanly below ShadeHeader) ----
         var headerEstH = 0
-        if (isEditing) {
+        if (isEditing && config.isIosStyle) {
+            headerSlot.visibility = View.VISIBLE
+            val headerBotPad = dp(12)
+            headerSlot.setPadding(padL, 0, padR, headerBotPad)
+            val iosScale = com.qsstudio.app.config.IosControlSpec.scaleForWidth(resources.displayMetrics.widthPixels / density)
+            val btnSize = (com.qsstudio.app.config.IosControlSpec.HEADER_BTN_SIZE_DP * density * iosScale).roundToInt()
+            val header = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val addBtn = IosCircleGlyphView(context, 0, config.tokens(), pal.isDark).apply {
+                BentoMotion.attachIosPress(this, 1.07f, { config.sliderHaptics }, onDownHaptic = null)
+                setOnClickListener {
+                    if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                    openIosControlsGallery()
+                }
+            }
+            val doneGlass = IosGlassDrawable(
+                fillColor = IosSemanticColors.inactiveTileFill(pal.isDark, config.isGlassTinted),
+                radiusPx = dpF(18),
+                smoothing = 0.6f,
+                tokens = config.tokens(),
+                density = density,
+                isDark = pal.isDark
+            )
+            val doneBtn = TextView(context).apply {
+                text = "Done"
+                setTextColor(if (pal.isDark) Color.WHITE else IosSemanticColors.darkInk())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(7), dp(16), dp(7))
+                background = doneGlass
+                BentoMotion.attachIosPress(this, 1.06f, { config.sliderHaptics }, onDownHaptic = null) { p ->
+                    doneGlass.setPressedHighlight(p)
+                }
+                setOnClickListener {
+                    if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                    exitEditMode(save = true)
+                }
+            }
+            header.addView(addBtn, LinearLayout.LayoutParams(btnSize, btnSize))
+            header.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            header.addView(doneBtn, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, btnSize))
+            headerSlot.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            headerEstH = btnSize + headerBotPad + contentTopPad
+            rebuildEditInspectorOnly()
+            rebuildEditAddTray(availableSpecs, padL, padR, safeBot)
+        } else if (isEditing) {
             headerSlot.visibility = View.VISIBLE
             val headerBotPad = dp(if (isLand) 6 else 10)
             headerSlot.setPadding(padL, 0, padR, headerBotPad)
@@ -2032,16 +2245,17 @@ class BentoQsView(
                             enterEditMode(editShort = false)
                         }
                     }
+                    setOnLongClickListener {
+                        if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
+                        bridge.openCustomizerApp()
+                        true
+                    }
                 }
                 val powerBtn = IosCircleGlyphView(context, 1, config.tokens(), pal.isDark).apply {
-                    BentoMotion.attachIosPress(this, 1.07f, { config.sliderHaptics }, onDownHaptic = null)
-                    setOnClickListener {
-                        if (!isTouchGuarded()) {
-                            if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
-                            bridge.openPowerMenu()
-                        }
+                    hapticsEnabled = { config.sliderHaptics }
+                    onPowerHoldTriggered = {
+                        if (!isTouchGuarded()) bridge.openPowerMenu()
                     }
-                    setOnLongClickListener { bridge.openCustomizerApp(); true }
                 }
                 header.addView(addBtn, LinearLayout.LayoutParams(btnSize, btnSize))
                 header.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
@@ -2144,7 +2358,41 @@ class BentoQsView(
                 rowTops[r] = cursorY
                 cursorY += rowHeights[r] + if (r < packed.totalRows - 1) gapV else 0
             }
-            val gridHeightPx = cursorY
+            val gridHeightPx = if (isEditing && config.isIosStyle) {
+                val minEditRows = maxOf(packed.totalRows + 1, 6)
+                val extraRows = (minEditRows - packed.totalRows).coerceAtLeast(0)
+                cursorY + extraRows * (rowUnitH + gapV)
+            } else cursorY
+
+            if (isEditing && config.isIosStyle) {
+                val totalEditRows = maxOf(packed.totalRows + 1, 6)
+                val occupied = Array(totalEditRows) { BooleanArray(cols) }
+                packed.placements.forEach { pl ->
+                    for (rr in pl.row until (pl.row + pl.rowSpan).coerceAtMost(totalEditRows)) {
+                        for (cc in pl.col until (pl.col + pl.colSpan).coerceAtMost(cols)) {
+                            occupied[rr][cc] = true
+                        }
+                    }
+                }
+                for (r in 0 until totalEditRows) {
+                    val rTop = if (r < packed.totalRows) rowTops[r]
+                    else cursorY + (r - packed.totalRows) * (rowUnitH + gapV) + (if (packed.totalRows > 0) gapV else 0)
+                    val rH = if (r < packed.totalRows) rowHeights[r] else rowUnitH
+                    for (c in 0 until cols) {
+                        if (!occupied[r][c]) {
+                            val dSz = minOf(cellW, rH)
+                            val dash = DashedCircleView(context, pal.isDark)
+                            gridCanvas.addView(
+                                dash,
+                                LayoutParams(dSz, dSz).apply {
+                                    leftMargin = c * (cellW + gapH) + (cellW - dSz) / 2
+                                    topMargin = rTop + (rH - dSz) / 2
+                                }
+                            )
+                        }
+                    }
+                }
+            }
 
             packed.placements.forEach { p ->
                 val boxW = p.colSpan * cellW + (p.colSpan - 1) * gapH
@@ -2434,8 +2682,66 @@ class BentoQsView(
                     // Only the selected tile shows a crisp pill accent border + border-straddling capsule handle!
                     var rightHandle: View? = null
                     var bottomHandle: View? = null
+                    var cornerHandle: View? = null
                     var remBtn: View? = null
-                    if (config.isOneUiStyle) {
+                    if (config.isIosStyle) {
+                        val remGlass = IosGlassDrawable(
+                            fillColor = if (pal.isDark) Color.argb(148, 88, 88, 94) else Color.argb(215, 232, 234, 240),
+                            radiusPx = dpF(12),
+                            smoothing = 0f,
+                            tokens = config.tokens(),
+                            density = density,
+                            isDark = pal.isDark
+                        )
+                        val minusBadge = TextView(context).apply {
+                            text = "−"
+                            setTextColor(if (pal.isDark) Color.WHITE else IosSemanticColors.darkInk())
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                            typeface = android.graphics.Typeface.DEFAULT_BOLD
+                            gravity = Gravity.CENTER
+                            includeFontPadding = false
+                            background = remGlass
+                            elevation = dpF(8)
+                            setOnClickListener {
+                                val l = activeEditList()
+                                if (p.index in l.indices) {
+                                    val curPage = if (usingPagedMode) pager.currentPage else -1
+                                    val oldPositions = captureEditPositions(curPage)
+                                    l.removeAt(p.index)
+                                    editSelectedIndex = -1
+                                    if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                                    rebuildWithReflow(oldPositions, curPage)
+                                }
+                            }
+                        }
+                        wrap.addView(minusBadge, LayoutParams(dp(24), dp(24), Gravity.TOP or Gravity.START).apply {
+                            leftMargin = -dp(4)
+                            topMargin = -dp(4)
+                        })
+                        remBtn = minusBadge
+
+                        val (colRange, rowRange) = spanBoundsFor(item, cols)
+                        if (colRange.last > colRange.first || rowRange.last > rowRange.first) {
+                            val arcView = IosResizeArcView(context, pal.isDark).apply {
+                                elevation = dpF(8)
+                            }
+                            wrap.addView(arcView, LayoutParams(dp(34), dp(34), Gravity.BOTTOM or Gravity.END).apply {
+                                rightMargin = -dp(3)
+                                bottomMargin = -dp(3)
+                            })
+                            cornerHandle = arcView
+                        }
+
+                        val dir = if (p.index % 2 == 0) 1f else -1f
+                        val jig = android.animation.ObjectAnimator.ofFloat(wrap, View.ROTATION, -1.05f * dir, 1.05f * dir).apply {
+                            duration = 165L + (p.index % 3) * 18L
+                            repeatMode = android.animation.ValueAnimator.REVERSE
+                            repeatCount = android.animation.ValueAnimator.INFINITE
+                            startDelay = (p.index % 4) * 35L
+                            start()
+                        }
+                        iosJiggleAnims.add(jig)
+                    } else if (config.isOneUiStyle) {
                         val dashR = when {
                             st != null && st.radiusDp >= 0 -> dpF(st.radiusDp)
                             item.isMedia -> dpF(config.mediaRadius)
@@ -2489,7 +2795,7 @@ class BentoQsView(
                         })
                         remBtn = minusBadge
                     }
-                    if (isSel) {
+                    if (isSel && !config.isIosStyle) {
                         val outlineR = when {
                             st != null && st.radiusDp >= 0 -> dpF(st.radiusDp)
                             item.isMedia -> dpF(config.mediaRadius)
@@ -2585,7 +2891,7 @@ class BentoQsView(
                     val baseKey = BentoItem.canonicalKey(item.id)
                     val occ = editTargets.count { it.itemKey.substringBefore('#') == baseKey }
                     val itemKey = "$baseKey#$occ"
-                    editTargets.add(EditTileTarget(p.index, itemKey, wrap, remBtn, rightHandle, bottomHandle, pageIdx))
+                    editTargets.add(EditTileTarget(p.index, itemKey, wrap, remBtn, rightHandle, bottomHandle, cornerHandle, pageIdx))
                     gridCanvas.clipChildren = false
                     gridCanvas.clipToPadding = false
                     gridCanvas.addView(wrap, lp)
@@ -2735,7 +3041,7 @@ class BentoQsView(
                     clipChildren = false
                     clipToPadding = false
                     setPadding(editBoxPad, editBoxPad, editBoxPad, editBoxPad)
-                    background = makePixelOsEditContainerBg(pal)
+                    background = if (config.isIosStyle) null else makePixelOsEditContainerBg(pal)
                     addView(grid, LayoutParams(usableW, gridH))
                 }
                 rootColumn.clipChildren = false
@@ -2748,6 +3054,37 @@ class BentoQsView(
                 rootColumn.clipToPadding = true
                 rootColumn.addView(grid, LinearLayout.LayoutParams(usableW, gridH))
             }
+        }
+
+        // Mount iOS 26 Right-Edge Vertical Icon Rail & Dedicated Now Playing / Connectivity Pages
+        if (config.isIosStyle && !isEditing && !isLand) {
+            val sub = IosControlPagesView(
+                context = context,
+                bridge = bridge,
+                isDark = pal.isDark,
+                tinted = config.isGlassTinted,
+                hapticsEnabled = { config.sliderHaptics },
+                onRequestExitToFavorites = { switchIosSubPage(0, animate = true) }
+            ).apply {
+                visibility = View.GONE
+            }
+            outerColumn.addView(sub, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+            iosSubPages = sub
+
+            val rail = IosPageIndicatorRail(context).apply {
+                pageCount = 3
+                activePage = 0
+                isDark = pal.isDark
+                hapticsEnabled = { config.sliderHaptics }
+                onSelectPage = { pg -> switchIosSubPage(pg, animate = true) }
+            }
+            addView(
+                rail,
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                    rightMargin = dp(2)
+                }
+            )
+            iosRail = rail
         }
 
         refreshAllStates()
@@ -2783,7 +3120,7 @@ class BentoQsView(
         val inactiveFill = IosSemanticColors.inactiveTileFill(dark, tinted)
         val inactiveIcon = IosSemanticColors.inactiveIcon(dark)
         val inactiveBadge = IosSemanticColors.inactiveBadge(dark, tinted)
-        val iconDrawable = BentoIconDrawable.forContext(context, iconForSpec(spec), inactiveIcon)
+        val iconDrawable = BentoIconDrawable.forContext(context, iconForSpec(spec), inactiveIcon, iosStyle = true)
         val nativeIcon = if (spec.startsWith("custom(", ignoreCase = true)) {
             bridge.readCustomTileIcon(spec)?.apply {
                 setTintMode(android.graphics.PorterDuff.Mode.SRC_IN)
@@ -3597,6 +3934,7 @@ class BentoQsView(
         refreshSliders()
         refreshMedia()
         connectivityViews.forEach { it.refresh() }
+        if (iosActiveSubPage == 2) iosSubPages?.refreshConnectivity()
     }
 
     private fun refreshControls() {
@@ -3776,6 +4114,7 @@ class BentoQsView(
             return
         }
         connectivityViews.forEach { it.refresh() }
+        if (iosActiveSubPage == 2) iosSubPages?.refreshConnectivity()
         if (spec.equals("auto_brightness", ignoreCase = true) || spec.equals("volume_mute", ignoreCase = true)) {
             refreshControls()
         }
@@ -3977,6 +4316,7 @@ class BentoQsView(
         }
         mediaCards.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art, m.positionMs, m.durationMs, m.packageName) }
         compactMedias.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art) }
+        if (iosActiveSubPage == 1) iosSubPages?.applyMediaState(m)
     }
 
     private fun makeRipple(
@@ -4003,6 +4343,7 @@ class BentoQsView(
     private fun dismissIosOverlay() {
         runCatching { SystemUiDialogs.dismissActive() }
         runCatching { IosExpandedOverlay.dismissActive() }
+        runCatching { IosControlsGallerySheet.dismissActive() }
         runCatching { OneUiExpandedOverlay.dismissActive() }
     }
 

@@ -69,7 +69,8 @@ class BentoIconDrawable(
     var iconTint: Int = Color.WHITE,
     private val strokeDp: Float = 1.85f,
     private val density: Float = 2.5f,
-    var cutoutColor: Int = 0
+    var cutoutColor: Int = 0,
+    var iosStyle: Boolean = false
 ) : Drawable() {
 
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -106,6 +107,11 @@ class BentoIconDrawable(
         canvas.save()
         canvas.translate(cx - 12f * u, cy - 12f * u)
         canvas.scale(u, u)
+
+        if (iosStyle && drawIosSymbol(canvas, bgContrast)) {
+            canvas.restore()
+            return
+        }
 
         when (icon) {
             BentoIcon.WIFI -> {
@@ -602,8 +608,173 @@ class BentoIconDrawable(
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
+    private fun drawIosSymbol(canvas: Canvas, bgContrast: Int): Boolean {
+        strokePaint.strokeWidth = 1.95f
+        when (icon) {
+            BentoIcon.ROTATION -> {
+                rect.set(3.8f, 3.8f, 20.2f, 20.2f)
+                canvas.drawArc(rect, -35f, 295f, false, strokePaint)
+                path.reset()
+                path.moveTo(16.6f, 4.4f); path.lineTo(19.4f, 6.9f); path.lineTo(15.6f, 8.2f)
+                canvas.drawPath(path, strokePaint)
+                rect.set(9.8f, 7.8f, 14.2f, 12.2f)
+                canvas.drawArc(rect, 180f, 180f, false, strokePaint)
+                rect.set(8.6f, 10.8f, 15.4f, 16.0f)
+                canvas.drawRoundRect(rect, 1.5f, 1.5f, fillPaint)
+                return true
+            }
+            BentoIcon.CAST -> {
+                rect.set(3.4f, 5.2f, 15.8f, 14.8f)
+                canvas.drawRoundRect(rect, 2.2f, 2.2f, strokePaint)
+                rect.set(8.2f, 9.2f, 20.6f, 18.8f)
+                val oldFill = fillPaint.color
+                fillPaint.color = bgContrast
+                canvas.drawRoundRect(rect, 2.2f, 2.2f, fillPaint)
+                fillPaint.color = oldFill
+                canvas.drawRoundRect(rect, 2.2f, 2.2f, strokePaint)
+                return true
+            }
+            BentoIcon.DND -> {
+                path.reset()
+                path.moveTo(16.6f, 14.6f)
+                path.cubicTo(12.0f, 14.6f, 9.2f, 11.4f, 9.2f, 7.3f)
+                path.cubicTo(9.2f, 6.0f, 9.5f, 4.8f, 10.1f, 3.8f)
+                path.cubicTo(6.3f, 4.8f, 3.8f, 8.2f, 3.8f, 12.3f)
+                path.cubicTo(3.8f, 17.0f, 7.7f, 20.6f, 12.4f, 20.6f)
+                path.cubicTo(16.2f, 20.6f, 19.4f, 18.1f, 20.4f, 14.7f)
+                path.cubicTo(19.2f, 14.7f, 17.9f, 14.6f, 16.6f, 14.6f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+                return true
+            }
+            BentoIcon.QUICK_SHARE -> {
+                strokePaint.strokeWidth = 1.9f
+                rect.set(3.2f, 3.8f, 20.8f, 21.4f)
+                canvas.drawArc(rect, 130f, 280f, false, strokePaint)
+                rect.set(6.4f, 7.0f, 17.6f, 18.2f)
+                canvas.drawArc(rect, 132f, 276f, false, strokePaint)
+                rect.set(9.5f, 10.1f, 14.5f, 15.1f)
+                canvas.drawArc(rect, 135f, 270f, false, strokePaint)
+                canvas.drawCircle(12f, 12.8f, 1.35f, fillPaint)
+                return true
+            }
+            BentoIcon.FLASHLIGHT -> {
+                rect.set(7.8f, 2.8f, 16.2f, 5.2f)
+                canvas.drawRoundRect(rect, 1.1f, 1.1f, fillPaint)
+                path.reset()
+                path.moveTo(8.1f, 6.2f); path.lineTo(15.9f, 6.2f)
+                path.lineTo(14.3f, 9.4f); path.lineTo(14.3f, 20.0f)
+                path.quadTo(14.3f, 21.4f, 12.9f, 21.4f)
+                path.lineTo(11.1f, 21.4f)
+                path.quadTo(9.7f, 21.4f, 9.7f, 20.0f)
+                path.lineTo(9.7f, 9.4f); path.close()
+                canvas.drawPath(path, fillPaint)
+                val oldFill = fillPaint.color
+                fillPaint.color = bgContrast
+                rect.set(10.8f, 11.4f, 13.2f, 15.4f)
+                canvas.drawRoundRect(rect, 1.2f, 1.2f, fillPaint)
+                fillPaint.color = oldFill
+                canvas.drawCircle(12f, 12.5f, 0.72f, fillPaint)
+                return true
+            }
+            BentoIcon.SCREEN_RECORD -> {
+                strokePaint.strokeWidth = 1.65f
+                canvas.drawCircle(12f, 12f, 8.6f, strokePaint)
+                canvas.drawCircle(12f, 12f, 5.1f, fillPaint)
+                return true
+            }
+            BentoIcon.BATTERY -> {
+                strokePaint.strokeWidth = 1.65f
+                rect.set(2.8f, 7.2f, 18.6f, 16.8f)
+                canvas.drawRoundRect(rect, 2.8f, 2.8f, strokePaint)
+                rect.set(20.1f, 10.2f, 21.6f, 13.8f)
+                canvas.drawRoundRect(rect, 0.8f, 0.8f, fillPaint)
+                rect.set(5.0f, 9.4f, 11.2f, 14.6f)
+                canvas.drawRoundRect(rect, 1.2f, 1.2f, fillPaint)
+                return true
+            }
+            BentoIcon.NIGHT_LIGHT -> {
+                canvas.drawCircle(11.6f, 12.4f, 4.0f, fillPaint)
+                strokePaint.strokeWidth = 1.75f
+                for (i in 0 until 8) {
+                    val rad = Math.toRadians(i * 45.0)
+                    val sx = (11.6f + 6.4f * Math.cos(rad)).toFloat()
+                    val sy = (12.4f + 6.4f * Math.sin(rad)).toFloat()
+                    val ex = (11.6f + 8.6f * Math.cos(rad)).toFloat()
+                    val ey = (12.4f + 8.6f * Math.sin(rad)).toFloat()
+                    canvas.drawLine(sx, sy, ex, ey, strokePaint)
+                }
+                val oldFill = fillPaint.color
+                fillPaint.color = bgContrast
+                canvas.drawCircle(13.2f, 11.0f, 2.6f, fillPaint)
+                fillPaint.color = oldFill
+                return true
+            }
+            BentoIcon.ALARM -> {
+                strokePaint.strokeWidth = 1.8f
+                canvas.drawCircle(12f, 13f, 6.8f, strokePaint)
+                canvas.drawLine(12f, 9.2f, 12f, 13f, strokePaint)
+                canvas.drawLine(12f, 13f, 14.8f, 14.6f, strokePaint)
+                rect.set(3.4f, 4.0f, 8.6f, 9.2f)
+                canvas.drawArc(rect, 190f, 110f, false, strokePaint)
+                rect.set(15.4f, 4.0f, 20.6f, 9.2f)
+                canvas.drawArc(rect, 240f, 110f, false, strokePaint)
+                canvas.drawLine(6.8f, 18.8f, 5.2f, 20.4f, strokePaint)
+                canvas.drawLine(17.2f, 18.8f, 18.8f, 20.4f, strokePaint)
+                return true
+            }
+            BentoIcon.CAMERA -> {
+                path.reset()
+                path.moveTo(8.2f, 6.8f); path.lineTo(9.4f, 4.8f); path.lineTo(14.6f, 4.8f); path.lineTo(15.8f, 6.8f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+                rect.set(3.0f, 6.6f, 21.0f, 18.8f)
+                canvas.drawRoundRect(rect, 3.2f, 3.2f, fillPaint)
+                val oldFill = fillPaint.color
+                fillPaint.color = bgContrast
+                canvas.drawCircle(12f, 12.8f, 3.8f, fillPaint)
+                fillPaint.color = oldFill
+                canvas.drawCircle(12f, 12.8f, 2.3f, fillPaint)
+                return true
+            }
+            BentoIcon.AIRPLANE -> {
+                path.reset()
+                path.moveTo(12f, 2.6f)
+                path.quadTo(13.3f, 2.6f, 13.3f, 4.5f)
+                path.lineTo(13.3f, 8.8f)
+                path.lineTo(20.6f, 13.2f)
+                path.lineTo(20.6f, 15.2f)
+                path.lineTo(13.3f, 12.8f)
+                path.lineTo(13.3f, 17.8f)
+                path.lineTo(16.0f, 19.6f)
+                path.lineTo(16.0f, 21.1f)
+                path.lineTo(12f, 19.9f)
+                path.lineTo(8.0f, 21.1f)
+                path.lineTo(8.0f, 19.6f)
+                path.lineTo(10.7f, 17.8f)
+                path.lineTo(10.7f, 12.8f)
+                path.lineTo(3.4f, 15.2f)
+                path.lineTo(3.4f, 13.2f)
+                path.lineTo(10.7f, 8.8f)
+                path.lineTo(10.7f, 4.5f)
+                path.quadTo(10.7f, 2.6f, 12f, 2.6f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+                return true
+            }
+            BentoIcon.DARK_MODE -> {
+                strokePaint.strokeWidth = 1.85f
+                canvas.drawCircle(12f, 12f, 7.8f, strokePaint)
+                rect.set(4.2f, 4.2f, 19.8f, 19.8f)
+                canvas.drawArc(rect, 90f, 180f, true, fillPaint)
+                return true
+            }
+            else -> return false
+        }
+    }
+
     companion object {
-        fun forContext(context: Context, icon: BentoIcon, tint: Int): BentoIconDrawable =
-            BentoIconDrawable(icon, tint, density = context.resources.displayMetrics.density)
+        fun forContext(context: Context, icon: BentoIcon, tint: Int, iosStyle: Boolean = false): BentoIconDrawable =
+            BentoIconDrawable(icon, tint, density = context.resources.displayMetrics.density, iosStyle = iosStyle)
     }
 }

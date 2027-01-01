@@ -378,7 +378,7 @@ object IosExpandedOverlay {
             fun makeRowView(def: ConnRowDef): LinearLayout {
                 val badgeSz = dp(if (isLandscape) 40f else IosControlSpec.EXPANDED_BADGE_DP)
                 val badgeBg = IosGlassDrawable(inactiveBadge, badgeSz * 0.5f, 0f, tokens, d, isDark = isDark)
-                val iconDr = BentoIconDrawable.forContext(context, def.icon, inactiveIcon)
+                val iconDr = BentoIconDrawable.forContext(context, def.icon, inactiveIcon, iosStyle = true)
                 val iconSz = dp(if (isLandscape) 19f else 21f)
 
                 val badge = FrameLayout(context).apply {
@@ -631,7 +631,7 @@ object IosExpandedOverlay {
                     gravity = Gravity.CENTER_HORIZONTAL
                 }
                 val bg = IosGlassDrawable(offFill, btnSz * 0.5f, 0f, tokens, d, isDark = isDark)
-                val dr = BentoIconDrawable.forContext(context, tb.icon, offInk)
+                val dr = BentoIconDrawable.forContext(context, tb.icon, offInk, iosStyle = true)
                 val circle = FrameLayout(context).apply {
                     background = bg
                     applyIosShadow(this, 6f, if (isDark) 52 else 28)

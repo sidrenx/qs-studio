@@ -4,7 +4,12 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
@@ -125,6 +130,73 @@ fun drawGlassRim(
 /**
  * Applies soft ambient Liquid Glass shadow to an iOS tile or card.
  */
+/**
+ * Living Liquid Glass tilt lighting (iOS 26 signature):
+ * Listens to gravity/accelerometer ONLY while Full QS is visible in iOS mode,
+ * low-pass filters device tilt into [-1, +1] light shift, and updates specular rims
+ * via zero-allocation Matrix transforms at ~30Hz.
+ */
+object IosTiltLighting : SensorEventListener {
+    @Volatile var lightX: Float = 0f
+        private set
+    @Volatile var lightY: Float = 0f
+        private set
+
+    private var sensorManager: SensorManager? = null
+    private var active = false
+    private var lastEmitMs = 0L
+    private var lastEmittedX = 0f
+    private var lastEmittedY = 0f
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    fun addListener(cb: () -> Unit) {
+        if (!listeners.contains(cb)) listeners.add(cb)
+    }
+
+    fun removeListener(cb: () -> Unit) {
+        listeners.remove(cb)
+    }
+
+    fun start(context: Context) {
+        if (active) return
+        runCatching {
+            val sm = sensorManager ?: (context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager)
+                ?.also { sensorManager = it } ?: return
+            val sensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
+                ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+                ?: return
+            active = sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+        }
+    }
+
+    fun stop() {
+        if (!active) return
+        active = false
+        runCatching { sensorManager?.unregisterListener(this) }
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val gx = event.values.getOrNull(0) ?: return
+        val gy = event.values.getOrNull(1) ?: return
+        val targetX = (-gx / 6.5f).coerceIn(-1f, 1f)
+        val targetY = ((gy - 5.2f) / 6.5f).coerceIn(-1f, 1f)
+        lightX = lightX * 0.80f + targetX * 0.20f
+        lightY = lightY * 0.80f + targetY * 0.20f
+
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastEmitMs < 34L) return
+        if (kotlin.math.abs(lightX - lastEmittedX) < 0.025f &&
+            kotlin.math.abs(lightY - lastEmittedY) < 0.025f
+        ) return
+        lastEmitMs = now
+        lastEmittedX = lightX
+        lastEmittedY = lightY
+        for (cb in listeners) cb()
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+}
+
 fun applyIosShadow(view: View, elevationDp: Float, alpha: Int = 46) {
     val d = view.resources.displayMetrics.density
     view.elevation = elevationDp * d
@@ -155,6 +227,7 @@ class IosGlassDrawable(
         strokeCap = Paint.Cap.ROUND
     }
     private val path = Path()
+    private val rimMatrix = Matrix()
     private var lastL = Float.NaN
     private var lastT = Float.NaN
     private var lastR = Float.NaN
@@ -259,6 +332,12 @@ class IosGlassDrawable(
                 canvas.drawPath(path, pressPaint)
                 pressPaint.shader = null
             }
+            rimPaint.shader?.let { sh ->
+                rimMatrix.reset()
+                rimMatrix.setRotate(IosTiltLighting.lightX * 32f + IosTiltLighting.lightY * 14f, (l + r) * 0.5f, (t + bot) * 0.5f)
+                rimMatrix.postTranslate(IosTiltLighting.lightX * w * 0.14f, IosTiltLighting.lightY * h * 0.14f)
+                sh.setLocalMatrix(rimMatrix)
+            }
             canvas.drawPath(path, rimPaint)
         }
     }
@@ -314,6 +393,7 @@ class IosConnectivityView(
     }
     private val cardPath = Path()
     private val path = Path()
+    private val rimMatrix = Matrix()
     private val miniClusterRect = RectF()
     private val iconDrawables = HashMap<BentoIcon, BentoIconDrawable>()
     private val handler = Handler(Looper.getMainLooper())
@@ -513,7 +593,15 @@ class IosConnectivityView(
             pressPaint.color = Color.argb(if (isDark) 32 else 48, 255, 255, 255)
             canvas.drawPath(cardPath, pressPaint)
         }
-        if (hasRim) canvas.drawPath(cardPath, cardRimPaint)
+        if (hasRim) {
+            cardRimPaint.shader?.let { sh ->
+                rimMatrix.reset()
+                rimMatrix.setRotate(IosTiltLighting.lightX * 28f + IosTiltLighting.lightY * 12f, w * 0.5f, h * 0.5f)
+                rimMatrix.postTranslate(IosTiltLighting.lightX * w * 0.12f, IosTiltLighting.lightY * h * 0.12f)
+                sh.setLocalMatrix(rimMatrix)
+            }
+            canvas.drawPath(cardPath, cardRimPaint)
+        }
         for (i in cells.indices) {
             val c = cells[i]
             if (!cellInit[i]) {
@@ -539,7 +627,7 @@ class IosConnectivityView(
                 canvas.drawPath(path, rimPaint)
             }
             val iconColor = cellIconCol[i]
-            val icon = iconDrawables.getOrPut(c.icon) { BentoIconDrawable(c.icon, iconColor, density = density) }
+            val icon = iconDrawables.getOrPut(c.icon) { BentoIconDrawable(c.icon, iconColor, density = density, iosStyle = true) }
             icon.iconTint = iconColor
             val iconSize = c.rect.width() * if (c.small) 0.54f else 0.48f
             icon.setBounds(
@@ -643,14 +731,17 @@ class IosConnectivityView(
     }
 }
 
-/** Dashed 72dp 1dp white 20% edit-mode placeholder circle (dash pattern 4dp, 4dp). */
-class DashedCircleView(context: Context) : View(context) {
+/** Dashed 72dp edit-mode placeholder circle (Light/Dark aware). */
+class DashedCircleView(
+    context: Context,
+    isDark: Boolean = true
+) : View(context) {
     private val density = context.resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = density
-        color = Color.argb(51, 255, 255, 255)
-        pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
+        strokeWidth = 1.15f * density
+        color = if (isDark) Color.argb(62, 255, 255, 255) else Color.argb(54, 28, 28, 30)
+        pathEffect = android.graphics.DashPathEffect(floatArrayOf(4.5f * density, 4.5f * density), 0f)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -662,37 +753,51 @@ class DashedCircleView(context: Context) : View(context) {
     }
 }
 
-/** Curved white resize arc hugging the bottom-right corner (3.5dp stroke, 18dp radius, 85% white). */
-class IosResizeArcView(context: Context) : View(context) {
+/** Curved resize arc hugging the bottom-right corner of editable iOS controls. */
+class IosResizeArcView(
+    context: Context,
+    isDark: Boolean = true
+) : View(context) {
     private val density = context.resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 3.5f * density
+        strokeWidth = 3.6f * density
         strokeCap = Paint.Cap.ROUND
-        color = Color.argb(217, 255, 255, 255)
+        color = if (isDark) Color.argb(230, 255, 255, 255) else Color.argb(215, 28, 28, 30)
     }
     private val rect = RectF()
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val r = 18f * density
+        val r = minOf(width, height) * 0.62f
         val pad = paint.strokeWidth * 0.5f + 2f * density
         rect.set(width - r * 2f - pad, height - r * 2f - pad, width - pad, height - pad)
-        // Android Canvas 0 deg = 3 o'clock, +90 deg sweep = 6 o'clock (exact bottom-right curve)
-        canvas.drawArc(rect, 0f, 90f, false, paint)
+        canvas.drawArc(rect, 6f, 78f, false, paint)
     }
 }
 
-/** Circular 36dp Liquid Glass icon button used by iOS header (+ / Power). */
+/**
+ * Circular 36dp Liquid Glass icon button used by iOS header (+ / Power).
+ * When glyph == 1 (Power) and onPowerHoldTriggered != null, requires an authentic iOS
+ * ~420ms press-and-hold with progressive halo ring + swell + Taptic medium haptic.
+ */
 class IosCircleGlyphView(
     context: Context,
     private val glyph: Int, // 0 = plus, 1 = power
     private val tokens: ThemeTokens,
     private val isDark: Boolean = true
 ) : View(context) {
+    var onPowerHoldTriggered: (() -> Unit)? = null
+    var hapticsEnabled: () -> Boolean = { true }
+
     private val density = context.resources.displayMetrics.density
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.4f * density
+        strokeCap = Paint.Cap.ROUND
+    }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 2.0f * density
@@ -700,9 +805,69 @@ class IosCircleGlyphView(
     }
     private val circlePath = Path()
     private val arcRect = RectF()
+    private val ringRect = RectF()
+    private var holdProgress = 0f
+    private var holdAnim: android.animation.ValueAnimator? = null
+    private var holdFired = false
 
     init {
         applyIosShadow(this, 4f, 38)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val holdCb = if (glyph == 1) onPowerHoldTriggered else null
+        if (holdCb == null) return super.onTouchEvent(event)
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                holdFired = false
+                holdAnim?.cancel()
+                animate().cancel()
+                animate().scaleX(1.14f).scaleY(1.14f).setDuration(380L).start()
+                if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.selection)
+                holdAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 420L
+                    interpolator = android.view.animation.DecelerateInterpolator()
+                    addUpdateListener { va ->
+                        holdProgress = va.animatedValue as Float
+                        invalidate()
+                        if (!holdFired && holdProgress >= 0.99f) {
+                            holdFired = true
+                            if (hapticsEnabled()) BentoMotion.performIosHaptic(this@IosCircleGlyphView, BentoMotion.IosHapticKind.medium)
+                            holdCb()
+                            holdProgress = 0f
+                            invalidate()
+                            animate().cancel()
+                            animate().scaleX(1f).scaleY(1f).setDuration(240L)
+                                .setInterpolator(android.view.animation.OvershootInterpolator(1.8f))
+                                .start()
+                        }
+                    }
+                    start()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                holdAnim?.cancel()
+                holdAnim = null
+                if (!holdFired) {
+                    holdProgress = 0f
+                    invalidate()
+                    animate().cancel()
+                    animate().scaleX(1f).scaleY(1f).setDuration(220L)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(2.0f))
+                        .start()
+                }
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun onDetachedFromWindow() {
+        holdAnim?.cancel()
+        holdAnim = null
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -728,6 +893,13 @@ class IosCircleGlyphView(
         canvas.drawPath(circlePath, sheenPaint)
         sheenPaint.shader = null
         drawGlassRim(canvas, circlePath, inset, inset, w - inset, h - inset, tokens, density, isDark)
+
+        if (holdProgress > 0.01f) {
+            val rInset = ringPaint.strokeWidth * 0.65f
+            ringRect.set(rInset, rInset, w - rInset, h - rInset)
+            ringPaint.color = if (isDark) Color.argb(235, 255, 255, 255) else IosControlSpec.COLOR_RED
+            canvas.drawArc(ringRect, -90f, 360f * holdProgress, false, ringPaint)
+        }
 
         val cx = w * 0.5f
         val cy = h * 0.5f

@@ -60,6 +60,8 @@ object IosTorchOverlay {
         onSavePreferredPercent: (Int) -> Unit = {},
         hapticsEnabled: Boolean = true,
         useActivityWindow: Boolean = false,
+        isDark: Boolean = true,
+        tinted: Boolean = false,
         onDismiss: () -> Unit = {}
     ): Dialog? {
         dismissActive()
@@ -95,7 +97,7 @@ object IosTorchOverlay {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                setDimAmount(0.45f)
+                setDimAmount(if (isDark) 0.45f else 0.24f)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     runCatching {
                         addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
@@ -106,8 +108,13 @@ object IosTorchOverlay {
                 }
             }
 
+            val primaryCol = if (isDark) Color.WHITE else com.qsstudio.app.config.IosSemanticColors.darkInk()
+            val secondaryCol = if (isDark) Color.argb(166, 235, 235, 245) else Color.argb(166, 28, 28, 30)
             val rootOverlay = FrameLayout(context).apply {
-                setBackgroundColor(Color.parseColor("#73000000")) // #000000 @ 45%
+                setBackgroundColor(
+                    if (isDark) Color.parseColor("#73000000")
+                    else Color.argb(74, 232, 237, 244)
+                )
                 isClickable = true
                 isFocusable = true
             }
@@ -121,16 +128,27 @@ object IosTorchOverlay {
                 scaleY = 0.80f
             }
 
-            val iconDrawable = BentoIconDrawable.forContext(context, BentoIcon.FLASHLIGHT, Color.WHITE)
+            val iconDrawable = BentoIconDrawable.forContext(context, BentoIcon.FLASHLIGHT, primaryCol, iosStyle = true)
+            val beamHalo = View(context).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(if (isDark) Color.argb(90, 255, 245, 200) else Color.argb(110, 255, 210, 90))
+                }
+                alpha = if (curLevel > 0) (curLevel.toFloat() / safeMax.toFloat()).coerceIn(0.25f, 1f) else 0f
+            }
             val iconView = ImageView(context).apply {
                 setImageDrawable(iconDrawable)
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
-            contentCol.addView(iconView, LinearLayout.LayoutParams(dpI(36f), dpI(36f)))
+            val iconWrap = FrameLayout(context).apply {
+                addView(beamHalo, FrameLayout.LayoutParams(dpI(52f), dpI(52f), Gravity.CENTER))
+                addView(iconView, FrameLayout.LayoutParams(dpI(36f), dpI(36f), Gravity.CENTER))
+            }
+            contentCol.addView(iconWrap, LinearLayout.LayoutParams(dpI(52f), dpI(52f)))
 
             val titleTv = TextView(context).apply {
                 text = "Flashlight"
-                setTextColor(Color.WHITE)
+                setTextColor(primaryCol)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f * scale)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 gravity = Gravity.CENTER
@@ -150,7 +168,7 @@ object IosTorchOverlay {
 
             val subtitleTv = TextView(context).apply {
                 text = subtitleFor(curLevel)
-                setTextColor(Color.argb(166, 235, 235, 245)) // #EBEBF5 @ 65%
+                setTextColor(secondaryCol)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * scale)
                 gravity = Gravity.CENTER
             }
@@ -185,10 +203,14 @@ object IosTorchOverlay {
                     maxLevel = safeMax,
                     initialLevel = curLevel,
                     scaleFactor = scale,
+                    isDark = isDark,
+                    tinted = tinted,
                     hapticsEnabled = hapticsEnabled,
                     onLevelChange = { newLvl ->
                         curLevel = newLvl
                         subtitleTv.text = subtitleFor(newLvl)
+                        val haloAlpha = if (newLvl > 0) (newLvl.toFloat() / safeMax.toFloat()).coerceIn(0.25f, 1f) else 0f
+                        beamHalo.animate().alpha(haloAlpha).setDuration(140L).start()
                         onSetLevel(newLvl)
                         if (newLvl > 0) {
                             val pct = ((newLvl.toFloat() / safeMax.toFloat()) * 100f).roundToInt().coerceIn(10, 100)
@@ -267,6 +289,8 @@ object IosTorchOverlay {
         private val maxLevel: Int,
         initialLevel: Int,
         private val scaleFactor: Float,
+        private val isDark: Boolean,
+        private val tinted: Boolean,
         private val hapticsEnabled: Boolean,
         private val onLevelChange: (Int) -> Unit
     ) : View(context) {
@@ -282,8 +306,10 @@ object IosTorchOverlay {
         private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(242, 255, 255, 255) // #FFFFFF @ 95%
         }
+        private val baseInactiveCol = com.qsstudio.app.config.IosSemanticColors.sliderTrackFill(isDark, tinted)
+        private val baseInactiveAlpha = Color.alpha(baseInactiveCol).toFloat()
         private val inactivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(41, 255, 255, 255) // #FFFFFF @ 16%
+            color = baseInactiveCol
         }
         private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -300,7 +326,16 @@ object IosTorchOverlay {
         private var downY = 0f
         private var dragStartLevel = 0f
         private var stretchY = 0f
-        private var stretchAnim: ValueAnimator? = null
+        private val stretchSpring = BentoMotion.SpringRunner(
+            stiffness = 380f,
+            dampingRatio = 0.72f,
+            valueThreshold = 0.15f,
+            velocityThreshold = 2f,
+            onUpdate = { v ->
+                stretchY = v
+                invalidate()
+            }
+        )
 
         init {
             isClickable = true
@@ -344,7 +379,7 @@ object IosTorchOverlay {
 
                 val f = segAlpha[i].coerceIn(0f, 1f)
                 // Always draw inactive base layer, then fade active white fill on top
-                inactivePaint.alpha = (41f * (1f - f * 0.5f)).roundToInt()
+                inactivePaint.alpha = (baseInactiveAlpha * (1f - f * 0.5f)).roundToInt()
                 canvas.drawRect(segRect, inactivePaint)
                 if (f > 0.01f) {
                     activePaint.alpha = (242f * f).roundToInt()
@@ -406,28 +441,15 @@ object IosTorchOverlay {
         }
 
         private fun snapStretchBack() {
-            stretchAnim?.cancel()
-            if (abs(stretchY) < 0.2f) {
-                stretchY = 0f
-                invalidate()
-                return
-            }
-            val start = stretchY
-            stretchAnim = ValueAnimator.ofFloat(start, 0f).apply {
-                duration = 260L
-                interpolator = OvershootInterpolator(1.25f)
-                addUpdateListener { va ->
-                    stretchY = va.animatedValue as Float
-                    invalidate()
-                }
-                start()
-            }
+            stretchSpring.snapTo(stretchY)
+            stretchSpring.setTarget(0f)
         }
+
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    stretchAnim?.cancel()
+                    stretchSpring.cancel()
                     downY = event.y
                     dragStartLevel = currentLevel.toFloat()
                     parent?.requestDisallowInterceptTouchEvent(true)
@@ -462,7 +484,7 @@ object IosTorchOverlay {
         }
 
         override fun onDetachedFromWindow() {
-            stretchAnim?.cancel()
+            stretchSpring.cancel()
             segAnims.forEach { it?.cancel() }
             super.onDetachedFromWindow()
         }

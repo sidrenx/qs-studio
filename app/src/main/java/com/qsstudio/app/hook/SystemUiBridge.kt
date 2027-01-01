@@ -359,6 +359,8 @@ class SystemUiBridge(
             com.qsstudio.app.ui.IosTorchOverlay.show(
                 context = context,
                 maxLevel = liveMax,
+                isDark = pal.isDark,
+                tinted = config.isGlassTinted,
                 initialLevel = initLvl,
                 isCurrentlyOn = { isTorchCurrentlyOn() },
                 onSetLevel = { lvl -> setTorchLevel(lvl) },

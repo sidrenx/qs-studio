@@ -2,104 +2,149 @@ package com.qsstudio.app.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
-import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.qsstudio.app.config.IosControlSpec
+import com.qsstudio.app.config.IosSemanticColors
+import com.qsstudio.app.config.ThemePresets
 import com.qsstudio.app.hook.MediaUiState
 import com.qsstudio.app.hook.SystemUiBridge
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * iOS 18+ multi-page Control Center pages (Pages 2-4) + Controls Gallery catalog model.
- * Page 0 (Favorites) stays anchored to BentoQsView while vertical swipes step between
- * Media (Page 1), Home Controls (Page 2), and Connectivity (Page 3).
+ * iOS 26 Dedicated Control Center Sub-Pages (driven by the right-edge IosPageIndicatorRail):
+ * - Sub-page 0 (Rail index 1): Full-screen Liquid Glass Now Playing
+ * - Sub-page 1 (Rail index 2): Full-screen Live Connectivity Grid (8 real hardware toggles)
  */
 class IosControlPagesView(
     context: Context,
     private val bridge: SystemUiBridge,
-    private val onRequestExitToFavorites: () -> Unit,
-    private val onOpenSettings: (String) -> Unit = {}
+    private val isDark: Boolean,
+    private val tinted: Boolean,
+    private val hapticsEnabled: () -> Boolean,
+    private val onRequestExitToFavorites: () -> Unit
 ) : FrameLayout(context) {
-
-    data class GalleryControl(
-        val id: String,
-        val title: String,
-        val subtitle: String,
-        val category: String,
-        val isWidePill: Boolean = false,
-        val accentHex: Int = IosControlSpec.COLOR_BLUE
-    )
-
-    companion object {
-        val GALLERY_CONTROLS: List<GalleryControl> = listOf(
-            GalleryControl("camera", "Camera", "Open Camera", "Capture", false, Color.WHITE),
-            GalleryControl("video", "Video", "Record Video", "Capture", false, IosControlSpec.COLOR_RED),
-            GalleryControl("selfie", "Selfie", "Front Camera", "Capture", false, Color.WHITE),
-            GalleryControl("cinematic", "Cinematic", "Depth Video", "Capture", false, IosControlSpec.COLOR_ORANGE),
-            GalleryControl("magnifier", "Magnifier", "Zoom View", "Accessibility", true, IosControlSpec.COLOR_BLUE),
-            GalleryControl("live_speech", "Live Speech", "Speak Typed Text", "Accessibility", true, IosControlSpec.COLOR_GREEN),
-            GalleryControl("voiceover", "VoiceOver", "Screen Reader", "Accessibility", false, IosControlSpec.COLOR_BLUE),
-            GalleryControl("assistive_touch", "AssistiveTouch", "Floating Menu", "Accessibility", false, IosControlSpec.COLOR_INDIGO),
-            GalleryControl("calculator", "Calculator", "Quick Math", "Utilities", true, IosControlSpec.COLOR_ORANGE),
-            GalleryControl("voice_memos", "Voice Memos", "Audio Note", "Utilities", true, IosControlSpec.COLOR_RED),
-            GalleryControl("alarm", "Alarm", "Timers & Alarms", "Utilities", false, IosControlSpec.COLOR_ORANGE),
-            GalleryControl("shazam", "Shazam", "Recognize Song", "Utilities", false, IosControlSpec.COLOR_BLUE)
-        )
-    }
 
     private val density = context.resources.displayMetrics.density
     private fun dp(v: Float): Int = (v * density).roundToInt()
+    private fun dpF(v: Float): Float = v * density
+    private val tokens = ThemePresets.Ios26
 
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-    private var downY = 0f
-    private var activeIndex = 0 // 0=Media, 1=Home, 2=Connectivity
+    private val primaryCol = if (isDark) Color.WHITE else IosSemanticColors.darkInk()
+    private val secondaryCol = if (isDark) Color.argb(170, 235, 235, 245) else Color.argb(166, 28, 28, 30)
+    private val cardFill = IosSemanticColors.inactiveTileFill(isDark, tinted)
+    private val badgeFill = IosSemanticColors.inactiveBadge(isDark, tinted)
 
-    private val pages = ArrayList<View>(3)
+    private val pages = ArrayList<View>(2)
+    private var activeSubIndex = 0
+
+    private val mediaArt = ImageView(context)
     private val mediaTitle = TextView(context)
     private val mediaArtist = TextView(context)
-    private val mediaArt = ImageView(context)
-    private val mediaPlayBtn = TextView(context)
+    private val mediaPlayBtn = ImageView(context)
     private val mediaElapsed = TextView(context)
     private val mediaRemaining = TextView(context)
-    private val mediaProgressFill = View(context)
     private val mediaProgressTrack = FrameLayout(context)
+    private val mediaProgressFill = View(context)
+    private var mediaDurationMs = 0L
+    private var lastArtId = -1
+    private var lastArtGen = -1
+
+    private data class ConnCardRef(
+        val spec: String,
+        val fallbackTitle: String,
+        val cardGlass: IosGlassDrawable,
+        val badgeGlass: IosGlassDrawable,
+        val iconDr: BentoIconDrawable,
+        val titleTv: TextView,
+        val subTv: TextView
+    )
+    private val connRefs = mutableListOf<ConnCardRef>()
 
     init {
-        setBackgroundColor(Color.argb(115, 0, 0, 0))
+        setBackgroundColor(Color.TRANSPARENT)
         val mediaPage = buildMediaPage()
-        val homePage = buildHomePage()
         val connPage = buildConnectivityPage()
-        pages.addAll(listOf(mediaPage, homePage, connPage))
+        pages.add(mediaPage)
+        pages.add(connPage)
         pages.forEachIndexed { idx, v ->
             v.visibility = if (idx == 0) View.VISIBLE else View.GONE
             addView(v, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
     }
 
-    fun showSubPage(subIndex: Int) {
-        val clamped = subIndex.coerceIn(0, 2)
-        activeIndex = clamped
+    fun showSubPage(subIndex: Int, animate: Boolean = true) {
+        val clamped = subIndex.coerceIn(0, pages.lastIndex)
+        val prev = activeSubIndex
+        activeSubIndex = clamped
         pages.forEachIndexed { idx, v ->
-            v.visibility = if (idx == clamped) View.VISIBLE else View.GONE
+            if (idx == clamped) {
+                v.visibility = View.VISIBLE
+                if (animate && prev != clamped) {
+                    val dir = if (clamped > prev) 1f else -1f
+                    v.animate().cancel()
+                    v.alpha = 0f
+                    v.translationY = dir * dpF(28f)
+                    v.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(240L)
+                        .setInterpolator(BentoMotion.emphasizedDecel)
+                        .start()
+                } else {
+                    v.alpha = 1f
+                    v.translationY = 0f
+                }
+            } else {
+                v.visibility = View.GONE
+            }
+        }
+        refreshLive()
+    }
+
+    fun refreshLive() {
+        applyMediaState(bridge.readMediaState())
+        refreshConnectivity()
+    }
+
+    fun refreshConnectivity() {
+        connRefs.forEach { ref ->
+            val st = runCatching { bridge.readTileState(ref.spec) }.getOrNull()
+            val active = st?.active == true
+            val sem = IosSemanticColors.activeFor(ref.spec)
+            ref.badgeGlass.fillColor = if (active) sem.fill else badgeFill
+            ref.badgeGlass.invalidateSelf()
+            ref.iconDr.iconTint = if (active) sem.icon else IosSemanticColors.inactiveIcon(isDark)
+            ref.iconDr.invalidateSelf()
+            ref.titleTv.text = ref.fallbackTitle
+            ref.subTv.text = st?.subtitle?.takeIf { it.isNotBlank() } ?: if (active) "On" else "Off"
         }
     }
 
     fun applyMediaState(state: MediaUiState) {
-        mediaTitle.text = state.title?.takeIf { it.isNotBlank() } ?: "No Media Playing"
-        mediaArtist.text = state.artist?.takeIf { it.isNotBlank() } ?: "System Audio"
-        mediaPlayBtn.text = if (state.playing) "❚❚" else "▶"
+        val hasTrack = !state.title.isNullOrBlank()
+        mediaTitle.text = if (hasTrack) state.title else "Not Playing"
+        mediaArtist.text = state.artist?.takeIf { it.isNotBlank() } ?: if (hasTrack) "" else "Tap to open music"
+        mediaPlayBtn.setImageDrawable(
+            BentoIconDrawable.forContext(
+                context,
+                if (state.playing) BentoIcon.PAUSE else BentoIcon.PLAY,
+                primaryCol,
+                iosStyle = true
+            )
+        )
+        mediaDurationMs = state.durationMs
         mediaElapsed.text = formatTime(state.positionMs)
         val rem = (state.durationMs - state.positionMs).coerceAtLeast(0L)
         mediaRemaining.text = "-${formatTime(rem)}"
@@ -108,197 +153,230 @@ class IosControlPagesView(
         } else 0f
         mediaProgressTrack.post {
             val lp = mediaProgressFill.layoutParams
-            lp.width = (mediaProgressTrack.width * ratio).roundToInt()
-            mediaProgressFill.layoutParams = lp
-        }
-        state.art?.takeIf { !it.isRecycled }?.let { mediaArt.setImageBitmap(it) }
-    }
-
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> downY = ev.y
-            MotionEvent.ACTION_MOVE -> {
-                val dy = ev.y - downY
-                if (abs(dy) > touchSlop * 3f) {
-                    if (dy > 0 && activeIndex == 0) {
-                        onRequestExitToFavorites()
-                        return true
-                    }
-                }
+            val targetW = (mediaProgressTrack.width * ratio).roundToInt()
+            if (lp.width != targetW) {
+                lp.width = targetW
+                mediaProgressFill.layoutParams = lp
             }
         }
-        return super.onInterceptTouchEvent(ev)
+        val aId = if (state.art != null) System.identityHashCode(state.art) else 0
+        val aGen = if (state.art != null && !state.art.isRecycled) runCatching { state.art.generationId }.getOrDefault(aId) else 0
+        if (aId != lastArtId || aGen != lastArtGen) {
+            lastArtId = aId
+            lastArtGen = aGen
+            val bmp = state.art?.takeIf { !it.isRecycled }
+            if (bmp != null) {
+                mediaArt.setPadding(0, 0, 0, 0)
+                mediaArt.setImageBitmap(bmp)
+            } else {
+                val p = dp(38f)
+                mediaArt.setPadding(p, p, p, p)
+                mediaArt.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, primaryCol, iosStyle = true))
+            }
+        }
     }
+
+    private fun makePageHeader(title: String): LinearLayout =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(context).apply {
+                text = title
+                setTextColor(primaryCol)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+
+            val backPill = TextView(context).apply {
+                text = "Favorites"
+                setTextColor(primaryCol)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+                val g = IosGlassDrawable(cardFill, dpF(16f), 0.6f, tokens, density, isDark = isDark)
+                background = g
+                BentoMotion.attachIosPress(this, 1.05f, hapticsEnabled, onDownHaptic = null) { p ->
+                    g.setPressedHighlight(p)
+                }
+                setOnClickListener {
+                    if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                    onRequestExitToFavorites()
+                }
+            }
+            addView(backPill)
+        }
 
     private fun buildMediaPage(): View {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24f), dp(IosControlSpec.TOP_INSET_DP + 14f), dp(24f), dp(IosControlSpec.BOTTOM_INSET_DP))
+            setPadding(dp(26f), dp(10f), dp(34f), dp(28f))
         }
+        root.addView(makePageHeader("Now Playing"), LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(16f)
+        })
 
+        val cardGlass = IosGlassDrawable(cardFill, dpF(36f), 0.6f, tokens, density, isDark = isDark)
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = IosLiquidGlassDrawable(Color.argb(64, 30, 38, 48), dp(38f).toFloat())
-            setPadding(dp(18f), dp(20f), dp(18f), dp(18f))
+            background = cardGlass
+            setPadding(dp(20f), dp(22f), dp(20f), dp(20f))
+            applyIosShadow(this, IosControlSpec.SHADOW_IDLE_ELEV_DP)
         }
 
         mediaArt.apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = IosLiquidGlassDrawable(Color.argb(70, 255, 255, 255), dp(16f).toFloat())
+            background = GradientDrawable().apply {
+                setColor(badgeFill)
+                cornerRadius = dpF(20f)
+            }
             clipToOutline = true
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            setOnClickListener {
+                if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                bridge.openMediaApp()
+            }
         }
-        card.addView(mediaArt, LinearLayout.LayoutParams(dp(180f), dp(180f)))
+        card.addView(mediaArt, LinearLayout.LayoutParams(dp(176f), dp(176f)))
 
         mediaTitle.apply {
-            text = "No Media Playing"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
+            text = "Not Playing"
+            setTextColor(primaryCol)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = -1
+            isSelected = true
             gravity = Gravity.CENTER
-            setPadding(0, dp(14f), 0, 0)
+            setPadding(0, dp(16f), 0, 0)
         }
-        card.addView(mediaTitle)
+        card.addView(mediaTitle, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         mediaArtist.apply {
-            text = "System Audio"
-            setTextColor(Color.argb(166, 255, 255, 255))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            text = ""
+            setTextColor(secondaryCol)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
+            setPadding(0, dp(2f), 0, 0)
         }
-        card.addView(mediaArtist)
+        card.addView(mediaArtist, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         mediaProgressTrack.apply {
-            background = IosLiquidGlassDrawable(Color.argb(46, 255, 255, 255), dp(2f).toFloat(), 0f, false)
-            mediaProgressFill.setBackgroundColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(if (isDark) Color.argb(56, 255, 255, 255) else Color.argb(42, 28, 28, 30))
+                cornerRadius = dpF(3f)
+            }
+            mediaProgressFill.background = GradientDrawable().apply {
+                setColor(primaryCol)
+                cornerRadius = dpF(3f)
+            }
             addView(mediaProgressFill, LayoutParams(0, LayoutParams.MATCH_PARENT))
         }
-        val scrubLp = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(4f)).apply {
-            topMargin = dp(14f)
-        }
-        card.addView(mediaProgressTrack, scrubLp)
+        card.addView(mediaProgressTrack, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(5f)).apply {
+            topMargin = dp(16f)
+        })
 
         val timesRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(6f), 0, dp(10f))
+            setPadding(0, dp(5f), 0, dp(10f))
         }
         mediaElapsed.apply {
             text = "0:00"
-            setTextColor(Color.argb(170, 255, 255, 255))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(secondaryCol)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.MONOSPACE
         }
         mediaRemaining.apply {
             text = "-0:00"
-            setTextColor(Color.argb(170, 255, 255, 255))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(secondaryCol)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.MONOSPACE
             gravity = Gravity.END
         }
         timesRow.addView(mediaElapsed, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         timesRow.addView(mediaRemaining, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        card.addView(timesRow)
+        card.addView(timesRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         val transport = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        val prevBtn = makeCircleAction("⏮", 48f) { invokeBridge(bridge, "skipToPrevious", "previous", "prevMedia") }
-        mediaPlayBtn.apply {
-            text = "▶"
-            setTextColor(Color.BLACK)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            gravity = Gravity.CENTER
-            background = IosLiquidGlassDrawable(Color.WHITE, dp(24f).toFloat(), 0f, false)
-            setOnClickListener { invokeBridge(bridge, "togglePlayPause", "playPause", "toggleMedia") }
+        fun makeCtrl(icon: BentoIcon, onClick: () -> Unit): ImageView =
+            ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                setImageDrawable(BentoIconDrawable.forContext(context, icon, primaryCol, iosStyle = true))
+                val p = dp(10f)
+                setPadding(p, p, p, p)
+                BentoMotion.attachIosPress(this, 1.15f, hapticsEnabled, onDownHaptic = null)
+                setOnClickListener {
+                    if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                    onClick()
+                }
+            }
+        val prevBtn = makeCtrl(BentoIcon.PREV) {
+            bridge.mediaPrev()
+            postDelayed({ applyMediaState(bridge.readMediaState()) }, 180L)
         }
-        val nextBtn = makeCircleAction("⏭", 48f) { invokeBridge(bridge, "skipToNext", "next", "nextMedia") }
-        transport.addView(prevBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
-        transport.addView(mediaPlayBtn, LinearLayout.LayoutParams(dp(56f), dp(48f)).apply {
-            leftMargin = dp(18f)
-            rightMargin = dp(18f)
+        mediaPlayBtn.apply {
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PLAY, primaryCol, iosStyle = true))
+            val p = dp(8f)
+            setPadding(p, p, p, p)
+            BentoMotion.attachIosPress(this, 1.16f, hapticsEnabled, onDownHaptic = null)
+            setOnClickListener {
+                if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                bridge.mediaPlayPause()
+                postDelayed({ applyMediaState(bridge.readMediaState()) }, 160L)
+            }
+        }
+        val nextBtn = makeCtrl(BentoIcon.NEXT) {
+            bridge.mediaNext()
+            postDelayed({ applyMediaState(bridge.readMediaState()) }, 180L)
+        }
+        transport.addView(prevBtn, LinearLayout.LayoutParams(dp(50f), dp(50f)))
+        transport.addView(mediaPlayBtn, LinearLayout.LayoutParams(dp(60f), dp(54f)).apply {
+            marginStart = dp(18f); marginEnd = dp(18f)
         })
-        transport.addView(nextBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
+        transport.addView(nextBtn, LinearLayout.LayoutParams(dp(50f), dp(50f)))
         card.addView(transport)
-
         root.addView(card, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        val routeBar = makePillRow("Audio Output", "Bluetooth / Device", IosControlSpec.COLOR_BLUE) {
-            invokeBridge(bridge, "openMediaOutputSwitcher", "openOutputSwitcher", "showOutputDialog")
-        }
-        root.addView(routeBar, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(56f)).apply {
-            topMargin = dp(14f)
-        })
-
-        val bottomRow = LinearLayout(context).apply {
+        val outGlass = IosGlassDrawable(cardFill, dpF(28f), 0.6f, tokens, density, isDark = isDark)
+        val outRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            topMarginOrPad(dp(14f))
+            gravity = Gravity.CENTER_VERTICAL
+            background = outGlass
+            setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
+            applyIosShadow(this, IosControlSpec.SHADOW_IDLE_ELEV_DP)
+            BentoMotion.attachIosPress(this, 1.035f, hapticsEnabled, onDownHaptic = null) { p ->
+                outGlass.setPressedHighlight(p)
+            }
+            setOnClickListener {
+                if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                bridge.openMediaOutput()
+            }
+            addView(
+                ImageView(context).apply {
+                    setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PHONE_DEVICE, primaryCol, iosStyle = true))
+                },
+                LinearLayout.LayoutParams(dp(22f), dp(22f)).apply { marginEnd = dp(12f) }
+            )
+            addView(TextView(context).apply {
+                text = "Audio Output & AirPlay"
+                setTextColor(primaryCol)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            })
         }
-        val sharePill = makePillRow("Audio Sharing", "Nearby", Color.argb(38, 255, 255, 255)) {
-            invokeBridge(bridge, "openMediaOutputSwitcher", "openOutputSwitcher", "showOutputDialog")
-        }
-        val spatialPill = makePillRow("Spatial", "Auto", Color.argb(38, 255, 255, 255)) {
-            onOpenSettings("sound")
-        }
-        bottomRow.addView(sharePill, LinearLayout.LayoutParams(0, dp(52f), 1f).apply { rightMargin = dp(8f) })
-        bottomRow.addView(spatialPill, LinearLayout.LayoutParams(0, dp(52f), 1f).apply { leftMargin = dp(8f) })
-        root.addView(bottomRow)
+        root.addView(outRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(56f)).apply { topMargin = dp(14f) })
 
         return ScrollView(context).apply {
             isFillViewport = true
-            addView(root)
-        }
-    }
-
-    private fun buildHomePage(): View {
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24f), dp(IosControlSpec.TOP_INSET_DP + 14f), dp(24f), dp(IosControlSpec.BOTTOM_INSET_DP))
-        }
-        root.addView(makeSectionHeader("⌂ Home"))
-
-        val scenes = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        scenes.addView(makePillRow("Good Morning", "Scene", Color.argb(190, 212, 160, 23)) { onOpenSettings("home") },
-            LinearLayout.LayoutParams(0, dp(72f), 1f).apply { rightMargin = dp(8f) })
-        scenes.addView(makePillRow("Good Night", "Scene", Color.argb(190, 62, 61, 107)) { onOpenSettings("home") },
-            LinearLayout.LayoutParams(0, dp(72f), 1f).apply { leftMargin = dp(8f) })
-        root.addView(scenes, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(12f)
-        })
-
-        val cameraRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        val camCard = TextView(context).apply {
-            text = "● LIVE\nCamera Feed"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            gravity = Gravity.BOTTOM or Gravity.START
-            setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
-            background = IosLiquidGlassDrawable(Color.argb(72, 28, 32, 38), dp(28f).toFloat())
-            setOnClickListener { onOpenSettings("home") }
-        }
-        val rightStack = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        rightStack.addView(makePillRow("Door Lock", "Secured", IosControlSpec.COLOR_GREEN) { onOpenSettings("home") },
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(72f)).apply { bottomMargin = dp(8f) })
-        rightStack.addView(makePillRow("Thermostat", "Auto", IosControlSpec.COLOR_ORANGE) { onOpenSettings("home") },
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(72f)).apply { topMargin = dp(8f) })
-        cameraRow.addView(camCard, LinearLayout.LayoutParams(0, dp(160f), 1f).apply { rightMargin = dp(8f) })
-        cameraRow.addView(rightStack, LinearLayout.LayoutParams(0, dp(160f), 1f).apply { leftMargin = dp(8f) })
-        root.addView(cameraRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(16f)
-        })
-
-        val openBtn = makePillRow("Open Home App", "", Color.argb(42, 255, 255, 255)) {
-            onOpenSettings("home")
-        }
-        root.addView(openBtn, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(44f)).apply {
-            topMargin = dp(20f)
-        })
-        return ScrollView(context).apply {
-            isFillViewport = true
+            isVerticalScrollBarEnabled = false
             addView(root)
         }
     }
@@ -306,119 +384,100 @@ class IosControlPagesView(
     private fun buildConnectivityPage(): View {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24f), dp(IosControlSpec.TOP_INSET_DP + 14f), dp(24f), dp(IosControlSpec.BOTTOM_INSET_DP))
+            setPadding(dp(26f), dp(10f), dp(34f), dp(28f))
         }
-        root.addView(makeSectionHeader("((•)) Connectivity"))
+        root.addView(makePageHeader("Connectivity"), LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(14f)
+        })
 
-        val specs = listOf(
-            Triple("Airplane Mode", "wifi", IosControlSpec.COLOR_ORANGE),
-            Triple("Quick Share", "quickshare", IosControlSpec.COLOR_BLUE),
-            Triple("Wi-Fi", "wifi", IosControlSpec.COLOR_BLUE),
-            Triple("Cellular Data", "cell", IosControlSpec.COLOR_GREEN),
-            Triple("Bluetooth", "bt", IosControlSpec.COLOR_BLUE),
-            Triple("Personal Hotspot", "hotspot", IosControlSpec.COLOR_GREEN),
-            Triple("VPN", "location", Color.argb(42, 255, 255, 255)),
-            Triple("Satellite", "airplane", Color.argb(42, 255, 255, 255))
+        val defs = listOf(
+            Triple("airplane", "Airplane Mode", BentoIcon.AIRPLANE),
+            Triple("quickshare", "AirDrop / Share", BentoIcon.QUICK_SHARE),
+            Triple("wifi", "Wi-Fi", BentoIcon.WIFI),
+            Triple("cell", "Cellular Data", BentoIcon.CELL),
+            Triple("bt", "Bluetooth", BentoIcon.BLUETOOTH),
+            Triple("hotspot", "Hotspot", BentoIcon.HOTSPOT),
+            Triple("saver", "Data Saver", BentoIcon.DATA_SAVER),
+            Triple("location", "Location", BentoIcon.LOCATION)
         )
 
         var idx = 0
-        while (idx < specs.size) {
+        while (idx < defs.size) {
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            val left = specs[idx]
-            row.addView(
-                makePillRow(left.first, "Tap to toggle", left.third) { invokeBridgeTile(bridge, left.second) },
-                LinearLayout.LayoutParams(0, dp(72f), 1f).apply { rightMargin = dp(8f) }
-            )
-            if (idx + 1 < specs.size) {
-                val right = specs[idx + 1]
-                row.addView(
-                    makePillRow(right.first, "Tap to toggle", right.third) { invokeBridgeTile(bridge, right.second) },
-                    LinearLayout.LayoutParams(0, dp(72f), 1f).apply { leftMargin = dp(8f) }
-                )
+            for (c in 0 until 2) {
+                val item = defs.getOrNull(idx + c) ?: continue
+                val cardGlass = IosGlassDrawable(cardFill, dpF(32f), 0.6f, tokens, density, isDark = isDark)
+                val badgeGlass = IosGlassDrawable(badgeFill, dpF(21f), 0f, tokens, density, isDark = isDark)
+                val iconDr = BentoIconDrawable.forContext(context, item.third, IosSemanticColors.inactiveIcon(isDark), iosStyle = true)
+                val titleTv = TextView(context).apply {
+                    text = item.second
+                    setTextColor(primaryCol)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+                val subTv = TextView(context).apply {
+                    text = "Off"
+                    setTextColor(secondaryCol)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+                val badge = FrameLayout(context).apply {
+                    background = badgeGlass
+                    addView(ImageView(context).apply { setImageDrawable(iconDr) }, LayoutParams(dp(20f), dp(20f), Gravity.CENTER))
+                }
+                val cell = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = cardGlass
+                    setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+                    applyIosShadow(this, IosControlSpec.SHADOW_IDLE_ELEV_DP)
+                    addView(badge, LinearLayout.LayoutParams(dp(42f), dp(42f)))
+                    val txt = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(10f), 0, 0, 0)
+                        addView(titleTv)
+                        addView(subTv)
+                    }
+                    addView(txt, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                    BentoMotion.attachIosPress(this, 1.04f, hapticsEnabled, onDownHaptic = null) { p ->
+                        cardGlass.setPressedHighlight(p)
+                    }
+                    setOnClickListener {
+                        if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                        bridge.toggleTileDirect(item.first)
+                        post { refreshConnectivity() }
+                        postDelayed({ refreshConnectivity() }, 200L)
+                        postDelayed({ refreshConnectivity() }, 520L)
+                    }
+                    setOnLongClickListener {
+                        if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
+                        bridge.openTileDialog(item.first)
+                        true
+                    }
+                }
+                connRefs.add(ConnCardRef(item.first, item.second, cardGlass, badgeGlass, iconDr, titleTv, subTv))
+                row.addView(cell, LinearLayout.LayoutParams(0, dp(68f), 1f).apply {
+                    if (c == 0) marginEnd = dp(6f) else marginStart = dp(6f)
+                })
             }
             root.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(12f)
+                if (idx > 0) topMargin = dp(12f)
             })
             idx += 2
         }
 
-        val settingsBtn = makePillRow("Wi-Fi & Network Settings", "", Color.argb(42, 255, 255, 255)) {
-            onOpenSettings("wifi")
-        }
-        root.addView(settingsBtn, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(44f)).apply {
-            topMargin = dp(18f)
-        })
         return ScrollView(context).apply {
             isFillViewport = true
+            isVerticalScrollBarEnabled = false
             addView(root)
         }
     }
 
-    private fun makeSectionHeader(text: String): TextView = TextView(context).apply {
-        this.text = text
-        setTextColor(Color.WHITE)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-        typeface = android.graphics.Typeface.DEFAULT_BOLD
-    }
-
-    private fun makePillRow(title: String, subtitle: String, fillColor: Int, onClick: () -> Unit): LinearLayout =
-        LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = IosLiquidGlassDrawable(fillColor, dp(36f).toFloat())
-            setPadding(dp(16f), dp(8f), dp(16f), dp(8f))
-            setOnClickListener { onClick() }
-            addView(TextView(context).apply {
-                text = title
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            if (subtitle.isNotEmpty()) {
-                addView(TextView(context).apply {
-                    text = subtitle
-                    setTextColor(Color.argb(175, 255, 255, 255))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                })
-            }
-        }
-
-    private fun makeCircleAction(glyph: String, sizeDp: Float, onClick: () -> Unit): TextView =
-        TextView(context).apply {
-            text = glyph
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            gravity = Gravity.CENTER
-            background = IosLiquidGlassDrawable(Color.argb(46, 255, 255, 255), dp(sizeDp * 0.5f).toFloat())
-            setOnClickListener { onClick() }
-        }
-
-    private fun View.topMarginOrPad(px: Int) {
-        setPadding(paddingLeft, px, paddingRight, paddingBottom)
-    }
-
     private fun formatTime(ms: Long): String {
         val totalSec = (ms / 1000L).coerceAtLeast(0L)
-        val min = totalSec / 60L
-        val sec = totalSec % 60L
-        return String.format(Locale.US, "%d:%02d", min, sec)
-    }
-
-    private fun invokeBridge(target: Any, vararg names: String) {
-        for (name in names) {
-            val m = runCatching { target.javaClass.getMethod(name) }.getOrNull() ?: continue
-            if (runCatching { m.invoke(target); true }.getOrDefault(false)) return
-        }
-    }
-
-    private fun invokeBridgeTile(target: Any, spec: String) {
-        for (name in listOf("toggleTile", "clickTile", "refreshTile")) {
-            val m = runCatching { target.javaClass.getMethod(name, String::class.java) }.getOrNull() ?: continue
-            if (runCatching { m.invoke(target, spec); true }.getOrDefault(false)) return
-        }
+        return String.format(Locale.US, "%d:%02d", totalSec / 60L, totalSec % 60L)
     }
 }
