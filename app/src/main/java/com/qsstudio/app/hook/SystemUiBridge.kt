@@ -294,6 +294,24 @@ class SystemUiBridge(
         } else {
             preferredTorchLevel()
         }
+        if (config.isIosStyle) {
+            lastDialogDebug = "flash->iosOverlay(maxLvl=$liveMax,init=$initLvl)"
+            com.qsstudio.app.ui.IosTorchOverlay.show(
+                context = context,
+                maxLevel = liveMax,
+                initialLevel = initLvl,
+                isCurrentlyOn = { isTorchCurrentlyOn() },
+                onSetLevel = { lvl ->
+                    setTorchLevel(lvl)
+                },
+                onSavePreferredPercent = { pct ->
+                    sessionTorchPercent = pct.coerceIn(10, 100)
+                    config = config.copy(torchIntensityPercent = pct)
+                },
+                hapticsEnabled = hapticsEnabled
+            )
+            return
+        }
         lastDialogDebug = "flash->customDialog(maxLvl=$liveMax,init=$initLvl)"
         com.qsstudio.app.ui.SystemUiDialogs.showTorchIntensityDialog(
             context = context,
@@ -767,7 +785,7 @@ class SystemUiBridge(
             }
 
             "flashlight", "torch" -> {
-                if (config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
+                if (config.isIosStyle || config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
                     showCustomTorchDialog()
                 }
             }
