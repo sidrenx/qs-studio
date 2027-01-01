@@ -13,6 +13,8 @@ import android.graphics.drawable.RippleDrawable
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -309,7 +311,11 @@ class M3Slider(
     private val density = context.resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private var downX = 0f
+    private var downY = 0f
     private var dragging = false
+    private var rejectedForScroll = false
     private var lastReported = Int.MIN_VALUE
 
     var value: Int = minValue
@@ -356,31 +362,59 @@ class M3Slider(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!isEnabled) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                parent?.requestDisallowInterceptTouchEvent(true)
-                dragging = true
+                downX = event.x
+                downY = event.y
+                dragging = false
+                rejectedForScroll = false
                 lastReported = value
-                updateFromX(event.x, commit = false)
-                runCatching { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
-                invalidate()
+                // Do NOT disallow parent scroll or jump value on initial touch-down
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (dragging) updateFromX(event.x, commit = false)
+                if (rejectedForScroll) return false
+                val dx = abs(event.x - downX)
+                val dy = abs(event.y - downY)
+                if (!dragging) {
+                    if (dy > touchSlop && dy > dx * 1.15f) {
+                        // Vertical gesture -> yield to ScrollView immediately
+                        rejectedForScroll = true
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                        return false
+                    }
+                    if (dx > touchSlop && dx >= dy * 1.15f) {
+                        // Deliberate horizontal drag -> claim touch & scrub
+                        dragging = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        runCatching { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                    } else {
+                        return true
+                    }
+                }
+                updateFromX(event.x, commit = false)
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                val dx = abs(event.x - downX)
+                val dy = abs(event.y - downY)
                 if (dragging) {
                     updateFromX(event.x, commit = true)
-                    dragging = false
-                    invalidate()
+                } else if (!rejectedForScroll && dx <= touchSlop && dy <= touchSlop) {
+                    // Clean intentional tap on the slider track
+                    updateFromX(event.x, commit = true)
+                    runCatching { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
                 }
+                dragging = false
+                rejectedForScroll = false
                 parent?.requestDisallowInterceptTouchEvent(false)
+                invalidate()
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 dragging = false
+                rejectedForScroll = false
                 parent?.requestDisallowInterceptTouchEvent(false)
                 invalidate()
                 return true
