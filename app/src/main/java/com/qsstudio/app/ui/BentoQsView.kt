@@ -74,6 +74,7 @@ class BentoQsView(
         visibility = View.GONE
     }
     private val connectivityViews = mutableListOf<IosConnectivityView>()
+    private var oneUiPanelView: OneUiPanelView? = null
     private var iosOverlay: FrameLayout? = null
     private var iosRevealPlayed = false
     private var lastPanelOpenMs = 0L
@@ -85,6 +86,10 @@ class BentoQsView(
     var onEditModeChanged: ((Boolean) -> Unit)? = null
 
     fun resetToMainPage() {
+        if (config.isOneUiStyle) {
+            oneUiPanelView?.resetToMainPage()
+            return
+        }
         if (isEditing) return
         if (pager.childCount > 0 && pager.currentPage != 0) {
             pager.setCurrentPage(0, smooth = false)
@@ -227,6 +232,10 @@ class BentoQsView(
         if (editTargetQqs) editQqsItems else editFullItems
 
     fun enterEditMode(editShort: Boolean = false) {
+        if (config.isOneUiStyle) {
+            oneUiPanelView?.enterEditMode()
+            return
+        }
         if (bridge.isDeviceLocked()) {
             bridge.runAfterUnlock("edit Quick Settings") {
                 enterEditMode(editShort)
@@ -268,6 +277,10 @@ class BentoQsView(
     }
 
     fun exitEditMode(save: Boolean, openStyleAfter: Boolean = false) {
+        if (config.isOneUiStyle && oneUiPanelView != null) {
+            oneUiPanelView?.exitEditMode(save)
+            return
+        }
         if (!isEditing) return
         cancelPendingDrag()
         resizeAxis = 0
@@ -1167,11 +1180,13 @@ class BentoQsView(
     }
 
     fun contentItemCount(): Int =
+        if (config.isOneUiStyle && oneUiPanelView != null) 12 else
         tileHolders.size + mediaCards.size + compactMedias.size +
             volumeSliders.size + brightnessSliders.size + ringerSliders.size +
             autoBrightControls.size + volMuteControls.size
 
     fun isLayoutEmpty(): Boolean =
+        if (config.isOneUiStyle) (oneUiPanelView == null) else
         (pager.childCount == 0 && rootColumn.childCount == 0) || contentItemCount() == 0
 
     fun ensureLayoutBuilt() {
@@ -1451,6 +1466,35 @@ class BentoQsView(
     }
 
     private fun rebuildLayout(totalWidthPx: Int) {
+        if (config.isOneUiStyle) {
+            applyPanelBackground()
+            outerColumn.visibility = View.GONE
+            iosDots.visibility = View.GONE
+            val existing = oneUiPanelView
+            val panel = if (existing != null && existing.parent === this) {
+                existing.also { it.updateConfig(config, force = true) }
+            } else {
+                existing?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                OneUiPanelView(context, bridge, config, onSaveConfig).also { p ->
+                    p.onEditModeChanged = { ed ->
+                        isEditing = ed
+                        onEditModeChanged?.invoke(ed)
+                    }
+                    addView(p, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                    oneUiPanelView = p
+                }
+            }
+            panel.visibility = View.VISIBLE
+            panel.rebuild(totalWidthPx)
+            return
+        } else {
+            oneUiPanelView?.let { p ->
+                p.visibility = View.GONE
+                removeView(p)
+            }
+            oneUiPanelView = null
+            outerColumn.visibility = View.VISIBLE
+        }
         headerSlot.removeAllViews()
         rootColumn.removeAllViews()
         pager.removeAllViews()
@@ -3205,6 +3249,10 @@ class BentoQsView(
 
     fun refreshAllStates() {
         ensureLayoutBuilt()
+        if (config.isOneUiStyle) {
+            oneUiPanelView?.refreshAllStates()
+            return
+        }
         updateTopClearance()
         val isLand = isLandscapeView()
         dateTextView?.text = if (config.showHeaderDate || isLand) formatToday() else ""
@@ -3387,6 +3435,10 @@ class BentoQsView(
     fun refreshTilePublic(spec: String) = refreshTile(spec)
 
     private fun refreshTile(spec: String) {
+        if (config.isOneUiStyle) {
+            oneUiPanelView?.refreshTile(spec)
+            return
+        }
         connectivityViews.forEach { it.refresh() }
         if (spec.equals("auto_brightness", ignoreCase = true) || spec.equals("volume_mute", ignoreCase = true)) {
             refreshControls()
@@ -3567,6 +3619,10 @@ class BentoQsView(
     }
 
     fun refreshSliders() {
+        if (config.isOneUiStyle) {
+            oneUiPanelView?.refreshSliders()
+            return
+        }
         val vp = bridge.getVolumeProgress()
         val bp = bridge.getBrightnessProgress()
         volumeSliders.forEach { it.progress = vp }
@@ -3579,6 +3635,10 @@ class BentoQsView(
     }
 
     fun applyMediaState(m: com.qsstudio.app.hook.MediaUiState) {
+        if (config.isOneUiStyle) {
+            oneUiPanelView?.applyMediaState(m)
+            return
+        }
         mediaCards.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art, m.positionMs, m.durationMs, m.packageName) }
         compactMedias.forEach { it.updateMedia(m.title, m.artist, m.playing, m.art) }
     }

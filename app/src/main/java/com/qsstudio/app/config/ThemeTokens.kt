@@ -104,27 +104,27 @@ object ThemePresets {
     )
 
     val OneUi85 = ThemeTokens(
-        cornerSmoothing = 0.6f,         // C2 Continuous Squircle
-        rimTopAlpha = 56,               // Crisp 1px anti-bleed stroke (#FFFFFF @ 22%)
-        rimMidAlpha = 46,
-        rimBottomAlpha = 56,
-        rimStrokeDp = 0.65f,            // ~1-1.5px crisp anti-bleed outline on 400dpi
+        cornerSmoothing = 0.6f,         // Smooth continuous card corners (24–28dp)
+        rimTopAlpha = 41,               // Top-left #FFFFFF @ 16%
+        rimMidAlpha = 26,               // Center #FFFFFF @ 10%
+        rimBottomAlpha = 10,            // Bottom-right #FFFFFF @ 4%
+        rimStrokeDp = 1.0f,             // 1.0 dp inner specular border
         pressScaleDirection = -1,
-        pressScale = 0.94f,
-        pressStiffness = 360f,          // Spring-mass-damper (zeta = 0.65)
-        pressDamping = 0.65f,
-        releaseStiffness = 320f,
-        releaseDamping = 0.65f,
+        pressScale = 0.94f,             // Scale to 0.94 over 110ms
+        pressStiffness = 340f,
+        pressDamping = 0.76f,
+        releaseStiffness = 340f,
+        releaseDamping = 0.76f,
         morphScale = 1.04f,
-        activeColorStrategy = 3,        // One UI Blue (#0381FE) or Monet Expand Palette
-        backdropBlurRadiusDp = 32,      // Real-time Gaussian blur mask
-        dimAlphaClear = 78,             // Subtle translucent dark/light blur scrim
-        dimAlphaTinted = 118,
-        saturationBoost = 1.15f,
+        activeColorStrategy = 3,        // Samsung Blue #1A73E8 + semantic Amber/Green
+        backdropBlurRadiusDp = 76,      // 70–85 dp Gaussian blur
+        dimAlphaClear = 84,             // Frosted backdrop scrim
+        dimAlphaTinted = 122,
+        saturationBoost = 1.4f,
         revealStartScale = 0.94f,
-        staggerMsPerCell = 5,
+        staggerMsPerCell = 6,
         pageSnapStiffness = 340f,
-        pageSnapDamping = 0.72f
+        pageSnapDamping = 0.76f
     )
 
     fun of(style: Int): ThemeTokens = when (style) {
@@ -251,45 +251,66 @@ object RealmeSemanticColors {
  * - Disabled / Unavailable: 0% transparent fill + 1px semi-transparent outline + low-contrast gray
  */
 object OneUiSemanticColors {
-    val ONE_UI_BLUE = Color.parseColor("#0381FE")
+    val ONE_UI_BLUE = Color.parseColor("#1A73E8")
+    val AMBER_AIRPLANE = Color.parseColor("#FF8C00")
+    val GREEN_POWER = Color.parseColor("#34C759")
+    val WARM_EYE_COMFORT = Color.parseColor("#FF9500")
+    val REMOVE_RED = Color.parseColor("#FF3B30")
+    val ADD_GREEN = Color.parseColor("#34C759")
     val DISABLED_FG_DARK = Color.parseColor("#8A909A")
     val DISABLED_FG_LIGHT = Color.parseColor("#757C85")
 
-    fun inactiveTileFill(isDark: Boolean): Int =
-        if (isDark) Color.argb(153, 42, 42, 42)     // #2A2A2A @ 60%
-        else Color.argb(209, 244, 246, 249)          // #F4F6F9 @ 82%
+    fun cardFill(isDark: Boolean): Int =
+        if (isDark) Color.argb(46, 31, 33, 40)        // #1F2128 frosted dark card over blur
+        else Color.argb(156, 255, 255, 255)           // #FFFFFF @ ~61% frosted light card
 
-    fun mediaSurface(isDark: Boolean): Int =
-        if (isDark) Color.argb(166, 36, 38, 42)
-        else Color.argb(218, 244, 246, 249)
+    fun cardGlassTint(isDark: Boolean): Int =
+        if (isDark) Color.argb(31, 255, 255, 255)     // #FFFFFF @ 12%
+        else Color.argb(140, 255, 255, 255)           // #FFFFFF @ 55%
+
+    fun inactiveTileFill(isDark: Boolean): Int =
+        if (isDark) Color.argb(31, 255, 255, 255)     // #FFFFFF @ 12%
+        else Color.argb(34, 24, 28, 36)
+
+    fun activeCircleColor(spec: String, accent: Int): Int {
+        val s = spec.lowercase()
+        return when {
+            s == "airplane" || s == "aeroplane" -> AMBER_AIRPLANE
+            s == "battery" || s.contains("power") -> GREEN_POWER
+            s == "night" || s.contains("eye") -> WARM_EYE_COMFORT
+            else -> accent
+        }
+    }
+
+    fun mediaSurface(isDark: Boolean): Int = cardGlassTint(isDark)
 
     fun sliderTrack(isDark: Boolean): Int =
-        if (isDark) Color.argb(153, 42, 42, 42)     // #2A2A2A @ 60%
-        else Color.argb(198, 226, 232, 240)
+        if (isDark) Color.argb(36, 255, 255, 255)     // #FFFFFF @ 14%
+        else Color.argb(46, 24, 28, 36)
 
     fun sliderFill(isDark: Boolean, accent: Int): Int =
-        if (isDark) Color.argb(238, 242, 245, 250)  // Crisp One UI 8.5 bright frosted bar
+        if (isDark) Color.argb(242, 255, 255, 255)    // #FFFFFF @ 95%
         else accent
 
     fun inactiveBadge(isDark: Boolean): Int =
-        if (isDark) Color.argb(46, 255, 255, 255)
+        if (isDark) Color.argb(36, 255, 255, 255)
         else Color.argb(26, 24, 28, 32)
 
     fun antiBleedStroke(isDark: Boolean): Int =
-        if (isDark) Color.argb(56, 255, 255, 255)   // Crisp 1px semi-transparent edge
-        else Color.argb(38, 18, 24, 32)
+        if (isDark) Color.argb(38, 255, 255, 255)
+        else Color.argb(36, 18, 24, 32)
 
     fun primaryText(isDark: Boolean): Int =
         if (isDark) Color.WHITE else Color.parseColor("#181C20")
 
     fun secondaryText(isDark: Boolean): Int =
-        if (isDark) Color.argb(176, 235, 240, 246)
+        if (isDark) Color.argb(178, 255, 255, 255)    // 70% white
         else Color.argb(166, 24, 28, 32)
 
     fun panelScrimColor(isDark: Boolean): Int =
-        if (isDark) Color.parseColor("#0B0E13") else Color.parseColor("#E9EEF4")
+        if (isDark) Color.parseColor("#0D1017") else Color.parseColor("#E9EEF4")
 
     fun panelScrimAlpha(isDark: Boolean): Int =
-        if (isDark) 78 else 64
+        if (isDark) 88 else 64
 }
 

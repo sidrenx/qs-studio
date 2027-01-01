@@ -64,6 +64,7 @@ class BentoQqsBarView(
     private val holders = mutableListOf<Holder>()
     private val mediaCards = mutableListOf<MediaCardView>()
     private val connectivityViews = mutableListOf<IosConnectivityView>()
+    private var oneUiCompact: OneUiCompactView? = null
     private val compactMedias = mutableListOf<CompactMediaView>()
     private val volumeSliders = mutableListOf<VerticalSliderView>()
     private val brightnessSliders = mutableListOf<VerticalSliderView>()
@@ -104,6 +105,7 @@ class BentoQqsBarView(
 
     fun hitsInteractiveChild(rawX: Float, rawY: Float): Boolean {
         if (!isAttachedToWindow || visibility != View.VISIBLE) return false
+        if (config.isOneUiStyle) return oneUiCompact?.hitsInteractivePoint(rawX, rawY) == true
         if (volumeSliders.any { isRawPointIn(it, rawX, rawY) }) return true
         if (brightnessSliders.any { isRawPointIn(it, rawX, rawY) }) return true
         if (ringerSliders.any { isRawPointIn(it, rawX, rawY) }) return true
@@ -251,6 +253,27 @@ class BentoQqsBarView(
 
     private fun rebuild(totalW: Int) {
         removeAllViews()
+        oneUiCompact = null
+        if (config.isOneUiStyle) {
+            val isLand = isLandscapeView()
+            val isSplitLand = isLand && config.landscapeSplitShade
+            val (insetL, insetR) = horizontalInsets()
+            val s = (totalW / density / 390f).coerceIn(0.80f, 1.32f)
+            val padH = if (isLand) dp(14) else (24f * density * s).roundToInt()
+            val padL = padH + insetL
+            val padR = if (isSplitLand) dp(10) else padH + insetR
+            val padTop = resolveQqsTopPaddingPx(isLand)
+            setPadding(padL, padTop, padR, dp(8))
+            val usableW = (totalW - padL - padR).coerceAtLeast(dp(220))
+            val compact = OneUiCompactView(context, bridge, config)
+            compact.rebuild(usableW)
+            oneUiCompact = compact
+            addView(compact, LayoutParams(usableW, LayoutParams.WRAP_CONTENT))
+            lastPackedHeightPx = compact.estimatedContentHeightPx(totalW)
+            cachedGridHeightPx = lastPackedHeightPx
+            cachedGridConfigKey = gridHeightCacheKey(4, isLand)
+            return
+        }
         holders.forEach { it.stateAnim?.cancel(); it.stateAnim = null }
         holders.clear()
         mediaCards.clear()
@@ -670,6 +693,13 @@ class BentoQqsBarView(
 
     fun getDesiredBottomPx(): Int {
         val isLand = isLandscapeView()
+        if (config.isOneUiStyle) {
+            val padTop = resolveQqsTopPaddingPx(isLand)
+            val w = if (width > 0) width else resources.displayMetrics.widthPixels
+            val h = oneUiCompact?.estimatedContentHeightPx(w)
+                ?: ((212f * density * (w / density / 390f).coerceIn(0.80f, 1.32f)).roundToInt())
+            return padTop + h + dp(config.qqsBottomGap)
+        }
         val padTop = resolveQqsTopPaddingPx(isLand)
         val cols = config.effectiveColumns(isLand).coerceIn(4, 5)
         val key = gridHeightCacheKey(cols, isLand)
@@ -718,6 +748,10 @@ class BentoQqsBarView(
     }
 
     fun refreshTilePublic(spec: String) {
+        if (config.isOneUiStyle) {
+            oneUiCompact?.refreshTile(spec)
+            return
+        }
         connectivityViews.forEach { it.refresh() }
         if (spec.equals("auto_brightness", ignoreCase = true) || spec.equals("volume_mute", ignoreCase = true)) {
             refreshAll()
@@ -906,6 +940,10 @@ class BentoQqsBarView(
         }
         if (paddingTop != targetTop || paddingLeft != padL || paddingRight != padR) {
             setPadding(padL, targetTop, padR, paddingBottom)
+        }
+        if (config.isOneUiStyle) {
+            oneUiCompact?.refreshAll()
+            return
         }
         val pal = currentPalette()
         val accent = pal.accent
