@@ -200,7 +200,9 @@ object QsBentoHook {
                         enqueueTileRefresh("modes")
                     }
 
-                    android.media.AudioManager.RINGER_MODE_CHANGED_ACTION -> {
+                    android.media.AudioManager.RINGER_MODE_CHANGED_ACTION,
+                    "android.media.INTERNAL_RINGER_MODE_CHANGED_ACTION" -> {
+                        enqueueTileRefresh("sound")
                         mainHandler.post {
                             bentoViewRef?.get()?.refreshAllStates()
                             qqsBarRef?.get()?.refreshAll()
@@ -1350,6 +1352,7 @@ object QsBentoHook {
                 addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
                 addAction(android.app.NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
                 addAction(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION)
+                addAction("android.media.INTERNAL_RINGER_MODE_CHANGED_ACTION")
                 addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
                 addAction(android.location.LocationManager.MODE_CHANGED_ACTION)
             }

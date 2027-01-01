@@ -736,6 +736,15 @@ class SystemUiBridge(
                     .getOrDefault(nativeSnap?.active == true)
                 TileUiState(spec, nativeSnap?.label ?: "Extra dim", if (on) "On" else "Off", active = on, available = true)
             }
+            s == "sound" || s == "ringer" -> {
+                val rm = getRingerModeIndex()
+                val lbl = when (rm) {
+                    0 -> "Mute"
+                    1 -> "Vibrate"
+                    else -> "Sound"
+                }
+                TileUiState(spec, lbl, if (rm == 0) "Muted" else lbl, active = rm != 0, available = true)
+            }
             s == "quickshare" -> {
                 TileUiState(
                     spec,
@@ -920,6 +929,10 @@ class SystemUiBridge(
             }
             "auto_brightness" -> {
                 toggleAutoBrightness()
+            }
+            "sound", "ringer" -> {
+                val next = (getRingerModeIndex() + 1) % 3
+                setRingerModeIndex(next)
             }
             "quickshare" -> {
                 openQuickShare()
@@ -1599,13 +1612,15 @@ class SystemUiBridge(
 
     fun getRingerModeIndex(): Int {
         val am = audioManager ?: return 2
-        return runCatching {
-            when (am.ringerMode) {
-                AudioManager.RINGER_MODE_SILENT -> 0
-                AudioManager.RINGER_MODE_VIBRATE -> 1
-                else -> 2
-            }
-        }.getOrDefault(2)
+        val mode = runCatching {
+            val m = am.javaClass.getMethod("getRingerModeInternal")
+            m.invoke(am) as? Int
+        }.getOrNull() ?: runCatching { am.ringerMode }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)
+        return when (mode) {
+            AudioManager.RINGER_MODE_SILENT -> 0
+            AudioManager.RINGER_MODE_VIBRATE -> 1
+            else -> 2
+        }
     }
 
     fun isZenMuted(): Boolean {
@@ -1624,13 +1639,25 @@ class SystemUiBridge(
             1 -> AudioManager.RINGER_MODE_VIBRATE
             else -> AudioManager.RINGER_MODE_NORMAL
         }
-        val ok = runCatching {
-            am.ringerMode = target
+        // Use hidden SystemUI API setRingerModeInternal() so RINGER_MODE_SILENT
+        // mutes the phone cleanly WITHOUT activating Do Not Disturb / Modes!
+        val internalOk = runCatching {
+            val m = am.javaClass.getMethod("setRingerModeInternal", Int::class.javaPrimitiveType)
+            m.invoke(am, target)
             true
         }.getOrDefault(false)
-        if (!ok && target == AudioManager.RINGER_MODE_SILENT) {
-            runCatching { am.ringerMode = AudioManager.RINGER_MODE_VIBRATE }
+        if (!internalOk) {
+            val pubOk = runCatching {
+                am.ringerMode = target
+                true
+            }.getOrDefault(false)
+            if (!pubOk && target == AudioManager.RINGER_MODE_SILENT) {
+                runCatching { am.ringerMode = AudioManager.RINGER_MODE_VIBRATE }
+            }
         }
+        invalidateTileCache("sound")
+        invalidateTileCache("ringer")
+        onTileStateChanged?.invoke("sound")
     }
 
     fun openForegroundServicesDialog() {
