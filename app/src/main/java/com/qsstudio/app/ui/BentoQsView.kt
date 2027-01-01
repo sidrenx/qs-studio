@@ -82,6 +82,18 @@ class BentoQsView(
     // ---- In-shade Bento Edit Mode + Long-Press Drag State ----
     var isEditing: Boolean = false
         private set
+    var onEditModeChanged: ((Boolean) -> Unit)? = null
+
+    fun resetToMainPage() {
+        if (isEditing) return
+        if (pager.childCount > 0 && pager.currentPage != 0) {
+            pager.setCurrentPage(0, smooth = false)
+            updatePageDots(0)
+        }
+        if (scrollView.scrollY != 0) {
+            scrollView.scrollTo(0, 0)
+        }
+    }
     private var editTargetQqs = false
     private val editFullItems = mutableListOf<BentoItem>()
     private val editQqsItems = mutableListOf<BentoItem>()
@@ -231,6 +243,7 @@ class BentoQsView(
             editQqsItems.addAll(config.resolvedQqsLayout())
         }
         isEditing = true
+        onEditModeChanged?.invoke(true)
         editTargetQqs = editShort
         editSelectedIndex = -1
         resizeAxis = 0
@@ -273,6 +286,7 @@ class BentoQsView(
             onSaveConfig(nextCfg, openStyleAfter)
         }
         isEditing = false
+        onEditModeChanged?.invoke(false)
         editSelectedIndex = -1
         editInspectorBar.visibility = View.GONE
         editAddTray.visibility = View.GONE
@@ -551,8 +565,17 @@ class BentoQsView(
         }
     }
 
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (isEditing) {
+            parent?.requestDisallowInterceptTouchEvent(true)
+            return true
+        }
+        return super.onTouchEvent(event)
+    }
+
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
         if (!isEditing) return super.dispatchTouchEvent(ev)
+        parent?.requestDisallowInterceptTouchEvent(true)
 
         val rawX = ev.rawX
         val rawY = ev.rawY
@@ -749,12 +772,12 @@ class BentoQsView(
             when (ev.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
                     startY = ev.y
-                    if (canScrollVertically(1) || canScrollVertically(-1) || isChildControlDragging()) {
+                    if (isEditing || canScrollVertically(1) || canScrollVertically(-1) || isChildControlDragging()) {
                         parent?.requestDisallowInterceptTouchEvent(true)
                     }
                 }
                 android.view.MotionEvent.ACTION_MOVE -> {
-                    if (isChildControlDragging()) {
+                    if (isEditing || isChildControlDragging()) {
                         parent?.requestDisallowInterceptTouchEvent(true)
                     } else {
                         val dy = ev.y - startY
@@ -765,7 +788,7 @@ class BentoQsView(
                     }
                 }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    parent?.requestDisallowInterceptTouchEvent(false)
+                    if (!isEditing) parent?.requestDisallowInterceptTouchEvent(false)
                 }
             }
             return super.dispatchTouchEvent(ev)
@@ -2346,9 +2369,10 @@ class BentoQsView(
                 setOnClickListener {
                     if (isTouchGuarded()) return@setOnClickListener
                     if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
-                    bridge.clickTile(spec)
-                    postDelayed({ refreshTile(spec) }, 180)
-                    postDelayed({ refreshTile(spec) }, 520)
+                    bridge.toggleTileDirect(spec)
+                    post { refreshTile(spec) }
+                    postDelayed({ refreshTile(spec) }, 160)
+                    postDelayed({ refreshTile(spec) }, 480)
                 }
                 setOnLongClickListener {
                     if (isTouchGuarded()) return@setOnLongClickListener true
@@ -2707,9 +2731,10 @@ class BentoQsView(
                         if (isTouchGuarded()) return@setOnClickListener
                         BentoMotion.pulsePop(this)
                         if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
-                        bridge.clickTile(spec)
-                        postDelayed({ refreshTile(spec) }, 180)
-                        postDelayed({ refreshTile(spec) }, 520)
+                        bridge.toggleTileDirect(spec)
+                    post { refreshTile(spec) }
+                    postDelayed({ refreshTile(spec) }, 160)
+                    postDelayed({ refreshTile(spec) }, 480)
                     }
                     setOnLongClickListener {
                         if (isTouchGuarded()) return@setOnLongClickListener true
@@ -2752,9 +2777,10 @@ class BentoQsView(
                     if (isTouchGuarded()) return@setOnClickListener
                     BentoMotion.pulsePop(this)
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
-                    bridge.clickTile(spec)
-                    postDelayed({ refreshTile(spec) }, 180)
-                    postDelayed({ refreshTile(spec) }, 520)
+                    bridge.toggleTileDirect(spec)
+                    post { refreshTile(spec) }
+                    postDelayed({ refreshTile(spec) }, 160)
+                    postDelayed({ refreshTile(spec) }, 480)
                 }
                 setOnLongClickListener {
                     if (isTouchGuarded()) return@setOnLongClickListener true
@@ -3231,10 +3257,18 @@ class BentoQsView(
 
     private fun refreshTile(spec: String) {
         connectivityViews.forEach { it.refresh() }
-        val matching = tileHolders.filter { it.spec.equals(spec, ignoreCase = true) }
+        if (spec.equals("auto_brightness", ignoreCase = true) || spec.equals("volume_mute", ignoreCase = true)) {
+            refreshControls()
+        }
+        val targetKey = BentoItem.canonicalKey(spec)
+        val matching = tileHolders.filter {
+            it.spec.equals(spec, ignoreCase = true) || BentoItem.canonicalKey(it.spec) == targetKey
+        }
         if (matching.isEmpty()) return
-        val state = bridge.readTileState(matching.first().spec)
-        matching.forEach { applyTileState(it, state, animate = true) }
+        matching.forEach { holder ->
+            val state = bridge.readTileState(holder.spec)
+            applyTileState(holder, state, animate = true)
+        }
     }
 
     private fun applyTileState(holder: TileHolder, state: TileUiState, animate: Boolean = false) {

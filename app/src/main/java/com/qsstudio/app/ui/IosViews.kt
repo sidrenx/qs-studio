@@ -241,7 +241,7 @@ class IosConnectivityView(
     private data class Cell(val spec: String, val icon: BentoIcon, val small: Boolean, val rect: RectF)
     private val cells = listOf(
         Cell("airplane", BentoIcon.AIRPLANE, false, RectF()),
-        Cell("cast", BentoIcon.QUICK_SHARE, false, RectF()),
+        Cell("quickshare", BentoIcon.QUICK_SHARE, false, RectF()),
         Cell("wifi", BentoIcon.WIFI, false, RectF()),
         Cell("bt", BentoIcon.BLUETOOTH, true, RectF()),
         Cell("cell", BentoIcon.CELL, true, RectF()),

@@ -133,6 +133,10 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
 
     private val tmpLoc = IntArray(2)
     private var yieldToHorizChild = false
+    private var touchRinger: RingerSliderView? = null
+    private var touchRingerOnThumb = false
+    private var interceptVel: VelocityTracker? = null
+    private val fastRingerBypassVelPx = 620f * context.resources.displayMetrics.density
 
     private fun isPointInView(v: View, rawX: Float, rawY: Float): Boolean {
         if (v.visibility != View.VISIBLE || v.width <= 0 || v.height <= 0) return false
@@ -142,11 +146,22 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
         return rawX >= x && rawX <= x + v.width && rawY >= y && rawY <= y + v.height
     }
 
+    private fun findRingerAt(v: View, rawX: Float, rawY: Float): RingerSliderView? {
+        if (!isPointInView(v, rawX, rawY)) return null
+        if (v is RingerSliderView) return v
+        if (v is ViewGroup) {
+            for (i in v.childCount - 1 downTo 0) {
+                findRingerAt(v.getChildAt(i), rawX, rawY)?.let { return it }
+            }
+        }
+        return null
+    }
+
     private fun hasHorizontalControlAt(v: View, rawX: Float, rawY: Float): Boolean {
         if (!isPointInView(v, rawX, rawY)) return false
-        if (v is RingerSliderView) return true
         if (v is MediaCardView && v.isSeekBarAt(rawX, rawY)) return true
-        if (v is VerticalSliderView) return true
+        // Only yield horizontal swipes to horizontal sliders; vertical 1x2 sliders must allow page flips!
+        if (v is VerticalSliderView && v.isHorizontalSlider) return true
         if (v is ViewGroup) {
             for (i in v.childCount - 1 downTo 0) {
                 if (hasHorizontalControlAt(v.getChildAt(i), rawX, rawY)) return true
@@ -157,6 +172,8 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         if (childCount <= 1) return false
+        if (interceptVel == null) interceptVel = VelocityTracker.obtain()
+        interceptVel?.addMovement(ev)
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
@@ -165,8 +182,10 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
                 isDragging = false
                 rejectedVertical = false
                 val curChild = getChildAt(currentPage.coerceIn(0, childCount - 1))
+                touchRinger = curChild?.let { findRingerAt(it, ev.rawX, ev.rawY) }
+                touchRingerOnThumb = touchRinger?.isRawPointOnThumb(ev.rawX, ev.rawY) == true
                 yieldToHorizChild = curChild != null && hasHorizontalControlAt(curChild, ev.rawX, ev.rawY)
-                if (!scroller.isFinished && !yieldToHorizChild) {
+                if (!scroller.isFinished && !yieldToHorizChild && touchRinger == null) {
                     scroller.abortAnimation()
                     isDragging = true
                     lastDragEndMs = SystemClock.uptimeMillis()
@@ -181,7 +200,17 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
                 val dy = ev.y - downY
                 val absDx = abs(dx)
                 val absDy = abs(dy)
-                if (absDx > touchSlop && absDx > absDy * 1.2f) {
+                if (absDx > touchSlop && absDx > absDy * 1.15f) {
+                    if (touchRinger != null && touchRingerOnThumb) {
+                        interceptVel?.computeCurrentVelocity(1000)
+                        val vx = abs(interceptVel?.xVelocity ?: 0f)
+                        // Slow deliberate drag on the active thumb -> let RingerSliderView slide smoothly!
+                        if (vx <= fastRingerBypassVelPx) {
+                            yieldToHorizChild = true
+                            return false
+                        }
+                    }
+                    // Fast page flick OR horizontal swipe started outside active thumb -> flip QS page!
                     isDragging = true
                     lastX = ev.x
                     lastDragEndMs = SystemClock.uptimeMillis()
@@ -196,6 +225,10 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
                 isDragging = false
                 rejectedVertical = false
                 yieldToHorizChild = false
+                touchRinger = null
+                touchRingerOnThumb = false
+                interceptVel?.recycle()
+                interceptVel = null
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
         }
@@ -277,6 +310,8 @@ class QsHorizontalPager(context: Context) : ViewGroup(context) {
         scroller.abortAnimation()
         velocityTracker?.recycle()
         velocityTracker = null
+        interceptVel?.recycle()
+        interceptVel = null
         super.onDetachedFromWindow()
     }
 }

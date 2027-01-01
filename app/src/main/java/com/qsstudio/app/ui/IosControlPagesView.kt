@@ -312,7 +312,7 @@ class IosControlPagesView(
 
         val specs = listOf(
             Triple("Airplane Mode", "wifi", IosControlSpec.COLOR_ORANGE),
-            Triple("AirDrop", "bt", IosControlSpec.COLOR_BLUE),
+            Triple("Quick Share", "quickshare", IosControlSpec.COLOR_BLUE),
             Triple("Wi-Fi", "wifi", IosControlSpec.COLOR_BLUE),
             Triple("Cellular Data", "cell", IosControlSpec.COLOR_GREEN),
             Triple("Bluetooth", "bt", IosControlSpec.COLOR_BLUE),

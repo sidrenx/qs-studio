@@ -265,7 +265,9 @@ object IosExpandedOverlay {
     ) {
         val dm = context.resources.displayMetrics
         val d = dm.density
-        val scale = IosControlSpec.scaleForWidth(dm.widthPixels / d)
+        val isLandscape = dm.widthPixels > dm.heightPixels
+        val shortDp = minOf(dm.widthPixels, dm.heightPixels) / d
+        val scale = IosControlSpec.scaleForWidth(shortDp)
         fun dp(v: Float): Int = (v * d * scale).roundToInt()
         fun dpF(v: Float): Float = v * d * scale
 
@@ -275,7 +277,7 @@ object IosExpandedOverlay {
         data class ConnRowDef(val spec: String, val fallbackTitle: String, val icon: BentoIcon)
         val rowDefs = listOf(
             ConnRowDef("airplane", "Airplane Mode", BentoIcon.AIRPLANE),
-            ConnRowDef("cast", "AirDrop / Quick Share", BentoIcon.QUICK_SHARE),
+            ConnRowDef("quickshare", "Quick Share", BentoIcon.QUICK_SHARE),
             ConnRowDef("wifi", "Wi-Fi", BentoIcon.WIFI),
             ConnRowDef("bt", "Bluetooth", BentoIcon.BLUETOOTH),
             ConnRowDef("cell", "Cellular Data", BentoIcon.CELL),
@@ -283,30 +285,39 @@ object IosExpandedOverlay {
         )
 
         showMorphDialog(context, anchorRect) { dismissWithAnim ->
-            val cardW = dp(IosControlSpec.EXPANDED_CARD_W_DP).coerceAtMost((dm.widthPixels * 0.90f).roundToInt())
+            val maxCardW = if (isLandscape) {
+                (dm.widthPixels * 0.84f).roundToInt().coerceAtMost((620f * d).roundToInt())
+            } else {
+                dp(IosControlSpec.EXPANDED_CARD_W_DP).coerceAtMost((dm.widthPixels * 0.90f).roundToInt())
+            }
+            val innerW = maxCardW - dp(if (isLandscape) 28f else 32f)
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 background = IosGlassDrawable(
                     fillColor = Color.argb(66, 36, 38, 44),
-                    radiusPx = dpF(IosControlSpec.RADIUS_EXPANDED_CARD_DP),
+                    radiusPx = dpF(if (isLandscape) 30f else IosControlSpec.RADIUS_EXPANDED_CARD_DP),
                     smoothing = IosControlSpec.SQUIRCLE_SMOOTHING,
                     tokens = tokens,
                     density = d
                 )
-                setPadding(dp(16f), dp(16f), dp(16f), dp(14f))
+                setPadding(
+                    dp(if (isLandscape) 14f else 16f),
+                    dp(if (isLandscape) 12f else 16f),
+                    dp(if (isLandscape) 14f else 16f),
+                    dp(if (isLandscape) 12f else 14f)
+                )
                 isClickable = true
                 applyIosShadow(this, IosControlSpec.SHADOW_EXPANDED_ELEV_DP, 102)
             }
 
-            // Header title
             card.addView(TextView(context).apply {
                 text = "Connectivity"
                 setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f * scale.coerceAtMost(1.12f))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isLandscape) 14.5f else 15f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding(0, 0, 0, dp(10f))
-            }, LinearLayout.LayoutParams(cardW - dp(32f), LinearLayout.LayoutParams.WRAP_CONTENT))
+                setPadding(0, 0, 0, dp(if (isLandscape) 8f else 10f))
+            }, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT))
 
             data class RowHolder(
                 val def: ConnRowDef,
@@ -332,23 +343,11 @@ object IosExpandedOverlay {
                 }
             }
 
-            rowDefs.forEachIndexed { idx, def ->
-                if (idx > 0) {
-                    val divider = View(context).apply {
-                        setBackgroundColor(IosSemanticColors.hairlineDivider())
-                    }
-                    card.addView(divider, LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        (0.5f * d).roundToInt().coerceAtLeast(1)
-                    ).apply {
-                        marginStart = dp(56f)
-                    })
-                }
-
-                val badgeSz = dp(IosControlSpec.EXPANDED_BADGE_DP)
+            fun makeRowView(def: ConnRowDef): LinearLayout {
+                val badgeSz = dp(if (isLandscape) 40f else IosControlSpec.EXPANDED_BADGE_DP)
                 val badgeBg = IosGlassDrawable(Color.argb(46, 255, 255, 255), badgeSz * 0.5f, 0f, tokens, d)
                 val iconDr = BentoIconDrawable.forContext(context, def.icon, Color.WHITE)
-                val iconSz = dp(21f)
+                val iconSz = dp(if (isLandscape) 19f else 21f)
 
                 val badge = FrameLayout(context).apply {
                     background = badgeBg
@@ -356,6 +355,11 @@ object IosExpandedOverlay {
                         FrameLayout.LayoutParams(iconSz, iconSz, Gravity.CENTER))
                     BentoMotion.attachIosPress(this, 1.07f, { hapticsEnabled }, BentoMotion.IosHapticKind.light)
                     setOnClickListener {
+                        if (def.spec == "quickshare") {
+                            dismissWithAnim()
+                            mainHandler.postDelayed({ bridge.openQuickShare() }, 120L)
+                            return@setOnClickListener
+                        }
                         runCatching { bridge.toggleTileDirect(def.spec) }
                         if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
                         mainHandler.postDelayed({ syncRows(); onChanged() }, 160L)
@@ -366,7 +370,7 @@ object IosExpandedOverlay {
                 val titleTv = TextView(context).apply {
                     text = def.fallbackTitle
                     setTextColor(Color.WHITE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isLandscape) 13.5f else 15f)
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
@@ -374,8 +378,8 @@ object IosExpandedOverlay {
                 }
                 val subTv = TextView(context).apply {
                     text = "Off"
-                    setTextColor(Color.argb(166, 235, 235, 245)) // #EBEBF5 @ 65%
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTextColor(Color.argb(166, 235, 235, 245))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isLandscape) 11f else 12f)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     includeFontPadding = false
@@ -385,15 +389,16 @@ object IosExpandedOverlay {
                 val textCol = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(12f), 0, dp(4f), 0)
+                    setPadding(dp(10f), 0, dp(4f), 0)
                     addView(titleTv)
                     addView(subTv)
                 }
 
-                val row = LinearLayout(context).apply {
+                holders.add(RowHolder(def, badgeBg, iconDr, titleTv, subTv))
+                return LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(4f), dp(5f), dp(4f), dp(5f))
+                    setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
                     addView(badge, LinearLayout.LayoutParams(badgeSz, badgeSz))
                     addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                     setOnClickListener {
@@ -401,15 +406,48 @@ object IosExpandedOverlay {
                         dismissWithAnim()
                         mainHandler.postDelayed({
                             when (def.spec) {
+                                "quickshare" -> bridge.openQuickShare()
                                 "wifi", "bt", "cell" -> bridge.openTileDialog(def.spec)
-                                else -> bridge.longClickTile(def.spec)
+                                else -> bridge.openTileSettings(def.spec)
                             }
                         }, 140L)
                     }
                 }
+            }
 
-                holders.add(RowHolder(def, badgeBg, iconDr, titleTv, subTv))
-                card.addView(row, LinearLayout.LayoutParams(cardW - dp(32f), dp(IosControlSpec.EXPANDED_ROW_H_DP)))
+            if (isLandscape) {
+                // Landscape 2-column x 3-row grid so all 6 controls fit cleanly inside landscape height!
+                val rowH = dp(48f)
+                var i = 0
+                while (i < rowDefs.size) {
+                    if (i > 0) {
+                        val divider = View(context).apply { setBackgroundColor(IosSemanticColors.hairlineDivider()) }
+                        card.addView(divider, LinearLayout.LayoutParams(innerW, (0.5f * d).roundToInt().coerceAtLeast(1)))
+                    }
+                    val pairRow = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    pairRow.addView(makeRowView(rowDefs[i]), LinearLayout.LayoutParams(0, rowH, 1f).apply { marginEnd = dp(8f) })
+                    if (i + 1 < rowDefs.size) {
+                        pairRow.addView(makeRowView(rowDefs[i + 1]), LinearLayout.LayoutParams(0, rowH, 1f).apply { marginStart = dp(8f) })
+                    }
+                    card.addView(pairRow, LinearLayout.LayoutParams(innerW, rowH))
+                    i += 2
+                }
+            } else {
+                rowDefs.forEachIndexed { idx, def ->
+                    if (idx > 0) {
+                        val divider = View(context).apply {
+                            setBackgroundColor(IosSemanticColors.hairlineDivider())
+                        }
+                        card.addView(divider, LinearLayout.LayoutParams(
+                            innerW,
+                            (0.5f * d).roundToInt().coerceAtLeast(1)
+                        ).apply { marginStart = dp(56f) })
+                    }
+                    card.addView(makeRowView(def), LinearLayout.LayoutParams(innerW, dp(IosControlSpec.EXPANDED_ROW_H_DP)))
+                }
             }
 
             syncRows()
@@ -430,19 +468,16 @@ object IosExpandedOverlay {
     ) {
         val dm = context.resources.displayMetrics
         val d = dm.density
-        val scale = IosControlSpec.scaleForWidth(dm.widthPixels / d)
+        val isLandscape = dm.widthPixels > dm.heightPixels
+        val shortDp = minOf(dm.widthPixels, dm.heightPixels) / d
+        val scale = IosControlSpec.scaleForWidth(shortDp)
         fun dp(v: Float): Int = (v * d * scale).roundToInt()
-        fun dpF(v: Float): Float = v * d * scale
 
         val tokens = ThemePresets.Ios26
         val anchorRect = captureScreenRect(anchorView)
 
         showMorphDialog(context, anchorRect) { dismissWithAnim ->
-            val col = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                isClickable = false
-            }
+            val initProg = if (isVolume) bridge.getVolumeProgress() else bridge.getBrightnessProgress()
 
             val iconView = ImageView(context).apply {
                 setImageDrawable(
@@ -453,37 +488,26 @@ object IosExpandedOverlay {
                     )
                 )
             }
-            col.addView(iconView, LinearLayout.LayoutParams(dp(34f), dp(34f)))
-
             val titleTv = TextView(context).apply {
                 text = if (isVolume) "Volume" else "Brightness"
                 setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isLandscape) 16.5f else 18f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 gravity = Gravity.CENTER
             }
-            col.addView(titleTv, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(6f) })
-
-            val initProg = if (isVolume) bridge.getVolumeProgress() else bridge.getBrightnessProgress()
             val pctTv = TextView(context).apply {
                 text = "${(initProg * 100f).roundToInt()}%"
                 setTextColor(Color.argb(166, 235, 235, 245))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 gravity = Gravity.CENTER
             }
-            col.addView(pctTv, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(2f); bottomMargin = dp(24f) })
 
+            val capScale = if (isLandscape) scale * 0.72f else scale
             val capsule = ExpandedIosCapsuleSlider(
                 context = context,
                 isVolume = isVolume,
                 initialProgress = initProg,
-                scaleFactor = scale,
+                scaleFactor = capScale,
                 hapticsEnabled = hapticsEnabled,
                 onProgress = { p, commit ->
                     pctTv.text = "${(p * 100f).roundToInt()}%"
@@ -492,15 +516,7 @@ object IosExpandedOverlay {
                     onChanged()
                 }
             )
-            col.addView(
-                capsule,
-                LinearLayout.LayoutParams(
-                    dp(IosControlSpec.EXPANDED_SLIDER_W_DP),
-                    dp(IosControlSpec.EXPANDED_SLIDER_H_DP) + dp(20f)
-                )
-            )
 
-            // 3x 56x56 dp quick-toggle buttons below slider
             val toggleRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
@@ -565,7 +581,7 @@ object IosExpandedOverlay {
                 )
             }
 
-            val btnSz = dp(IosControlSpec.EXPANDED_TOGGLE_DP)
+            val btnSz = dp(if (isLandscape) 48f else IosControlSpec.EXPANDED_TOGGLE_DP)
             val refreshers = mutableListOf<() -> Unit>()
             defs.forEachIndexed { idx, tb ->
                 val itemCol = LinearLayout(context).apply {
@@ -577,7 +593,7 @@ object IosExpandedOverlay {
                 val circle = FrameLayout(context).apply {
                     background = bg
                     addView(ImageView(context).apply { setImageDrawable(dr) },
-                        FrameLayout.LayoutParams(dp(24f), dp(24f), Gravity.CENTER))
+                        FrameLayout.LayoutParams(dp(if (isLandscape) 21f else 24f), dp(if (isLandscape) 21f else 24f), Gravity.CENTER))
                     BentoMotion.attachIosPress(this, 1.06f, { hapticsEnabled }, BentoMotion.IosHapticKind.light)
                 }
                 val lbl = TextView(context).apply {
@@ -585,7 +601,7 @@ object IosExpandedOverlay {
                     setTextColor(Color.argb(220, 255, 255, 255))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     gravity = Gravity.CENTER
-                    setPadding(0, dp(7f), 0, 0)
+                    setPadding(0, dp(6f), 0, 0)
                 }
                 val syncOne = {
                     val on = runCatching { tb.isActive() }.getOrDefault(false)
@@ -607,17 +623,61 @@ object IosExpandedOverlay {
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    if (idx > 0) marginStart = dp(20f)
+                    if (idx > 0) marginStart = dp(if (isLandscape) 14f else 20f)
                 })
             }
             refreshers.forEach { it() }
 
-            col.addView(toggleRow, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(22f) })
+            if (isLandscape) {
+                val hRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = false
+                }
+                val capW = (IosControlSpec.EXPANDED_SLIDER_W_DP * d * capScale).roundToInt()
+                val capH = ((IosControlSpec.EXPANDED_SLIDER_H_DP + 20f) * d * capScale).roundToInt()
+                hRow.addView(capsule, LinearLayout.LayoutParams(capW, capH))
 
-            col
+                val rightCol = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(24f), 0, 0, 0)
+                }
+                rightCol.addView(iconView, LinearLayout.LayoutParams(dp(30f), dp(30f)))
+                rightCol.addView(titleTv, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(6f) })
+                rightCol.addView(pctTv, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(2f); bottomMargin = dp(18f) })
+                rightCol.addView(toggleRow)
+                hRow.addView(rightCol)
+                hRow
+            } else {
+                val col = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    isClickable = false
+                }
+                col.addView(iconView, LinearLayout.LayoutParams(dp(34f), dp(34f)))
+                col.addView(titleTv, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(6f) })
+                col.addView(pctTv, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(2f); bottomMargin = dp(24f) })
+                col.addView(
+                    capsule,
+                    LinearLayout.LayoutParams(
+                        dp(IosControlSpec.EXPANDED_SLIDER_W_DP),
+                        dp(IosControlSpec.EXPANDED_SLIDER_H_DP) + dp(20f)
+                    )
+                )
+                col.addView(toggleRow, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(22f) })
+                col
+            }
         }
     }
 

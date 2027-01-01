@@ -70,6 +70,7 @@ class MainActivity : Activity() {
 
     private var activeTab = 0 // 0=Home, 1=Style, 2=System
     private var savedScrollY = 0
+    private var savedPresetScrollX = 0
     private var surfaceStyle = SurfaceStyle.TONAL
     private var activePresetName: String = "Bento Classic"
     private var previewExpanded = true
@@ -572,6 +573,9 @@ class MainActivity : Activity() {
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
             setPadding(0, dp(2), 0, dp(4))
+            setOnScrollChangeListener { _, sx, _, _, _ ->
+                savedPresetScrollX = sx
+            }
         }
         val pRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         QsConfig.presets.forEachIndexed { idx, (name, presetCfg) ->
@@ -599,6 +603,8 @@ class MainActivity : Activity() {
                     maxLines = 1
                 })
                 setOnClickListener {
+                    savedPresetScrollX = pScroll.scrollX
+                    if (::contentScroll.isInitialized) savedScrollY = contentScroll.scrollY
                     setActivePreset(name)
                     applyConfig(
                         presetCfg.copy(
@@ -621,6 +627,10 @@ class MainActivity : Activity() {
         }
         pScroll.addView(pRow)
         contentColumn.addView(pScroll)
+        val restoreX = savedPresetScrollX
+        if (restoreX > 0) {
+            pScroll.post { pScroll.scrollTo(restoreX, 0) }
+        }
 
         // Custom Presets Builder & Share group
         val customPresets = PresetStore.loadAll(this)

@@ -153,6 +153,7 @@ class VerticalSliderView(
     }
 
     private val isHorizontal: Boolean get() = width > height * 1.25f
+    val isHorizontalSlider: Boolean get() = isHorizontal
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()

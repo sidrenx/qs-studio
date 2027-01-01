@@ -18,6 +18,7 @@ import android.media.session.PlaybackState
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.UserHandle
 import android.provider.Settings
 import android.telephony.TelephonyManager
@@ -49,9 +50,11 @@ data class MediaUiState(
 
 /**
  * Real SystemUI hardware/controller adapter backed by SystemUiRegistry.
- * - Uses live captured QSTileImpl instances for built-in & custom tiles.
- * - Splits pill clicks: icon badge -> direct toggle, remaining pill area -> native popup dialog.
- * - Reads live media from both SystemUI MediaData pipeline and MediaSessionManager.
+ * - Authoritative live hardware/controller state readers prevent false OFF flickers & update lag.
+ * - Universal rules:
+ *   * 1x1 tiles & left badge of 2x1/1x2/2x2 pills -> toggleTileDirect() (instant ON/OFF)
+ *   * Right body of 2x1/1x2/2x2 pills -> openTileDialog() (native popup if available, else direct Settings)
+ *   * Long-press on any tile -> openTileSettings() (except Torch -> intensity slider)
  */
 class SystemUiBridge(
     private val context: Context,
@@ -69,7 +72,10 @@ class SystemUiBridge(
     private val mediaSessionManager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
     private val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
 
-    private var torchEnabled = false
+    @Volatile private var torchEnabled = false
+    @Volatile private var torchCallbackRegistered = false
+    @Volatile private var torchOverrideState: Boolean? = null
+    @Volatile private var torchOverrideUntilMs: Long = 0L
     private var torchCameraId: String? = null
     private var torchCallback: CameraManager.TorchCallback? = null
     @Volatile var torchMaxLevel: Int = 1
@@ -132,6 +138,7 @@ class SystemUiBridge(
             runCatching { cameraManager?.unregisterTorchCallback(cb) }
         }
         torchCallback = null
+        torchCallbackRegistered = false
         cachedMediaController = null
         cachedMediaToken = null
         discoveredTiles.clear()
@@ -141,11 +148,22 @@ class SystemUiBridge(
         onTileStateChanged = null
     }
 
-    private fun getTile(spec: String): Any? {
-        SystemUiRegistry.tiles[spec]?.get()?.let { return it }
-        discoveredTiles[spec]?.get()?.let { return it }
+    fun resolveQuickShareSpec(): String {
+        val candidates = SystemUiRegistry.tiles.keys + discoveredTiles.keys +
+            getTileOrderFromSystem("").filter { it.isNotBlank() }
+        candidates.firstOrNull {
+            val l = it.lowercase()
+            l.contains("sharingtileservice") || l.contains("nearby.sharing") || l.contains("quickshare")
+        }?.let { return it }
+        return "custom(com.google.android.gms/.nearby.sharing.SharingTileService)"
+    }
 
-        val s = spec.lowercase()
+    private fun getTile(spec: String): Any? {
+        val effSpec = if (spec.equals("quickshare", ignoreCase = true)) resolveQuickShareSpec() else spec
+        SystemUiRegistry.tiles[effSpec]?.get()?.let { return it }
+        discoveredTiles[effSpec]?.get()?.let { return it }
+
+        val s = effSpec.lowercase()
         val aliases = when (s) {
             "wifi" -> listOf("internet", "wifi")
             "internet" -> listOf("wifi", "internet")
@@ -153,7 +171,8 @@ class SystemUiBridge(
             "saver", "datasaver" -> listOf("saver", "datasaver")
             "controls", "devicecontrols" -> listOf("controls", "devicecontrols")
             "qr", "qr_code_scanner" -> listOf("qr", "qr_code_scanner")
-            "dnd", "modes" -> listOf("dnd", "modes")
+            "dnd", "modes" -> listOf("modes", "dnd")
+            "flashlight", "torch" -> listOf("flashlight", "torch")
             else -> listOf(s)
         }
 
@@ -198,28 +217,40 @@ class SystemUiBridge(
                 override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
                     if (cameraId == torchCameraId || torchCameraId == null) {
                         torchEnabled = enabled
+                        torchOverrideState = enabled
+                        torchOverrideUntilMs = SystemClock.uptimeMillis() + 600L
                         if (!enabled) {
                             torchCurrentLevel = 0
                         } else if (torchCurrentLevel <= 0) {
                             torchCurrentLevel = preferredTorchLevel()
                         }
+                        onTileStateChanged?.invoke("flashlight")
                     }
                 }
                 override fun onTorchModeUnavailable(cameraId: String) {
                     if (cameraId == torchCameraId) {
                         torchEnabled = false
+                        torchOverrideState = false
+                        torchOverrideUntilMs = SystemClock.uptimeMillis() + 400L
                         torchCurrentLevel = 0
+                        onTileStateChanged?.invoke("flashlight")
                     }
                 }
                 override fun onTorchStrengthLevelChanged(cameraId: String, newStrengthLevel: Int) {
                     if (cameraId == torchCameraId || torchCameraId == null) {
                         torchCurrentLevel = newStrengthLevel
-                        if (newStrengthLevel > 0) torchEnabled = true
+                        if (newStrengthLevel > 0) {
+                            torchEnabled = true
+                            torchOverrideState = true
+                            torchOverrideUntilMs = SystemClock.uptimeMillis() + 600L
+                        }
+                        onTileStateChanged?.invoke("flashlight")
                     }
                 }
             }
             torchCallback = cb
             cm.registerTorchCallback(cb, mainHandler)
+            torchCallbackRegistered = true
         }
     }
 
@@ -237,6 +268,8 @@ class SystemUiBridge(
         if (clamped == 0) {
             torchEnabled = false
             torchCurrentLevel = 0
+            torchOverrideState = false
+            torchOverrideUntilMs = SystemClock.uptimeMillis() + 900L
             val ctrlOk = runCatching {
                 val c = SystemUiRegistry.flashlightControllerRef?.get() ?: return@runCatching false
                 val m = c.javaClass.methods.firstOrNull { it.name == "setFlashlight" && it.parameterCount == 1 }
@@ -244,18 +277,19 @@ class SystemUiBridge(
                 m.invoke(c, false)
                 true
             }.getOrDefault(false)
-            val ok = if (!ctrlOk && id != null) {
+            val camOk = if (id != null) {
                 runCatching {
                     cameraManager?.setTorchMode(id, false)
                     true
                 }.getOrDefault(false)
-            } else ctrlOk
+            } else false
             onTileStateChanged?.invoke("flashlight")
-            return ok
+            return ctrlOk || camOk
         }
-        // Turning ON or changing strength level
         torchEnabled = true
         torchCurrentLevel = clamped
+        torchOverrideState = true
+        torchOverrideUntilMs = SystemClock.uptimeMillis() + 900L
         if (id != null && safeMax > 1 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val strengthOk = runCatching {
                 cameraManager?.turnOnTorchWithStrengthLevel(id, clamped)
@@ -301,14 +335,13 @@ class SystemUiBridge(
                 maxLevel = liveMax,
                 initialLevel = initLvl,
                 isCurrentlyOn = { isTorchCurrentlyOn() },
-                onSetLevel = { lvl ->
-                    setTorchLevel(lvl)
-                },
+                onSetLevel = { lvl -> setTorchLevel(lvl) },
                 onSavePreferredPercent = { pct ->
                     sessionTorchPercent = pct.coerceIn(10, 100)
                     config = config.copy(torchIntensityPercent = pct)
                 },
-                hapticsEnabled = hapticsEnabled
+                hapticsEnabled = hapticsEnabled,
+                onDismiss = { onTileStateChanged?.invoke("flashlight") }
             )
             return
         }
@@ -319,19 +352,24 @@ class SystemUiBridge(
             maxLevel = liveMax,
             initialLevel = initLvl,
             isCurrentlyOn = { isTorchCurrentlyOn() },
-            onSetLevel = { lvl ->
-                setTorchLevel(lvl)
-            },
+            onSetLevel = { lvl -> setTorchLevel(lvl) },
             onSavePreferredPercent = { pct ->
                 sessionTorchPercent = pct.coerceIn(10, 100)
                 config = config.copy(torchIntensityPercent = pct)
             },
-            hapticsEnabled = hapticsEnabled
+            hapticsEnabled = hapticsEnabled,
+            onDismiss = { onTileStateChanged?.invoke("flashlight") }
         )
     }
 
     private fun isTorchCurrentlyOn(): Boolean {
-        // 1) Live FlashlightControllerImpl.isEnabled() (most authoritative inside SystemUI)
+        val now = SystemClock.uptimeMillis()
+        torchOverrideState?.let { ov ->
+            if (now <= torchOverrideUntilMs) return ov
+        }
+        if (torchCallbackRegistered) {
+            return torchEnabled
+        }
         SystemUiRegistry.flashlightControllerRef?.get()?.let { ctrl ->
             val fromCtrl = runCatching {
                 ctrl.javaClass.methods.firstOrNull {
@@ -343,7 +381,6 @@ class SystemUiBridge(
                 return fromCtrl
             }
         }
-        // 2) Live native Flashlight QSTile state (2 == ACTIVE)
         getTile("flashlight")?.let { tile ->
             val fromTile = runCatching {
                 val stObj = tile.javaClass.methods
@@ -356,7 +393,6 @@ class SystemUiBridge(
                 return fromTile
             }
         }
-        // 3) TorchCallback cached state
         return torchEnabled
     }
 
@@ -419,7 +455,6 @@ class SystemUiBridge(
         XposedBridge.log("[QsStudio] $diagnosticSummary")
     }
 
-    /** Attempts to launch PixelOS's native Compose QS Edit Mode cleanly on first tap. */
     fun openNativeEditMode(): Boolean {
         val vm = discoveredViewModel ?: return false
         val visited = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
@@ -430,7 +465,6 @@ class SystemUiBridge(
         while (queue.isNotEmpty() && visited.size < 40) {
             val (cur, depth) = queue.removeFirst()
             if (depth > 3) continue
-            // Look for startEditing() / enterEditMode() / setIsEditing(true)
             val ok = runCatching {
                 val methods = cur.javaClass.methods
                 val startM = methods.firstOrNull {
@@ -494,132 +528,228 @@ class SystemUiBridge(
             "dnd" -> tileStateCache.remove("modes")
             "datasaver" -> tileStateCache.remove("saver")
             "saver" -> tileStateCache.remove("datasaver")
+            "flashlight" -> tileStateCache.remove("torch")
+            "torch" -> tileStateCache.remove("flashlight")
         }
+    }
+
+    private fun readConnectedBluetoothName(): String? {
+        SystemUiRegistry.bluetoothControllerRef?.get()?.let { ctrl ->
+            val name = runCatching {
+                ctrl.javaClass.methods.firstOrNull {
+                    it.name == "getConnectedDeviceName" && it.parameterCount == 0
+                }?.invoke(ctrl) as? String
+            }.getOrNull()
+            if (!name.isNullOrBlank()) return name
+            val connected = runCatching {
+                ctrl.javaClass.methods.firstOrNull {
+                    it.name == "isBluetoothConnected" && it.parameterCount == 0
+                }?.invoke(ctrl) as? Boolean
+            }.getOrDefault(false)
+            val connecting = runCatching {
+                ctrl.javaClass.methods.firstOrNull {
+                    it.name == "isBluetoothConnecting" && it.parameterCount == 0
+                }?.invoke(ctrl) as? Boolean
+            }.getOrDefault(false)
+            if (connecting == true) return "Connecting…"
+            if (connected == true) return "Connected"
+        }
+        val adapter = runCatching { btManager?.adapter }.getOrNull() ?: return null
+        return runCatching {
+            val bonded = adapter.bondedDevices ?: return@runCatching null
+            for (dev in bonded) {
+                val isConn = runCatching {
+                    dev.javaClass.getMethod("isConnected").invoke(dev) as? Boolean ?: false
+                }.getOrDefault(false)
+                if (isConn) {
+                    val dn = runCatching { dev.name }.getOrNull()
+                    if (!dn.isNullOrBlank()) return@runCatching dn
+                }
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun isHotspotLiveEnabled(): Pair<Boolean, Int>? {
+        SystemUiRegistry.hotspotControllerRef?.get()?.let { ctrl ->
+            val on = runCatching {
+                ctrl.javaClass.methods.firstOrNull { it.name == "isHotspotEnabled" && it.parameterCount == 0 }
+                    ?.invoke(ctrl) as? Boolean
+            }.getOrNull()
+            if (on != null) {
+                val count = runCatching {
+                    ctrl.javaClass.methods.firstOrNull { it.name == "getNumConnectedDevices" && it.parameterCount == 0 }
+                        ?.invoke(ctrl) as? Int ?: 0
+                }.getOrDefault(0)
+                return on to count
+            }
+        }
+        val wm = wifiManager ?: return null
+        return runCatching {
+            val on = wm.javaClass.methods.firstOrNull { it.name == "isWifiApEnabled" && it.parameterCount == 0 }
+                ?.invoke(wm) as? Boolean ?: return@runCatching null
+            on to 0
+        }.getOrNull()
+    }
+
+    private fun readNativeTileSnapshot(spec: String): TileUiState? {
+        val tile = getTile(spec) ?: return null
+        return runCatching {
+            val stateObj = tile.javaClass.methods
+                .firstOrNull { it.name == "getState" && it.parameterCount == 0 }
+                ?.invoke(tile) ?: return@runCatching null
+            val rawLabel = runCatching { stateObj.javaClass.getField("label").get(stateObj)?.toString() }.getOrNull()
+            val rawSec = runCatching { stateObj.javaClass.getField("secondaryLabel").get(stateObj)?.toString() }.getOrNull()
+            val st = runCatching { stateObj.javaClass.getField("state").getInt(stateObj) }.getOrDefault(1)
+            if (!rawLabel.isNullOrBlank()) {
+                TileUiState(spec, rawLabel, rawSec.orEmpty(), active = (st == 2), available = (st != 0))
+            } else null
+        }.getOrNull()
     }
 
     fun readTileState(spec: String, allowCache: Boolean = false): TileUiState {
         if (allowCache) {
             tileStateCache[spec]?.let { return it }
         }
-        // 1) Prefer live native QSTile state (gives exact subtitles like "90% battery", SSID, Dolby state!)
-        getTile(spec)?.let { tile ->
-            val fromNative = runCatching {
-                val stateObj = tile.javaClass.methods
-                    .firstOrNull { it.name == "getState" && it.parameterCount == 0 }
-                    ?.invoke(tile) ?: return@runCatching null
-                val rawLabel = runCatching { stateObj.javaClass.getField("label").get(stateObj)?.toString() }.getOrNull()
-                val rawSec = runCatching { stateObj.javaClass.getField("secondaryLabel").get(stateObj)?.toString() }.getOrNull()
-                val st = runCatching { stateObj.javaClass.getField("state").getInt(stateObj) }.getOrDefault(1)
-                if (!rawLabel.isNullOrBlank()) {
-                    // When spec is specifically "wifi" backed by SystemUI's combined "internet" tile,
-                    // keep the label crisp as "Wi-Fi" and show SSID when connected.
-                    val isWifiAlias = spec.equals("wifi", ignoreCase = true)
-                    val label = if (isWifiAlias && rawLabel.equals("Internet", ignoreCase = true)) {
-                        "Wi-Fi"
-                    } else rawLabel
-                    val sec = if (isWifiAlias && rawLabel.equals("Internet", ignoreCase = true)) {
-                        val enabled = runCatching { wifiManager?.isWifiEnabled == true }.getOrDefault(false)
-                        if (enabled) {
-                            runCatching {
-                                @Suppress("DEPRECATION")
-                                val ssid = wifiManager?.connectionInfo?.ssid?.replace("\"", "")
-                                if (ssid.isNullOrBlank() || ssid == "<unknown ssid>") "On" else ssid
-                            }.getOrDefault("On")
-                        } else "Off"
-                    } else rawSec.orEmpty()
-                    val active = if (isWifiAlias && rawLabel.equals("Internet", ignoreCase = true)) {
-                        runCatching { wifiManager?.isWifiEnabled == true }.getOrDefault(st == 2)
-                    } else (st == 2)
-                    TileUiState(spec, label, sec, active = active, available = (st != 0))
-                } else null
-            }.getOrNull()
-            if (fromNative != null) {
-                tileStateCache[spec] = fromNative
-                return fromNative
-            }
-        }
-
-        // 2) Direct system readers fallback (labels match BentoItem.friendlyName)
         val s = spec.lowercase()
         val friendly = com.qsstudio.app.config.BentoItem.friendlyName(spec)
-        return when {
-            s == "wifi" || s == "internet" -> {
-                val enabled = runCatching { wifiManager?.isWifiEnabled == true }.getOrDefault(false)
+        val nativeSnap = readNativeTileSnapshot(spec)
+
+        val resolved: TileUiState = when {
+            s == "flashlight" || s == "torch" -> {
+                val on = isTorchCurrentlyOn()
+                val sub = when {
+                    !on -> "Off"
+                    torchMaxLevel > 1 && torchCurrentLevel > 0 -> "Level $torchCurrentLevel/$torchMaxLevel"
+                    else -> "On"
+                }
+                TileUiState(spec, nativeSnap?.label ?: "Torch", sub, active = on, available = true)
+            }
+            s == "wifi" -> {
+                val enabled = runCatching { wifiManager?.isWifiEnabled == true }.getOrDefault(nativeSnap?.active == true)
                 val ssid = if (enabled) {
                     runCatching {
                         @Suppress("DEPRECATION")
                         val raw = wifiManager?.connectionInfo?.ssid?.replace("\"", "")
-                        if (raw.isNullOrBlank() || raw == "<unknown ssid>") "On" else raw
+                        if (raw.isNullOrBlank() || raw == "<unknown ssid>") {
+                            nativeSnap?.subtitle?.takeIf { it.isNotBlank() && !it.equals("Off", true) } ?: "On"
+                        } else raw
                     }.getOrDefault("On")
                 } else "Off"
-                TileUiState(spec, friendly, ssid, active = enabled)
+                TileUiState(spec, "Wi-Fi", ssid, active = enabled, available = true)
             }
-            s == "bt" || s == "bluetooth" -> {
-                val adapter: BluetoothAdapter? = runCatching { btManager?.adapter }.getOrNull()
-                val on = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
-                TileUiState(spec, "Bluetooth", if (on) "On" else "Off", active = on)
-            }
-            s == "cell" -> {
-                val on = runCatching {
+            s == "internet" -> {
+                val wifiOn = runCatching { wifiManager?.isWifiEnabled == true }.getOrDefault(false)
+                val cellOn = runCatching {
                     telephonyManager?.isDataEnabled
                         ?: (Settings.Global.getInt(context.contentResolver, "mobile_data", 0) == 1)
                 }.getOrDefault(false)
-                val op = runCatching { telephonyManager?.networkOperatorName }.getOrNull().orEmpty()
-                TileUiState(spec, "Mobile data", if (on && op.isNotBlank()) op else if (on) "On" else "Off", active = on)
+                val active = wifiOn || cellOn || (nativeSnap?.active == true)
+                val sub = nativeSnap?.subtitle?.takeIf { it.isNotBlank() } ?: if (wifiOn) "Wi-Fi" else if (cellOn) "Mobile data" else "Off"
+                TileUiState(spec, nativeSnap?.label ?: "Internet", sub, active = active, available = true)
             }
-            s == "flashlight" -> {
-                val on = isTorchCurrentlyOn()
-                TileUiState(spec, "Torch", if (on) "On" else "Off", active = on)
+            s == "bt" || s == "bluetooth" -> {
+                val adapter: BluetoothAdapter? = runCatching { btManager?.adapter }.getOrNull()
+                val ctrlOn = SystemUiRegistry.bluetoothControllerRef?.get()?.let { ctrl ->
+                    runCatching {
+                        ctrl.javaClass.methods.firstOrNull { it.name == "isBluetoothEnabled" && it.parameterCount == 0 }
+                            ?.invoke(ctrl) as? Boolean
+                    }.getOrNull()
+                }
+                val on = ctrlOn ?: runCatching { adapter?.isEnabled == true }.getOrDefault(nativeSnap?.active == true)
+                val sub = if (on) {
+                    readConnectedBluetoothName()
+                        ?: nativeSnap?.subtitle?.takeIf { it.isNotBlank() && !it.equals("Off", true) }
+                        ?: "On"
+                } else "Off"
+                TileUiState(spec, "Bluetooth", sub, active = on, available = true)
+            }
+            s == "cell" -> {
+                val on = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && telephonyManager != null) {
+                        telephonyManager.isDataEnabled
+                    } else {
+                        Settings.Global.getInt(context.contentResolver, "mobile_data", 0) == 1
+                    }
+                }.getOrDefault(nativeSnap?.active == true)
+                val op = runCatching { telephonyManager?.networkOperatorName }.getOrNull().orEmpty()
+                val sub = if (on) {
+                    op.ifBlank { nativeSnap?.subtitle?.takeIf { it.isNotBlank() && !it.equals("Off", true) } ?: "On" }
+                } else "Off"
+                TileUiState(spec, "Mobile data", sub, active = on, available = true)
             }
             s == "airplane" -> {
-                val on = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1 }.getOrDefault(false)
-                TileUiState(spec, "Aeroplane mode", if (on) "On" else "Off", active = on)
+                val on = runCatching {
+                    Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
+                }.getOrDefault(nativeSnap?.active == true)
+                TileUiState(spec, nativeSnap?.label ?: "Aeroplane mode", if (on) "On" else "Off", active = on, available = true)
+            }
+            s == "dnd" || s == "modes" -> {
+                val filter = runCatching { notificationManager?.currentInterruptionFilter }
+                    .getOrDefault(NotificationManager.INTERRUPTION_FILTER_ALL)
+                val on = (filter != NotificationManager.INTERRUPTION_FILTER_ALL) || (nativeSnap?.active == true)
+                val sub = if (on) {
+                    nativeSnap?.subtitle?.takeIf { it.isNotBlank() && !it.equals("Off", true) } ?: "On"
+                } else "Off"
+                TileUiState(spec, nativeSnap?.label ?: "Modes", sub, active = on, available = true)
+            }
+            s == "hotspot" -> {
+                val live = isHotspotLiveEnabled()
+                val on = live?.first ?: (nativeSnap?.active == true)
+                val sub = if (on) {
+                    val cnt = live?.second ?: 0
+                    if (cnt > 0) "$cnt connected" else nativeSnap?.subtitle?.takeIf { it.isNotBlank() } ?: "On"
+                } else "Off"
+                TileUiState(spec, nativeSnap?.label ?: "Hotspot", sub, active = on, available = true)
             }
             s == "rotation" -> {
-                val auto = runCatching { Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1 }.getOrDefault(false)
-                TileUiState(spec, "Auto-rotate", if (auto) "On" else "Off", active = auto)
+                val auto = runCatching {
+                    Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+                }.getOrDefault(nativeSnap?.active == true)
+                TileUiState(spec, nativeSnap?.label ?: "Auto-rotate", if (auto) "On" else "Off", active = auto, available = true)
             }
             s == "dark" -> {
                 val night = (context.resources.configuration.uiMode and
                     android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
                     android.content.res.Configuration.UI_MODE_NIGHT_YES
-                TileUiState(spec, "Dark theme", if (night) "On" else "Off", active = night)
-            }
-            s == "dnd" || s == "modes" -> {
-                val filter = runCatching { notificationManager?.currentInterruptionFilter }.getOrDefault(NotificationManager.INTERRUPTION_FILTER_ALL)
-                TileUiState(spec, "Modes / DND", if (filter != NotificationManager.INTERRUPTION_FILTER_ALL) "On" else "Off", active = filter != NotificationManager.INTERRUPTION_FILTER_ALL)
+                TileUiState(spec, nativeSnap?.label ?: "Dark theme", if (night) "On" else "Off", active = night, available = true)
             }
             s == "location" -> {
-                val on = runCatching { locationManager?.isLocationEnabled == true }.getOrDefault(false)
-                TileUiState(spec, "Location", if (on) "On" else "Off", active = on)
+                val on = runCatching { locationManager?.isLocationEnabled == true }.getOrDefault(nativeSnap?.active == true)
+                TileUiState(spec, nativeSnap?.label ?: "Location", if (on) "On" else "Off", active = on, available = true)
             }
             s == "battery" -> {
-                val saver = runCatching { powerManager?.isPowerSaveMode == true }.getOrDefault(false)
-                TileUiState(spec, "Battery saver", if (saver) "On" else "Off", active = saver)
+                val saver = runCatching { powerManager?.isPowerSaveMode == true }.getOrDefault(nativeSnap?.active == true)
+                TileUiState(spec, nativeSnap?.label ?: "Battery saver", if (saver) "On" else "Off", active = saver, available = true)
             }
             s == "auto_brightness" -> {
-                val auto = runCatching {
-                    Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) ==
-                        Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
-                }.getOrDefault(false)
-                TileUiState(spec, "Auto brightness", if (auto) "On" else "Off", active = auto)
+                val auto = isAutoBrightnessEnabled()
+                TileUiState(spec, nativeSnap?.label ?: "Auto brightness", if (auto) "On" else "Off", active = auto, available = true)
             }
             s == "night" -> {
-                val on = runCatching { Settings.Secure.getInt(context.contentResolver, "night_display_activated", 0) == 1 }.getOrDefault(false)
-                TileUiState(spec, "Night light", if (on) "On" else "Off", active = on)
+                val on = runCatching { Settings.Secure.getInt(context.contentResolver, "night_display_activated", 0) == 1 }
+                    .getOrDefault(nativeSnap?.active == true)
+                TileUiState(spec, nativeSnap?.label ?: "Night light", if (on) "On" else "Off", active = on, available = true)
             }
             s == "reduce_brightness" -> {
-                val on = runCatching { Settings.Secure.getInt(context.contentResolver, "reduce_bright_colors_activated", 0) == 1 }.getOrDefault(false)
-                TileUiState(spec, "Extra dim", if (on) "On" else "Off", active = on)
+                val on = runCatching { Settings.Secure.getInt(context.contentResolver, "reduce_bright_colors_activated", 0) == 1 }
+                    .getOrDefault(nativeSnap?.active == true)
+                TileUiState(spec, nativeSnap?.label ?: "Extra dim", if (on) "On" else "Off", active = on, available = true)
             }
-            s == "hotspot" -> TileUiState(spec, "Hotspot", "", active = false)
-            s == "screenrecord" -> TileUiState(spec, "Screen record", "", active = false)
-            s == "cast" -> TileUiState(spec, "Cast", "", active = false)
-            s == "alarm" -> TileUiState(spec, "Alarm", "", active = false)
-            s == "cameratoggle" -> TileUiState(spec, "Camera access", "", active = true)
-            s == "mictoggle" -> TileUiState(spec, "Mic access", "", active = true)
+            s == "quickshare" -> {
+                TileUiState(
+                    spec,
+                    nativeSnap?.label ?: "Quick Share",
+                    nativeSnap?.subtitle?.takeIf { it.isNotBlank() } ?: if (nativeSnap?.active == true) "On" else "Tap to share",
+                    active = nativeSnap?.active == true,
+                    available = nativeSnap?.available ?: true
+                )
+            }
+            nativeSnap != null -> nativeSnap
             else -> TileUiState(spec, friendly, "", active = false)
         }
+        tileStateCache[spec] = resolved
+        return resolved
     }
 
     fun isDeviceLocked(): Boolean = runCatching {
@@ -634,7 +764,7 @@ class SystemUiBridge(
             s == "cameratoggle" || s == "mictoggle" || s == "nfc" ||
             s == "sync" || s == "controls" || s == "devicecontrols" ||
             s == "wallet" || s == "qr" || s == "qr_code_scanner" ||
-            s == "screenrecord" || s == "cast" || s.startsWith("custom(")
+            s == "screenrecord" || s == "cast" || s == "quickshare" || s.startsWith("custom(")
     }
 
     fun runAfterUnlock(reason: String, action: () -> Unit) {
@@ -684,7 +814,8 @@ class SystemUiBridge(
     }
 
     /**
-     * Direct ON/OFF toggle triggered when tapping the circular icon badge on 2x1 pills.
+     * Direct ON/OFF toggle for ALL 1x1 tiles and the left icon badge of 2x1 / 1x2 / 2x2 pills.
+     * Never opens a popup dialog for Wi-Fi, Bluetooth, Mobile Data, Modes/DND, Auto-Brightness, or Torch.
      */
     fun toggleTileDirect(spec: String) {
         if (isDeviceLocked() && isActionRestrictedOnLockscreen(spec)) {
@@ -703,6 +834,8 @@ class SystemUiBridge(
                 if (!ok) {
                     if (!invokeTileClick(spec, "secondaryClick")) invokeTileClick(spec, "click")
                 }
+                invalidateTileCache("wifi")
+                onTileStateChanged?.invoke("wifi")
             }
             "bt", "bluetooth" -> {
                 val adapter = runCatching { btManager?.adapter }.getOrNull()
@@ -720,28 +853,135 @@ class SystemUiBridge(
                         @Suppress("DEPRECATION")
                         if (on) adapter?.disable() ?: false else adapter?.enable() ?: false
                     }.getOrDefault(false)
-                    if (!adOk) invokeTileClick(spec, "click")
+                    if (!adOk) invokeTileClick(spec, "secondaryClick")
                 }
+                invalidateTileCache("bt")
+                onTileStateChanged?.invoke("bt")
             }
             "cell" -> {
+                val on = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && telephonyManager != null) {
+                        telephonyManager.isDataEnabled
+                    } else {
+                        Settings.Global.getInt(context.contentResolver, "mobile_data", 0) == 1
+                    }
+                }.getOrDefault(false)
+                val next = !on
                 val toggled = runCatching {
-                    val on = Settings.Global.getInt(context.contentResolver, "mobile_data", 0) == 1
                     val tm = telephonyManager ?: return@runCatching false
+                    val mReason = tm.javaClass.methods.firstOrNull {
+                        it.name == "setDataEnabledForReason" && it.parameterCount == 2
+                    }
+                    if (mReason != null) {
+                        mReason.invoke(tm, 0, next)
+                        return@runCatching true
+                    }
                     val m = tm.javaClass.methods.firstOrNull {
                         it.name == "setDataEnabled" && it.parameterCount == 1
-                    } ?: return@runCatching false
-                    m.invoke(tm, !on)
-                    true
+                    }
+                    if (m != null) {
+                        m.invoke(tm, next)
+                        return@runCatching true
+                    }
+                    false
                 }.getOrDefault(false)
-                if (!toggled) invokeTileClick(spec, "click")
+                if (!toggled) {
+                    runCatching {
+                        Settings.Global.putInt(context.contentResolver, "mobile_data", if (next) 1 else 0)
+                    }
+                }
+                invalidateTileCache("cell")
+                onTileStateChanged?.invoke("cell")
+            }
+            "dnd", "modes" -> {
+                val nm = notificationManager
+                if (nm != null) {
+                    val active = runCatching {
+                        nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+                    }.getOrDefault(false)
+                    runCatching {
+                        nm.setInterruptionFilter(
+                            if (active) NotificationManager.INTERRUPTION_FILTER_ALL
+                            else NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                        )
+                    }
+                } else {
+                    invokeTileClick("modes", "secondaryClick")
+                }
+                invalidateTileCache("dnd")
+                invalidateTileCache("modes")
+                onTileStateChanged?.invoke("dnd")
+                onTileStateChanged?.invoke("modes")
+            }
+            "flashlight", "torch" -> {
+                val targetOn = !isTorchCurrentlyOn()
+                val ok = setTorchLevel(if (targetOn) preferredTorchLevel() else 0)
+                if (!ok) invokeTileClick(spec, "click")
+            }
+            "auto_brightness" -> {
+                toggleAutoBrightness()
+            }
+            "quickshare" -> {
+                openQuickShare()
             }
             else -> clickTile(spec)
         }
     }
 
+    fun openQuickShare() {
+        if (isDeviceLocked()) {
+            runAfterUnlock("open Quick Share") { openQuickShare() }
+            return
+        }
+        val qsSpec = resolveQuickShareSpec()
+        if (invokeTileClick(qsSpec, "click")) return
+        val intents = listOf(
+            Intent().setClassName("com.google.android.gms", "com.google.android.gms.nearby.sharing.QuickShareActivity"),
+            Intent().setClassName("com.google.android.gms", "com.google.android.gms.nearby.sharing.SettingsActivity"),
+            Intent("com.google.android.gms.settings.NEARBY_SHARE_SETTINGS")
+        )
+        for (i in intents) {
+            val resolved = runCatching { context.packageManager.resolveActivity(i, 0) != null }.getOrDefault(false)
+            if (resolved) {
+                collapsePanelsAndLaunch(i)
+                return
+            }
+        }
+        collapsePanelsAndLaunch(Intent(Settings.ACTION_SETTINGS))
+    }
+
+    private fun openSystemModesDialog(): Boolean {
+        if (tryShowDialogOnObject(SystemUiRegistry.modesDialogDelegateRef?.get(), "modesDel")) return true
+        val tile = getTile("modes") ?: getTile("dnd")
+        if (tile != null) {
+            val scanned = runCatching {
+                var fCls: Class<*>? = tile.javaClass
+                while (fCls != null && fCls != Any::class.java) {
+                    for (f in fCls.declaredFields) {
+                        val fn = f.name.lowercase()
+                        if (fn.contains("dialog") || fn.contains("modes")) {
+                            f.isAccessible = true
+                            val obj = f.get(tile) ?: continue
+                            if (tryShowDialogOnObject(obj, "modesTile.${f.name}")) return@runCatching true
+                        }
+                    }
+                    fCls = fCls.superclass
+                }
+                false
+            }.getOrDefault(false)
+            if (scanned) return true
+        }
+        if (invokeTileClick("modes", "click") || invokeTileClick("dnd", "click")) {
+            lastDialogDebug = "modes->tile.click"
+            return true
+        }
+        return false
+    }
+
     /**
-     * Opens the native popup dialog sheet (Bluetooth devices / dedicated Wi-Fi panel / Internet panel)
-     * when tapping the remaining text/body area of 2x1 connectivity pills.
+     * Right-side tap handler for 2x1 / 1x2 / 2x2 pills:
+     * - Opens native popup sheet if the tile has one (Wi-Fi/Internet/Cell, Bluetooth, Modes/DND, Torch)
+     * - Opens direct Settings for all other tiles (Alarm, Hotspot, Rotation, Dark Mode, etc.)
      */
     fun openTileDialog(spec: String) {
         val s = spec.lowercase()
@@ -753,7 +993,6 @@ class SystemUiBridge(
         }
         when (s) {
             "bt", "bluetooth" -> {
-                // 1) Try native BluetoothTileDialogViewModel.showDialog(Expandable?)
                 val vmOk = runCatching {
                     val vm = SystemUiRegistry.bluetoothDialogVmRef?.get() ?: return@runCatching false
                     val m = vm.javaClass.methods.firstOrNull { it.name == "showDialog" && it.parameterCount <= 1 }
@@ -763,8 +1002,6 @@ class SystemUiBridge(
                     true
                 }.getOrDefault(false)
                 if (vmOk) return
-
-                // 2) Try live Bluetooth QSTile click (on PixelOS 17 Compose QS, BT tile click opens the dialog!)
                 if (invokeTileClick(spec, "click")) {
                     lastDialogDebug = "bt->tile.click"
                     return
@@ -774,7 +1011,6 @@ class SystemUiBridge(
             }
 
             "wifi", "internet", "cell" -> {
-                // Always open full native Internet popup (includes BOTH Mobile Data + Wi-Fi!)
                 if (openSystemInternetDialog()) return
                 if (invokeTileClick("internet", "click") || invokeTileClick("wifi", "click")) {
                     lastDialogDebug = "$spec->tile.click"
@@ -784,13 +1020,22 @@ class SystemUiBridge(
                 collapsePanelsAndLaunch(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
             }
 
+            "dnd", "modes" -> {
+                if (openSystemModesDialog()) return
+                openTileSettings(spec)
+            }
+
             "flashlight", "torch" -> {
                 if (config.isIosStyle || config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
                     showCustomTorchDialog()
                 }
             }
 
-            else -> clickTile(spec)
+            "quickshare" -> {
+                openQuickShare()
+            }
+
+            else -> openTileSettings(spec)
         }
     }
 
@@ -815,10 +1060,6 @@ class SystemUiBridge(
         }
     }
 
-    /**
-     * InternetDialogManager.create(aboveStatusBar, canConfigMobileData, canConfigWifi, ...)
-     * wants the first 3 booleans TRUE and any trailing optional flags FALSE.
-     */
     private fun buildInternetCreateArgs(m: java.lang.reflect.Method): Array<Any?> {
         var boolIndex = 0
         return Array(m.parameterCount) { i ->
@@ -844,7 +1085,6 @@ class SystemUiBridge(
         target ?: return false
         val methods = (target.javaClass.methods + target.javaClass.declaredMethods)
             .distinctBy { "${it.name}:${it.parameterTypes.joinToString { p -> p.name }}" }
-        // Try showDialog / show / open methods first
         val showCandidates = methods.filter {
             (it.name == "showDialog" || it.name == "show" || it.name == "createAndShow") &&
                 it.parameterCount <= 4
@@ -858,14 +1098,14 @@ class SystemUiBridge(
             }.getOrDefault(false)
             if (ok) return true
         }
-        // Fallback: createDialog(...).show()
         val createCandidates = methods.filter {
             it.name == "createDialog" && it.parameterCount <= 2
         }.sortedBy { it.parameterCount }
         for (m in createCandidates) {
             val ok = runCatching {
                 m.isAccessible = true
-                val dlg = m.invoke(target, *buildSafeArgs(m, firstBoolTrue = (m.parameterCount == 1))) as? android.app.Dialog ?: return@runCatching false
+                val dlg = m.invoke(target, *buildSafeArgs(m, firstBoolTrue = (m.parameterCount == 1))) as? android.app.Dialog
+                    ?: return@runCatching false
                 dlg.show()
                 lastDialogDebug = "$label.${m.name}().show"
                 true
@@ -876,7 +1116,6 @@ class SystemUiBridge(
     }
 
     private fun openSystemInternetDialog(): Boolean {
-        // 1) Captured InternetDialogManager.create(aboveStatusBar, canConfigMobileData=true, canConfigWifi=true, ...)
         val mgrOk = runCatching {
             val mgr = SystemUiRegistry.internetDialogMgrRef?.get() ?: return@runCatching false
             val methods = (mgr.javaClass.methods + mgr.javaClass.declaredMethods)
@@ -896,12 +1135,10 @@ class SystemUiBridge(
         }.getOrDefault(false)
         if (mgrOk) return true
 
-        // 2) Captured InternetDialogDelegate / Legacy / DetailsViewModel
         if (tryShowDialogOnObject(SystemUiRegistry.internetDialogDelegateRef?.get(), "inetDel")) return true
         if (tryShowDialogOnObject(SystemUiRegistry.internetDialogDelegateLegacyRef?.get(), "inetLeg")) return true
         if (tryShowDialogOnObject(SystemUiRegistry.internetDetailsVmRef?.get(), "inetVm")) return true
 
-        // 3) Scan live "internet" / "wifi" tile fields for embedded dialog manager/delegate
         val tile = getTile("internet") ?: getTile("wifi")
         if (tile != null) {
             val scanned = runCatching {
@@ -931,10 +1168,7 @@ class SystemUiBridge(
     }
 
     private fun openSystemFlashlightDialog(spec: String): Boolean {
-        // 1) Captured FlashlightDialogDelegate / ViewModel (Android 16/17 native strength dialog)
         if (tryShowDialogOnObject(SystemUiRegistry.flashlightDialogDelegateRef?.get(), "flashDel")) return true
-
-        // 2) Scan live Flashlight tile fields for any embedded dialog delegate / strength dialog
         val tile = getTile(spec) ?: getTile("flashlight")
         if (tile != null) {
             val scanned = runCatching {
@@ -954,8 +1188,6 @@ class SystemUiBridge(
             }.getOrDefault(false)
             if (scanned) return true
         }
-
-        // 3) Native QSTile secondaryClick / longClick (PixelOS 17 opens real flashlight strength dialog)
         if (invokeTileClick(spec, "secondaryClick")) {
             lastDialogDebug = "flash->secondaryClick"
             return true
@@ -964,7 +1196,6 @@ class SystemUiBridge(
             lastDialogDebug = "flash->longClick"
             return true
         }
-        // Record available methods/fields for Diagnostics if native dialog wasn't found
         val tileInfo = tile?.let {
             val ms = it.javaClass.declaredMethods.map { m -> m.name }.distinct().take(12).joinToString(",")
             "${it.javaClass.simpleName}[$ms]"
@@ -1008,18 +1239,23 @@ class SystemUiBridge(
             }
             return
         }
-        // Flashlight: deterministic direct ON <-> OFF toggle respecting preferred intensity level
         if (s == "flashlight" || s == "torch") {
             val targetOn = !isTorchCurrentlyOn()
             val ok = setTorchLevel(if (targetOn) preferredTorchLevel() else 0)
             if (!ok) invokeTileClick(spec, "click")
             return
         }
+        if (s == "auto_brightness") {
+            toggleAutoBrightness()
+            return
+        }
+        if (s == "quickshare") {
+            openQuickShare()
+            return
+        }
 
-        // 1) Always try native live QSTileImpl first (fixes Dolby, Spatial, NetworkSwitcher, Record, Camera, Mic, etc.!)
         if (invokeTileClick(spec, "click")) return
 
-        // 2) Native controller fallbacks if tile isn't registered yet
         runCatching {
             when (s) {
                 "wifi", "internet" -> openTileDialog(spec)
@@ -1103,7 +1339,6 @@ class SystemUiBridge(
                     if (!ok) collapsePanelsAndLaunch(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                 }
 
-                "auto_brightness" -> toggleAutoBrightness()
                 "cast" -> collapsePanelsAndLaunch(Intent(Settings.ACTION_CAST_SETTINGS))
                 "alarm" -> collapsePanelsAndLaunch(Intent("android.intent.action.SHOW_ALARMS"))
                 else -> collapsePanelsAndLaunch(Intent(Settings.ACTION_SETTINGS))
@@ -1111,34 +1346,49 @@ class SystemUiBridge(
         }
     }
 
-    fun longClickTile(spec: String) {
+    fun longClickTile(spec: String) = openTileSettings(spec)
+
+    /**
+     * Direct Settings opener for long-press on ANY tile (1x1 or 2x1/1x2/2x2)
+     * and right-side tap on tiles without a popup sheet.
+     * Exception: Torch/Flashlight opens the intensity slider popup on long-press.
+     */
+    fun openTileSettings(spec: String) {
         val s = spec.lowercase()
-        // For Wi-Fi & Bluetooth, open the dedicated popup panel/sheet cleanly first on long press too
-        if (s == "wifi") {
-            openTileDialog("wifi")
-            return
-        }
-        if (s == "bt" || s == "bluetooth") {
-            openTileDialog("bt")
-            return
-        }
         if (s == "flashlight" || s == "torch" || s.contains("flashlight") || s.contains("torch")) {
             if (config.isIosStyle || config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
                 showCustomTorchDialog()
             }
             return
         }
-        // Try native QSTile longClick (opens built-in popup dialogs like Modes, custom tile prefs!)
-        if (invokeTileClick(spec, "longClick")) return
-
+        if (isDeviceLocked()) {
+            runAfterUnlock("open ${com.qsstudio.app.config.BentoItem.friendlyName(spec)} settings") {
+                openTileSettings(spec)
+            }
+            return
+        }
+        if (s == "quickshare" || s.contains("sharing") || s.contains("nearby")) {
+            val i = Intent().setClassName("com.google.android.gms", "com.google.android.gms.nearby.sharing.SettingsActivity")
+            val ok = runCatching { context.packageManager.resolveActivity(i, 0) != null }.getOrDefault(false)
+            if (ok) {
+                collapsePanelsAndLaunch(i)
+                return
+            }
+            openQuickShare()
+            return
+        }
         val intent = when {
-            s == "internet" || s == "cell" -> Intent(Settings.ACTION_NETWORK_OPERATOR_SETTINGS)
+            s == "wifi" -> Intent(Settings.ACTION_WIFI_SETTINGS)
+            s == "bt" || s == "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            s == "internet" -> Intent(Settings.ACTION_WIRELESS_SETTINGS)
+            s == "cell" -> Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
             s == "hotspot" -> Intent("android.settings.TETHER_SETTINGS")
             s == "airplane" -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
             s == "battery" -> Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
             s == "dnd" || s == "modes" -> Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
             s == "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-            s == "dark" || s == "night" || s == "auto_brightness" || s == "reduce_brightness" || s == "rotation" ->
+            s == "night" -> Intent("android.settings.NIGHT_DISPLAY_SETTINGS")
+            s == "dark" || s == "auto_brightness" || s == "reduce_brightness" || s == "rotation" ->
                 Intent(Settings.ACTION_DISPLAY_SETTINGS)
             s == "sound" || s.contains("dolby") || s.contains("audioeffect") || s.contains("vqe") ->
                 Intent(Settings.ACTION_SOUND_SETTINGS)
@@ -1146,23 +1396,87 @@ class SystemUiBridge(
             s == "alarm" -> Intent("android.intent.action.SHOW_ALARMS")
             s == "saver" || s == "datasaver" -> Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS)
             s == "sync" -> Intent(Settings.ACTION_SYNC_SETTINGS)
+            s == "nfc" -> Intent(Settings.ACTION_NFC_SETTINGS)
             s == "cameratoggle" || s == "mictoggle" -> Intent(Settings.ACTION_PRIVACY_SETTINGS)
-            s == "flashlight" || s == "torch" -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
-            s == "screenrecord" -> Intent(Settings.ACTION_SETTINGS)
-            s.contains("sharing") || s.contains("nearby") -> Intent(Settings.ACTION_SETTINGS)
+            s == "controls" || s == "devicecontrols" -> {
+                if (invokeTileClick(spec, "longClick")) return
+                Intent(Settings.ACTION_SETTINGS)
+            }
             s.startsWith("custom(") -> {
+                if (invokeTileClick(spec, "longClick")) return
                 val pkg = s.removePrefix("custom(").substringBefore("/")
                 context.packageManager.getLaunchIntentForPackage(pkg) ?: Intent(Settings.ACTION_SETTINGS)
             }
-            else -> Intent(Settings.ACTION_SETTINGS)
+            else -> {
+                if (invokeTileClick(spec, "longClick")) return
+                Intent(Settings.ACTION_SETTINGS)
+            }
         }
         collapsePanelsAndLaunch(intent)
     }
 
-    // ---- Brightness (perceptual gamma curve) ----
+    // ---- Brightness & Auto-Brightness (perceptual gamma + USER_CURRENT + temp override cleanup) ----
+
+    private fun readSystemIntForCurrentUser(key: String, defaultVal: Int): Int {
+        val forUser = runCatching {
+            val m = Settings.System::class.java.getMethod(
+                "getIntForUser",
+                android.content.ContentResolver::class.java,
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            )
+            m.invoke(null, context.contentResolver, key, defaultVal, -2) as? Int
+        }.getOrNull()
+        return forUser ?: runCatching {
+            Settings.System.getInt(context.contentResolver, key, defaultVal)
+        }.getOrDefault(defaultVal)
+    }
+
+    private fun writeSystemIntForCurrentUser(key: String, value: Int): Boolean {
+        val okUser = runCatching {
+            val m = Settings.System::class.java.getMethod(
+                "putIntForUser",
+                android.content.ContentResolver::class.java,
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            )
+            m.invoke(null, context.contentResolver, key, value, -2) as? Boolean ?: true
+        }.getOrDefault(false)
+        if (okUser) return true
+        return runCatching {
+            Settings.System.putInt(context.contentResolver, key, value)
+        }.getOrDefault(false)
+    }
+
+    private fun clearTemporaryBrightnessOverride() {
+        val dm = displayManager ?: return
+        runCatching {
+            dm.javaClass.methods.firstOrNull {
+                it.name == "setTemporaryBrightness" && it.parameterCount == 2
+            }?.invoke(dm, Display.DEFAULT_DISPLAY, Float.NaN)
+        }
+        runCatching {
+            dm.javaClass.methods.firstOrNull {
+                it.name == "setTemporaryAutoBrightnessAdjustment" && it.parameterCount == 1
+            }?.invoke(dm, Float.NaN)
+        }
+    }
 
     fun getBrightnessProgress(): Float = runCatching {
-        val raw = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+        val dm = displayManager
+        val fromDm = dm?.let {
+            runCatching {
+                it.javaClass.methods.firstOrNull { m ->
+                    m.name == "getBrightness" && m.parameterCount == 1
+                }?.invoke(it, Display.DEFAULT_DISPLAY) as? Float
+            }.getOrNull()
+        }
+        if (fromDm != null && !fromDm.isNaN() && fromDm in 0f..1f) {
+            return@runCatching fromDm.coerceIn(0.005f, 1f).pow(1f / 2.2f).coerceIn(0f, 1f)
+        }
+        val raw = readSystemIntForCurrentUser(Settings.System.SCREEN_BRIGHTNESS, 128)
         (raw.coerceIn(1, 255) / 255f).pow(1f / 2.2f).coerceIn(0f, 1f)
     }.getOrDefault(0.5f)
 
@@ -1170,44 +1484,64 @@ class SystemUiBridge(
 
     fun setBrightnessProgress(progress: Float, forceWrite: Boolean = false) {
         val linear = progress.coerceIn(0.01f, 1f).pow(2.2f).coerceIn(0.01f, 1f)
-        runCatching {
-            val dm = displayManager ?: return@runCatching
-            dm.javaClass.methods.firstOrNull {
-                it.name == "setTemporaryBrightness" && it.parameterCount == 2
-            }?.invoke(dm, Display.DEFAULT_DISPLAY, linear)
+        val dm = displayManager
+        if (!forceWrite) {
+            runCatching {
+                dm?.javaClass?.methods?.firstOrNull {
+                    it.name == "setTemporaryBrightness" && it.parameterCount == 2
+                }?.invoke(dm, Display.DEFAULT_DISPLAY, linear)
+            }
         }
         val now = System.currentTimeMillis()
         if (forceWrite || now - lastBrightnessWriteMs >= 45L) {
             lastBrightnessWriteMs = now
-            runCatching {
+            // On final commit, apply persistent brightness and clear the temporary override so
+            // Adaptive / Auto-Brightness is never stuck frozen on next toggle!
+            if (forceWrite) {
+                val appliedDm = runCatching {
+                    val m = dm?.javaClass?.methods?.firstOrNull {
+                        it.name == "setBrightness" && it.parameterCount == 2
+                    } ?: return@runCatching false
+                    m.invoke(dm, Display.DEFAULT_DISPLAY, linear)
+                    true
+                }.getOrDefault(false)
+                clearTemporaryBrightnessOverride()
+                if (!appliedDm) {
+                    val value = (linear * 255f).roundToInt().coerceIn(1, 255)
+                    writeSystemIntForCurrentUser(Settings.System.SCREEN_BRIGHTNESS, value)
+                }
+            } else {
                 val value = (linear * 255f).roundToInt().coerceIn(1, 255)
-                Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, value)
+                writeSystemIntForCurrentUser(Settings.System.SCREEN_BRIGHTNESS, value)
             }
         }
     }
 
     fun toggleAutoBrightness() {
         runCatching {
-            val cur = Settings.System.getInt(
-                context.contentResolver,
-                Settings.System.SCREEN_BRIGHTNESS_MODE,
+            val wasAuto = isAutoBrightnessEnabled()
+            val next = if (wasAuto) {
                 Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
-            )
-            val next = if (cur == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC)
-                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
-            else
+            } else {
                 Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
-            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, next)
+            }
+            // Always release any stuck temporary brightness override before switching mode!
+            clearTemporaryBrightnessOverride()
+            writeSystemIntForCurrentUser(Settings.System.SCREEN_BRIGHTNESS_MODE, next)
+            // Verify write took effect; fall back to native auto_brightness tile click if blocked
+            if (isAutoBrightnessEnabled() == wasAuto) {
+                invokeTileClick("auto_brightness", "click")
+            }
+            invalidateTileCache("auto_brightness")
+            onTileStateChanged?.invoke("auto_brightness")
         }
     }
 
-    fun isAutoBrightnessEnabled(): Boolean = runCatching {
-        Settings.System.getInt(
-            context.contentResolver,
+    fun isAutoBrightnessEnabled(): Boolean =
+        readSystemIntForCurrentUser(
             Settings.System.SCREEN_BRIGHTNESS_MODE,
             Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
         ) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
-    }.getOrDefault(false)
 
     // ---- Media Volume ----
 
@@ -1237,9 +1571,10 @@ class SystemUiBridge(
         val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
         val next = if (cur > 0) 0 else lastNonZeroVolume.coerceAtLeast(1)
         runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0) }
+        onTileStateChanged?.invoke("volume_mute")
     }
 
-    // ---- Ringer Mode (AxionOS 2.8 3-way slider: 0=Silent, 1=Vibrate, 2=Ring) ----
+    // ---- Ringer Mode (0=Silent, 1=Vibrate, 2=Ring) ----
 
     fun getRingerModeIndex(): Int {
         val am = audioManager ?: return 2
@@ -1282,7 +1617,6 @@ class SystemUiBridge(
             runAfterUnlock("view Running Services") { openForegroundServicesDialog() }
             return
         }
-        // Fallback opens Running Services / App Info cleanly across ROMs if FgsManager is uncaptured
         runCatching {
             val i = Intent(Settings.ACTION_SETTINGS).apply {
                 putExtra(":settings:show_fragment", "com.android.settings.applications.RunningServices")
@@ -1307,14 +1641,12 @@ class SystemUiBridge(
     }
 
     fun getActiveMediaController(): MediaController? {
-        // 1) Token captured directly from SystemUI MediaDataManager (return immediately if actively playing)
         val capController = SystemUiRegistry.capturedMedia?.token?.let { controllerForToken(it) }
         val capState = capController?.playbackState?.state
         if (capState == PlaybackState.STATE_PLAYING || capState == PlaybackState.STATE_BUFFERING) {
             return capController
         }
 
-        // 2) Check live sessions across all users so a newer playing app always beats a stale paused token
         val forAll = runCatching {
             val msm = mediaSessionManager ?: return@runCatching null
             val m = msm.javaClass.methods.firstOrNull {
@@ -1338,7 +1670,6 @@ class SystemUiBridge(
             return forAll
         }
 
-        // 3) Standard getActiveSessions(null)
         val def = runCatching {
             val sessions = mediaSessionManager?.getActiveSessions(null) ?: return@runCatching null
             lastMediaDebug = "defaultSessions=${sessions.size}"
@@ -1385,7 +1716,7 @@ class SystemUiBridge(
         val durationMs = md?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
         var positionMs = pb?.position?.coerceAtLeast(0L) ?: 0L
         if (pb != null && isPlayingLive && pb.lastPositionUpdateTime > 0L) {
-            val delta = android.os.SystemClock.elapsedRealtime() - pb.lastPositionUpdateTime
+            val delta = SystemClock.elapsedRealtime() - pb.lastPositionUpdateTime
             if (delta > 0L) {
                 positionMs = (positionMs + (delta * pb.playbackSpeed).toLong())
                     .let { if (durationMs > 0L) it.coerceIn(0L, durationMs) else it }
@@ -1457,7 +1788,6 @@ class SystemUiBridge(
 
         collapsePanelsOnly()
 
-        // 1) Try PendingIntent from MediaData / MediaSession with BAL allowed (Android 14–17)
         val pi = cap?.clickIntent ?: c?.sessionActivity
         if (pi != null) {
             val piOk = runCatching {
@@ -1466,7 +1796,7 @@ class SystemUiBridge(
                     runCatching {
                         opts.javaClass.methods.firstOrNull {
                             it.name == "setPendingIntentBackgroundActivityStartMode" && it.parameterCount == 1
-                        }?.invoke(opts, 1) // MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        }?.invoke(opts, 1)
                     }
                 }
                 if (Build.VERSION.SDK_INT >= 34) {
@@ -1479,7 +1809,6 @@ class SystemUiBridge(
             if (piOk) return
         }
 
-        // 2) Direct launch intent for the exact playing package (YouTube, YT Music, Spotify, etc.)
         if (!pkg.isNullOrBlank()) {
             val launch = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
             if (launch != null) {
@@ -1488,7 +1817,6 @@ class SystemUiBridge(
             }
         }
 
-        // 3) Generic music app fallback
         launchIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC))
     }
 

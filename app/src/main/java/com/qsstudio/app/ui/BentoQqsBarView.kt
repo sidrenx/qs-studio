@@ -529,9 +529,10 @@ class BentoQqsBarView(
                 setOnClickListener {
                     BentoMotion.pulsePop(this)
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
-                    bridge.clickTile(spec)
-                    postDelayed({ refreshAll() }, 200)
-                    postDelayed({ refreshAll() }, 560)
+                    bridge.toggleTileDirect(spec)
+                post { refreshTilePublic(spec) }
+                postDelayed({ refreshAll() }, 180)
+                postDelayed({ refreshAll() }, 500)
                 }
                 setOnLongClickListener {
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
@@ -697,11 +698,21 @@ class BentoQqsBarView(
 
     fun refreshTilePublic(spec: String) {
         connectivityViews.forEach { it.refresh() }
-        val matching = holders.filter { it.spec.equals(spec, ignoreCase = true) }
+        if (spec.equals("auto_brightness", ignoreCase = true) || spec.equals("volume_mute", ignoreCase = true)) {
+            refreshAll()
+            return
+        }
+        val targetKey = com.qsstudio.app.config.BentoItem.canonicalKey(spec)
+        val matching = holders.filter {
+            it.spec.equals(spec, ignoreCase = true) ||
+                com.qsstudio.app.config.BentoItem.canonicalKey(it.spec) == targetKey
+        }
         if (matching.isEmpty()) return
         val pal = currentPalette()
-        val state = bridge.readTileState(matching.first().spec)
-        matching.forEach { applyHolderState(it, state, pal, animate = true) }
+        matching.forEach { holder ->
+            val state = bridge.readTileState(holder.spec)
+            applyHolderState(holder, state, pal, animate = true)
+        }
     }
 
     private fun applyHolderState(h: Holder, state: TileUiState, pal: com.qsstudio.app.config.QsPalette, animate: Boolean) {

@@ -160,12 +160,58 @@ object QsBentoHook {
 
                     Intent.ACTION_SCREEN_OFF -> {
                         stopMediaTicker()
-                        mainHandler.post { bentoViewRef?.get()?.exitEditMode(save = false) }
+                        mainHandler.post {
+                            bentoViewRef?.get()?.exitEditMode(save = false)
+                            bentoViewRef?.get()?.resetToMainPage()
+                        }
                         com.qsstudio.app.ui.SystemUiDialogs.dismissActive()
+                        com.qsstudio.app.ui.IosExpandedOverlay.dismissActive()
+                        com.qsstudio.app.ui.IosTorchOverlay.dismissActive()
                     }
 
                     "android.media.VOLUME_CHANGED_ACTION" -> {
                         mainHandler.post { bentoViewRef?.get()?.refreshSliders() }
+                    }
+
+                    android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED,
+                    android.bluetooth.BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED,
+                    android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED,
+                    android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED,
+                    android.bluetooth.BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED,
+                    android.bluetooth.BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED -> {
+                        enqueueTileRefresh("bt")
+                    }
+
+                    android.net.wifi.WifiManager.WIFI_STATE_CHANGED_ACTION,
+                    android.net.wifi.WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
+                        enqueueTileRefresh("wifi")
+                        enqueueTileRefresh("internet")
+                    }
+
+                    Intent.ACTION_AIRPLANE_MODE_CHANGED -> {
+                        enqueueTileRefresh("airplane")
+                        enqueueTileRefresh("wifi")
+                        enqueueTileRefresh("cell")
+                    }
+
+                    android.app.NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
+                        enqueueTileRefresh("dnd")
+                        enqueueTileRefresh("modes")
+                    }
+
+                    android.media.AudioManager.RINGER_MODE_CHANGED_ACTION -> {
+                        mainHandler.post {
+                            bentoViewRef?.get()?.refreshAllStates()
+                            qqsBarRef?.get()?.refreshAll()
+                        }
+                    }
+
+                    android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+                        enqueueTileRefresh("battery")
+                    }
+
+                    android.location.LocationManager.MODE_CHANGED_ACTION -> {
+                        enqueueTileRefresh("location")
                     }
                 }
             }
@@ -239,9 +285,35 @@ object QsBentoHook {
         }
     }
 
+    private fun enqueueTileRefresh(spec: String) {
+        bridgeRef?.invalidateTileCache(spec)
+        pendingTileSpecs.add(spec)
+        if (!tileFlushScheduled) {
+            tileFlushScheduled = true
+            mainHandler.postDelayed(tileFlushRunnable, 16L)
+        }
+    }
+
     private val brightnessObserver = object : ContentObserver(mainHandler) {
         override fun onChange(selfChange: Boolean) {
             runCatching { bentoViewRef?.get()?.refreshSliders() }
+        }
+    }
+
+    private val quickStateObserver = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean, uri: android.net.Uri?) {
+            val key = uri?.lastPathSegment.orEmpty()
+            when (key) {
+                "mobile_data" -> { enqueueTileRefresh("cell"); enqueueTileRefresh("internet") }
+                Settings.Global.AIRPLANE_MODE_ON -> enqueueTileRefresh("airplane")
+                Settings.System.ACCELEROMETER_ROTATION -> enqueueTileRefresh("rotation")
+                Settings.System.SCREEN_BRIGHTNESS_MODE -> {
+                    enqueueTileRefresh("auto_brightness")
+                    mainHandler.post { bentoViewRef?.get()?.refreshSliders() }
+                }
+                "night_display_activated" -> enqueueTileRefresh("night")
+                "reduce_bright_colors_activated" -> enqueueTileRefresh("reduce_brightness")
+            }
         }
     }
 
@@ -386,16 +458,24 @@ object QsBentoHook {
                         val expanded = param.args.firstOrNull() as? Boolean ?: return
                         com.qsstudio.app.config.MicroLogger.log("EXP", "setExpanded($expanded) split=${isSplitShadeLandscape()} qs=${"%.3f".format(lastQsExpansion)} panel=${"%.3f".format(lastPanelExpansion)} prevLand=${"%.3f".format(prevLandPull)}")
                         if (!expanded) {
-                            cancelExpandAnimator()
-                            editModeBypass = false
-                            val animateLandClose = isSplitShadeLandscape() && prevLandPull > 0.4f &&
-                                bentoViewRef?.get()?.visibility == View.VISIBLE
-                            val closeFrom = prevLandPull
-                            prevLandPull = 0f
-                            lastQsExpansion = 0f
-                            lastPanelExpansion = 0f
-                            bentoViewRef?.get()?.exitEditMode(save = false)
-                            com.qsstudio.app.ui.SystemUiDialogs.dismissActive()
+                                // While in Edit Mode (unlocked), keep Edit Mode locked until user taps Done or Back!
+                                if (bentoViewRef?.get()?.isEditing == true && bridgeRef?.isDeviceLocked() != true) {
+                                    applyVisibility()
+                                    return@runCatching
+                                }
+                                cancelExpandAnimator()
+                                editModeBypass = false
+                                val animateLandClose = isSplitShadeLandscape() && prevLandPull > 0.4f &&
+                                    bentoViewRef?.get()?.visibility == View.VISIBLE
+                                val closeFrom = prevLandPull
+                                prevLandPull = 0f
+                                lastQsExpansion = 0f
+                                lastPanelExpansion = 0f
+                                bentoViewRef?.get()?.exitEditMode(save = false)
+                                bentoViewRef?.get()?.resetToMainPage()
+                                com.qsstudio.app.ui.SystemUiDialogs.dismissActive()
+                                com.qsstudio.app.ui.IosExpandedOverlay.dismissActive()
+                                com.qsstudio.app.ui.IosTorchOverlay.dismissActive()
                             if (animateLandClose) {
                                 animateLandProgress(closeFrom, 0f, 210L, com.qsstudio.app.ui.BentoMotion.emphasizedAccel)
                             } else {
@@ -426,15 +506,22 @@ object QsBentoHook {
                     val visible = param.args.firstOrNull() as? Boolean ?: return
                     com.qsstudio.app.config.MicroLogger.logIfChanged("qs_vis", "EXP", "setQsVisible($visible) split=${isSplitShadeLandscape()}")
                     if (!visible) {
-                        cancelExpandAnimator()
-                        val animateLandClose = isSplitShadeLandscape() && prevLandPull > 0.4f &&
-                            bentoViewRef?.get()?.visibility == View.VISIBLE
-                        val closeFrom = prevLandPull
-                        prevLandPull = 0f
-                        lastQsExpansion = 0f
-                        lastPanelExpansion = 0f
-                        bentoViewRef?.get()?.exitEditMode(save = false)
-                        com.qsstudio.app.ui.SystemUiDialogs.dismissActive()
+                            if (bentoViewRef?.get()?.isEditing == true && bridgeRef?.isDeviceLocked() != true) {
+                                applyVisibility()
+                                return
+                            }
+                            cancelExpandAnimator()
+                            val animateLandClose = isSplitShadeLandscape() && prevLandPull > 0.4f &&
+                                bentoViewRef?.get()?.visibility == View.VISIBLE
+                            val closeFrom = prevLandPull
+                            prevLandPull = 0f
+                            lastQsExpansion = 0f
+                            lastPanelExpansion = 0f
+                            bentoViewRef?.get()?.exitEditMode(save = false)
+                            bentoViewRef?.get()?.resetToMainPage()
+                            com.qsstudio.app.ui.SystemUiDialogs.dismissActive()
+                            com.qsstudio.app.ui.IosExpandedOverlay.dismissActive()
+                            com.qsstudio.app.ui.IosTorchOverlay.dismissActive()
                         if (animateLandClose) {
                             animateLandProgress(closeFrom, 0f, 200L, com.qsstudio.app.ui.BentoMotion.emphasizedAccel)
                         } else {
@@ -678,6 +765,12 @@ object QsBentoHook {
             tag = "axion_bento_qs_root"
             visibility = View.GONE
             alpha = 0f
+            onEditModeChanged = { editing ->
+                if (editing) {
+                    installShadeRootTouchForwarder(this)
+                    applyVisibility()
+                }
+            }
         }
 
         // Compact Bento QQS strip (single swipe notification shade)
@@ -857,29 +950,32 @@ object QsBentoHook {
         return null
     }
 
-    private fun dispatchToQqsLocal(qqs: BentoQqsBarView, ev: android.view.MotionEvent) {
-        qqs.getLocationOnScreen(qqsScreenLoc)
+    private fun dispatchToViewLocal(target: View, ev: android.view.MotionEvent) {
+        target.getLocationOnScreen(qqsScreenLoc)
         val copy = android.view.MotionEvent.obtain(ev)
         val dx = ev.rawX - ev.x - qqsScreenLoc[0]
         val dy = ev.rawY - ev.y - qqsScreenLoc[1]
         copy.offsetLocation(dx, dy)
-        runCatching { qqs.dispatchTouchEvent(copy) }
+        runCatching { target.dispatchTouchEvent(copy) }
         copy.recycle()
     }
 
-    private fun installShadeRootTouchForwarder(qqs: BentoQqsBarView) {
-        val winRoot = qqs.rootView ?: return
-        if (winRoot === qqs || winRoot === rootFrameRef?.get()) return
+    private fun dispatchToQqsLocal(qqs: BentoQqsBarView, ev: android.view.MotionEvent) =
+        dispatchToViewLocal(qqs, ev)
+
+    private fun installShadeRootTouchForwarder(anchor: View) {
+        val winRoot = anchor.rootView ?: return
+        if (winRoot === anchor || winRoot === rootFrameRef?.get()) return
         if (shadeRootRef?.get() !== winRoot) {
             shadeRootRef = WeakReference(winRoot)
         }
         val cls = winRoot.javaClass
         if (cls == FrameLayout::class.java || cls == ViewGroup::class.java) return
-        if (!loggedQqsHierarchy && qqs.isAttachedToWindow) {
+        if (!loggedQqsHierarchy && anchor is BentoQqsBarView && anchor.isAttachedToWindow) {
             loggedQqsHierarchy = true
             runCatching {
                 val sb = StringBuilder("[QsStudio] QQS hierarchy: ")
-                var cur: View? = qqs
+                var cur: View? = anchor
                 var depth = 0
                 while (cur != null && depth < 6) {
                     val clip = if (cur is ViewGroup) cur.clipChildren else true
@@ -900,6 +996,14 @@ object QsBentoHook {
                     if (param.thisObject !== shadeRootRef?.get()) return
                     runCatching {
                         val ev = param.args.firstOrNull() as? android.view.MotionEvent ?: return@runCatching
+                        // EDIT MODE LOCK: route ALL shade touches strictly into BentoQsView so SystemUI
+                        // can NEVER reveal notifications or dismiss Edit Mode until Done / Back is tapped!
+                        val curBento = bentoViewRef?.get()
+                        if (curBento != null && curBento.isEditing && curBento.visibility == View.VISIBLE && curBento.isAttachedToWindow) {
+                            dispatchToViewLocal(curBento, ev)
+                            param.result = true
+                            return@runCatching
+                        }
                         val curQqs = qqsBarRef?.get() ?: run {
                             qqsTouchCaptured = false
                             return@runCatching
@@ -992,6 +1096,7 @@ object QsBentoHook {
             (qqsEnter * (1f - qqsExit)).coerceIn(0f, 1f)
         } else 0f
 
+        val editLocked = active && bento.isEditing && bridgeRef?.isDeviceLocked() != true
         val bentoRaw = if (!active) {
             0f
         } else if (isSplitLand) {
@@ -999,12 +1104,12 @@ object QsBentoHook {
         } else if (qsExp > 0.04f) {
             ((qsExp - 0.04f) / 0.44f).coerceIn(0f, 1f)
         } else 0f
-        val bentoAlpha = if (isSplitLand) {
+        val bentoAlpha = if (editLocked) 1f else if (isSplitLand) {
             smoothStep(((landPull - 0.01f) / 0.55f).coerceIn(0f, 1f))
         } else {
             smoothStep(bentoRaw)
         }
-        val bentoMotion = com.qsstudio.app.ui.BentoMotion.emphasizedDecel.getInterpolation(bentoRaw)
+        val bentoMotion = if (editLocked) 1f else com.qsstudio.app.ui.BentoMotion.emphasizedDecel.getInterpolation(bentoRaw)
 
         val anyCustomVisible = active && (bentoAlpha > 0.01f || qqsAlpha > 0.01f)
 
@@ -1041,7 +1146,10 @@ object QsBentoHook {
                     bento.scaleY = bScale
                 }
             } else {
-                bentoWasShown = false
+                if (bentoWasShown) {
+                    bentoWasShown = false
+                    bento.resetToMainPage()
+                }
                 if (bento.layerType != View.LAYER_TYPE_NONE) bento.setLayerType(View.LAYER_TYPE_NONE, null)
                 bento.alpha = 0f
                 bento.translationY = 0f
@@ -1229,6 +1337,19 @@ object QsBentoHook {
                 addAction(QsConfig.ACTION_RESET_SAFE_MODE)
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction("android.media.VOLUME_CHANGED_ACTION")
+                addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
+                addAction(android.bluetooth.BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
+                addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED)
+                addAction(android.bluetooth.BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+                addAction(android.bluetooth.BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
+                addAction(android.net.wifi.WifiManager.WIFI_STATE_CHANGED_ACTION)
+                addAction(android.net.wifi.WifiManager.NETWORK_STATE_CHANGED_ACTION)
+                addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+                addAction(android.app.NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+                addAction(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION)
+                addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+                addAction(android.location.LocationManager.MODE_CHANGED_ACTION)
             }
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                 ctx.applicationContext.registerReceiver(configReceiver, filter, Context.RECEIVER_EXPORTED)
@@ -1242,6 +1363,16 @@ object QsBentoHook {
                 false,
                 brightnessObserver
             )
+            listOf(
+                Settings.Global.getUriFor("mobile_data"),
+                Settings.Global.getUriFor(Settings.Global.AIRPLANE_MODE_ON),
+                Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION),
+                Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE),
+                Settings.Secure.getUriFor("night_display_activated"),
+                Settings.Secure.getUriFor("reduce_bright_colors_activated")
+            ).forEach { uri ->
+                runCatching { ctx.contentResolver.registerContentObserver(uri, false, quickStateObserver) }
+            }
         }
     }
 

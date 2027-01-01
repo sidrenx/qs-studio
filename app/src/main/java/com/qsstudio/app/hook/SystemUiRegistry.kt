@@ -33,6 +33,7 @@ object SystemUiRegistry {
     @Volatile var internetInteractorRef: WeakReference<Any>? = null
     @Volatile var flashlightDialogDelegateRef: WeakReference<Any>? = null
     @Volatile var flashlightInteractorRef: WeakReference<Any>? = null
+    @Volatile var modesDialogDelegateRef: WeakReference<Any>? = null
     @Volatile var splitShadeControllerRef: WeakReference<Any>? = null
 
     // Live native statusbar controllers
@@ -153,11 +154,25 @@ object SystemUiRegistry {
         }
 
         // 4) Capture native controllers for instant direct toggles
+        listOf(
+            "com.android.systemui.statusbar.policy.ui.dialog.ModesDialogDelegate",
+            "com.android.systemui.qs.tiles.dialog.ModesDialogDelegate",
+            "com.android.systemui.statusbar.policy.ZenModeDialogDelegate"
+        ).forEach { hookConstructors(cl, it) { obj -> modesDialogDelegateRef = WeakReference(obj) } }
+
         hookConstructors(cl, "com.android.systemui.statusbar.policy.BluetoothControllerImpl") { obj ->
             bluetoothControllerRef = WeakReference(obj)
         }
+        listOf("onBluetoothStateChanged", "onConnectionStateChanged", "onActiveDeviceChanged", "onDeviceAttributesChanged", "fireStateChange").forEach { mName ->
+            hookMethodAll(cl, "com.android.systemui.statusbar.policy.BluetoothControllerImpl", mName) {
+                onTileUpdated?.invoke("bt")
+            }
+        }
         hookConstructors(cl, "com.android.systemui.statusbar.policy.HotspotControllerImpl") { obj ->
             hotspotControllerRef = WeakReference(obj)
+        }
+        hookMethodAll(cl, "com.android.systemui.statusbar.policy.HotspotControllerImpl", "fireHotspotChangedCallback") {
+            onTileUpdated?.invoke("hotspot")
         }
         hookConstructors(cl, "com.android.systemui.statusbar.policy.BatteryControllerImpl") { obj ->
             batteryControllerRef = WeakReference(obj)
