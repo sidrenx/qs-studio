@@ -26,6 +26,7 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -144,20 +145,29 @@ class OneUiPanelView(
     private data class ConnPillHolder(
         val spec: String,
         val glass: IosGlassDrawable,
+        val badgeView: View,
         val badgeBg: GradientDrawable,
         val iconDr: BentoIconDrawable,
         val titleTv: TextView,
         val subTv: TextView,
-        val chevron: View
+        val chevron: View,
+        var curBgColor: Int = Color.TRANSPARENT,
+        var bgAnim: ValueAnimator? = null,
+        var initialized: Boolean = false
     )
 
     private data class ToggleHolder(
         val spec: String,
+        val circleView: View,
         val circleBg: GradientDrawable,
         val iconView: ImageView,
         val iconDr: BentoIconDrawable,
         val labelTv: TextView,
-        val nativeIcon: android.graphics.drawable.Drawable?
+        val nativeIcon: android.graphics.drawable.Drawable?,
+        var curBgColor: Int = Color.TRANSPARENT,
+        var bgAnim: ValueAnimator? = null,
+        var initialized: Boolean = false,
+        var lastRingerMode: Int = -1
     )
 
     private val connHolders = mutableListOf<ConnPillHolder>()
@@ -172,7 +182,10 @@ class OneUiPanelView(
     private var mediaScrubber: OneUiThinScrubber? = null
     private var mediaDurationMs: Long = 0L
     private var lastMediaArtGen: Int = 0
-    private var lastMediaPlaying: Boolean = false
+    private var lastMediaPlaying: Boolean? = null
+    private val normalCardViews = mutableListOf<View>()
+    private val cardRowTargets = mutableMapOf<String, View>()
+    private var lastExpansionProgress = 1f
 
     // Sliders card refs
     private var brightSlider: VerticalSliderView? = null
@@ -254,6 +267,28 @@ class OneUiPanelView(
         externalTopClearancePx = topPx
         if (outerCol.paddingTop != topPx) {
             outerCol.setPadding(0, topPx, 0, 0)
+        }
+    }
+
+    /** Finger-locked staggered depth cascade across the 5 modular One UI cards during pull-down. */
+    fun setExpansionProgress(progress: Float) {
+        val p = progress.coerceIn(0f, 1f)
+        lastExpansionProgress = p
+        if (isEditing || normalCardViews.isEmpty()) return
+        if (p >= 0.999f) {
+            normalCardViews.forEach { card ->
+                if (card.translationY != 0f) card.translationY = 0f
+                if (card.scaleX != 1f) card.scaleX = 1f
+                if (card.scaleY != 1f) card.scaleY = 1f
+            }
+            return
+        }
+        val inv = 1f - p
+        normalCardViews.forEachIndexed { idx, card ->
+            card.translationY = -inv * sdpF(5f + idx * 7f)
+            val sc = 1f - inv * (0.014f + idx * 0.004f)
+            card.scaleX = sc
+            card.scaleY = sc
         }
     }
 
@@ -519,10 +554,16 @@ class OneUiPanelView(
         return super.dispatchTouchEvent(ev)
     }
 
+    private fun cancelTileAnimators() {
+        connHolders.forEach { it.bgAnim?.cancel(); it.bgAnim = null }
+        toggleHolders.forEach { it.bgAnim?.cancel(); it.bgAnim = null }
+    }
+
     override fun onDetachedFromWindow() {
         removeCallbacks(dragLongRunnable)
         removeCallbacks(clearResetConfirmRunnable)
         removeCallbacks(clearStatusToastRunnable)
+        cancelTileAnimators()
         clearGhost()
         super.onDetachedFromWindow()
     }
@@ -585,6 +626,18 @@ class OneUiPanelView(
         if (w > 0) {
             rebuild(w)
             scrollView.scrollTo(0, 0)
+            bodyCol.animate().cancel()
+            bodyCol.alpha = 0f
+            bodyCol.translationY = sdpF(14f)
+            bodyCol.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(220L)
+                .setInterpolator(BentoMotion.emphasizedDecel)
+                .start()
+            editActionSlot.animate().cancel()
+            editActionSlot.alpha = 0f
+            editActionSlot.animate().alpha(1f).setDuration(180L).start()
         }
     }
 
@@ -633,7 +686,22 @@ class OneUiPanelView(
         editActionSlot.removeAllViews()
         onEditModeChanged?.invoke(false)
         val w = if (width > 0) width else resources.displayMetrics.widthPixels
-        if (w > 0) rebuild(w)
+        if (w > 0) {
+            rebuild(w)
+            setExpansionProgress(1f)
+            refreshMedia()
+            bodyCol.animate().cancel()
+            bodyCol.alpha = 0.25f
+            bodyCol.scaleX = 0.97f
+            bodyCol.scaleY = 0.97f
+            bodyCol.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(230L)
+                .setInterpolator(BentoMotion.emphasizedDecel)
+                .start()
+        }
     }
 
     private fun resolveCardsAndToggles(): Pair<List<String>, List<String>> {
@@ -677,6 +745,7 @@ class OneUiPanelView(
         lastOrient = resources.configuration.orientation
         lastNight = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
 
+        cancelTileAnimators()
         headerSlot.removeAllViews()
         editActionSlot.removeAllViews()
         bodyCol.removeAllViews()
@@ -684,6 +753,8 @@ class OneUiPanelView(
         toggleHolders.clear()
         toggleDotViews.clear()
         dragTargets.clear()
+        normalCardViews.clear()
+        cardRowTargets.clear()
         togglesPager = null
         mediaCardGlass = null
         mediaArtView = null
@@ -694,6 +765,7 @@ class OneUiPanelView(
         brightSlider = null
         volSlider = null
         lastMediaArtGen = 0
+        lastMediaPlaying = null
         clearGhost()
 
         val pal = config.resolvePalette(context)
@@ -756,6 +828,7 @@ class OneUiPanelView(
             }
         }
 
+        normalCardViews.addAll(cardViews)
         if (isLand && !isSplitLand && cardViews.size >= 2) {
             val splitRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             val leftCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -916,7 +989,12 @@ class OneUiPanelView(
         editActionSlot.addView(hintBar, LayoutParams(LayoutParams.MATCH_PARENT, barH))
     }
 
-    private fun refreshEditBodyOnly(oldPositions: Map<String, IntArray>? = null, skipDragIdx: Int = -1) {
+    private fun refreshEditBodyOnly(
+        oldPositions: Map<String, IntArray>? = null,
+        skipDragIdx: Int = -1,
+        oldCardYs: Map<String, Int>? = null,
+        tabSlideDir: Int = 0
+    ) {
         if (!isEditing) return
         val savedY = scrollView.scrollY
         val pal = config.resolvePalette(context)
@@ -926,6 +1004,7 @@ class OneUiPanelView(
 
         bodyCol.removeAllViews()
         dragTargets.clear()
+        cardRowTargets.clear()
 
         when (editTab) {
             0 -> buildEditCardsTab(dark, accent, tokens)
@@ -968,6 +1047,32 @@ class OneUiPanelView(
                                     .start()
                             }
                         }
+                    }
+                    if (!oldCardYs.isNullOrEmpty()) {
+                        cardRowTargets.forEach { (id, v) ->
+                            val prevTop = oldCardYs[id] ?: return@forEach
+                            val dy = (prevTop - v.top).toFloat()
+                            if (abs(dy) > 1.5f) {
+                                v.animate().cancel()
+                                v.translationY = dy
+                                v.animate()
+                                    .translationY(0f)
+                                    .setDuration(220L)
+                                    .setInterpolator(BentoMotion.emphasizedDecel)
+                                    .start()
+                            }
+                        }
+                    }
+                    if (tabSlideDir != 0) {
+                        bodyCol.animate().cancel()
+                        bodyCol.alpha = 0.35f
+                        bodyCol.translationX = tabSlideDir * sdpF(18f)
+                        bodyCol.animate()
+                            .alpha(1f)
+                            .translationX(0f)
+                            .setDuration(190L)
+                            .setInterpolator(BentoMotion.emphasizedDecel)
+                            .start()
                     }
                     return true
                 }
@@ -1110,6 +1215,7 @@ class OneUiPanelView(
                 }
                 setOnClickListener {
                     if (editTab != idx) {
+                        val slideDir = if (idx > editTab) 1 else -1
                         editTab = idx
                         selectedToggleIdx = -1
                         selectedCompactIdx = -1
@@ -1118,7 +1224,7 @@ class OneUiPanelView(
                         if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
                         refreshEditChrome()
                         refreshEditActionSlot()
-                        refreshEditBodyOnly()
+                        refreshEditBodyOnly(tabSlideDir = slideDir)
                         scrollView.scrollTo(0, 0)
                     }
                 }
@@ -1231,10 +1337,11 @@ class OneUiPanelView(
                     setOnClickListener {
                         val dest = (idx + delta).coerceIn(0, editCardOrder.lastIndex)
                         if (dest != idx) {
+                            val oldYs = cardRowTargets.mapValues { (_, v) -> v.top }
                             val moved = editCardOrder.removeAt(idx)
                             editCardOrder.add(dest, moved)
                             if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
-                            refreshEditBodyOnly()
+                            refreshEditBodyOnly(oldCardYs = oldYs)
                         }
                     }
                 }
@@ -1265,6 +1372,7 @@ class OneUiPanelView(
             }
             rowCard.addView(sw, LinearLayout.LayoutParams(sdp(46f), sdp(26f)))
 
+            cardRowTargets[cardId] = rowCard
             bodyCol.addView(rowCard, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                 if (idx > 0) topMargin = sdp(10f)
             })
@@ -1940,7 +2048,7 @@ class OneUiPanelView(
         val chev = makeChevron(OneUiSemanticColors.secondaryText(dark))
         pill.addView(chev, LinearLayout.LayoutParams(sdp(12f), sdp(12f)))
 
-        connHolders.add(ConnPillHolder(spec, glass, badgeBg, iconDr, titleTv, subTv, chev))
+        connHolders.add(ConnPillHolder(spec, glass, badge, badgeBg, iconDr, titleTv, subTv, chev))
         return pill
     }
 
@@ -2001,7 +2109,11 @@ class OneUiPanelView(
                         }
                         cell.setOnLongClickListener {
                             if (config.sliderHaptics) BentoMotion.performHaptic(cell, BentoMotion.HapticKind.LONG_PRESS)
-                            bridge.openTileSettings(spec)
+                            if (spec.equals("flashlight", true) || spec.equals("torch", true)) {
+                                bridge.openTorchDialog(circle)
+                            } else {
+                                bridge.openTileSettings(spec)
+                            }
                             true
                         }
                         val lbl = TextView(context).apply {
@@ -2017,7 +2129,7 @@ class OneUiPanelView(
                         }
                         cell.addView(circle, LinearLayout.LayoutParams(circleSz, circleSz))
                         cell.addView(lbl, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-                        toggleHolders.add(ToggleHolder(spec, cBg, iv, iconDr, lbl, nativeIcon))
+                        toggleHolders.add(ToggleHolder(spec, circle, cBg, iv, iconDr, lbl, nativeIcon))
                     }
                     row.addView(cell, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                 }
@@ -2031,6 +2143,7 @@ class OneUiPanelView(
         if (usePager) {
             val pager = QsHorizontalPager(context).apply {
                 onPageChanged = { pg -> updateToggleDots(pg) }
+                onScrollProgress = { pos -> updateToggleDotsContinuous(pos) }
             }
             pager.setPages(chunks.map { buildGridChunk(it) }, 0)
             togglesPager = pager
@@ -2056,19 +2169,35 @@ class OneUiPanelView(
     }
 
     private fun updateToggleDots(activeIdx: Int) {
+        updateToggleDotsContinuous(activeIdx.toFloat())
+    }
+
+    private fun updateToggleDotsContinuous(pos: Float) {
+        if (toggleDotViews.isEmpty()) return
         val pal = config.resolvePalette(context)
         val actCol = pal.accent
         val inactCol = if (pal.isDark) Color.argb(90, 255, 255, 255) else Color.argb(72, 24, 28, 36)
+        val minW = sdp(6f)
+        val maxW = sdp(14f)
+        val h = sdp(6f)
         toggleDotViews.forEachIndexed { idx, v ->
-            val sel = idx == activeIdx
-            val lp = v.layoutParams as? LinearLayout.LayoutParams ?: return@forEachIndexed
-            lp.width = sdp(if (sel) 14f else 6f)
-            lp.height = sdp(6f)
-            v.layoutParams = lp
-            v.background = GradientDrawable().apply {
-                cornerRadius = 999f
-                setColor(if (sel) actCol else inactCol)
+            val weight = (1f - abs(pos - idx)).coerceIn(0f, 1f)
+            val w = (minW + (maxW - minW) * weight).roundToInt()
+            val lp = v.layoutParams as? LinearLayout.LayoutParams
+            if (lp != null && (lp.width != w || lp.height != h)) {
+                lp.width = w
+                lp.height = h
+                v.layoutParams = lp
             }
+            val a = (Color.alpha(inactCol) + (Color.alpha(actCol) - Color.alpha(inactCol)) * weight).roundToInt()
+            val r = (Color.red(inactCol) + (Color.red(actCol) - Color.red(inactCol)) * weight).roundToInt()
+            val g = (Color.green(inactCol) + (Color.green(actCol) - Color.green(inactCol)) * weight).roundToInt()
+            val b = (Color.blue(inactCol) + (Color.blue(actCol) - Color.blue(inactCol)) * weight).roundToInt()
+            val gd = (v.background as? GradientDrawable) ?: GradientDrawable().also {
+                it.cornerRadius = 999f
+                v.background = it
+            }
+            gd.setColor(Color.argb(a, r, g, b))
         }
     }
 
@@ -2170,10 +2299,22 @@ class OneUiPanelView(
             setPadding(0, sdp(6f), 0, 0)
         }
         val fg = OneUiSemanticColors.primaryText(dark)
-        val prevBtn = makeMediaBtn(BentoIcon.PREV, sdp(18f), fg) { bridge.mediaPrev(); postDelayed({ refreshMedia() }, 180L) }
-        val playBtn = makeMediaBtn(BentoIcon.PLAY, sdp(22f), fg) { bridge.mediaPlayPause(); postDelayed({ refreshMedia() }, 180L) }
+        val prevBtn = makeMediaBtn(BentoIcon.PREV, sdp(18f), fg) {
+            bridge.mediaPrev()
+            postDelayed({ refreshMedia() }, 180L)
+            postDelayed({ refreshMedia() }, 450L)
+        }
+        val playBtn = makeMediaBtn(BentoIcon.PLAY, sdp(22f), fg) {
+            bridge.mediaPlayPause()
+            postDelayed({ refreshMedia() }, 160L)
+            postDelayed({ refreshMedia() }, 450L)
+        }
         mediaPlayIcon = playBtn
-        val nextBtn = makeMediaBtn(BentoIcon.NEXT, sdp(18f), fg) { bridge.mediaNext(); postDelayed({ refreshMedia() }, 180L) }
+        val nextBtn = makeMediaBtn(BentoIcon.NEXT, sdp(18f), fg) {
+            bridge.mediaNext()
+            postDelayed({ refreshMedia() }, 180L)
+            postDelayed({ refreshMedia() }, 450L)
+        }
         ctrlRow.addView(prevBtn, LinearLayout.LayoutParams(sdp(28f), sdp(28f)).apply { marginEnd = sdp(6f) })
         ctrlRow.addView(playBtn, LinearLayout.LayoutParams(sdp(30f), sdp(28f)).apply { marginEnd = sdp(6f) })
         ctrlRow.addView(nextBtn, LinearLayout.LayoutParams(sdp(28f), sdp(28f)).apply { marginEnd = sdp(10f) })
@@ -2401,8 +2542,8 @@ class OneUiPanelView(
         val pal = config.resolvePalette(context)
         val dark = pal.isDark
         val accent = pal.accent
-        connHolders.forEach { applyConnHolder(it, bridge.readTileState(it.spec), dark, accent) }
-        toggleHolders.forEach { applyToggleHolder(it, dark, accent) }
+        connHolders.forEach { applyConnHolder(it, bridge.readTileState(it.spec), dark, accent, animate = false) }
+        toggleHolders.forEach { applyToggleHolder(it, dark, accent, animate = false) }
         refreshSliders()
         refreshMedia()
     }
@@ -2414,9 +2555,9 @@ class OneUiPanelView(
         val accent = pal.accent
         val key = BentoItem.canonicalKey(spec)
         connHolders.filter { it.spec.equals(spec, true) || BentoItem.canonicalKey(it.spec) == key }
-            .forEach { applyConnHolder(it, bridge.readTileState(it.spec), dark, accent) }
+            .forEach { applyConnHolder(it, bridge.readTileState(it.spec), dark, accent, animate = true) }
         toggleHolders.filter { it.spec.equals(spec, true) || BentoItem.canonicalKey(it.spec) == key }
-            .forEach { applyToggleHolder(it, dark, accent) }
+            .forEach { applyToggleHolder(it, dark, accent, animate = true) }
         if (spec.equals("auto_brightness", true)) refreshSliders()
     }
 
@@ -2434,7 +2575,7 @@ class OneUiPanelView(
     }
 
     fun refreshMedia() {
-        if (isEditing || !isShown) return
+        if (isEditing || mediaPlayIcon == null) return
         applyMediaState(bridge.readMediaState())
     }
 
@@ -2487,11 +2628,61 @@ class OneUiPanelView(
         }
     }
 
-    private fun applyConnHolder(h: ConnPillHolder, st: TileUiState, dark: Boolean, accent: Int) {
+    private fun animateDrawableColor(
+        bg: GradientDrawable,
+        fromColor: Int,
+        toColor: Int,
+        initialized: Boolean,
+        animate: Boolean,
+        prevAnim: ValueAnimator?,
+        onUpdateColor: (Int) -> Unit,
+        onStoreAnim: (ValueAnimator?) -> Unit,
+        popTarget: View?
+    ) {
+        if (!animate || !initialized || fromColor == toColor) {
+            prevAnim?.cancel()
+            onStoreAnim(null)
+            onUpdateColor(toColor)
+            bg.setColor(toColor)
+            return
+        }
+        prevAnim?.cancel()
+        val anim = ValueAnimator.ofArgb(fromColor, toColor).apply {
+            duration = 190L
+            interpolator = BentoMotion.emphasizedDecel
+            addUpdateListener {
+                val c = it.animatedValue as Int
+                onUpdateColor(c)
+                bg.setColor(c)
+            }
+            start()
+        }
+        onStoreAnim(anim)
+        popTarget?.let { v ->
+            v.animate().cancel()
+            v.scaleX = 0.90f
+            v.scaleY = 0.90f
+            v.animate().scaleX(1f).scaleY(1f).setDuration(220L).setInterpolator(OvershootInterpolator(1.35f)).start()
+        }
+    }
+
+    private fun applyConnHolder(h: ConnPillHolder, st: TileUiState, dark: Boolean, accent: Int, animate: Boolean) {
         val active = st.active
         h.glass.fillColor = OneUiSemanticColors.cardFill(dark)
         h.glass.invalidateSelf()
-        h.badgeBg.setColor(if (active) accent else OneUiSemanticColors.inactiveBadge(dark))
+        val targetBadgeCol = if (active) accent else OneUiSemanticColors.inactiveBadge(dark)
+        animateDrawableColor(
+            bg = h.badgeBg,
+            fromColor = h.curBgColor,
+            toColor = targetBadgeCol,
+            initialized = h.initialized,
+            animate = animate,
+            prevAnim = h.bgAnim,
+            onUpdateColor = { h.curBgColor = it },
+            onStoreAnim = { h.bgAnim = it },
+            popTarget = h.badgeView
+        )
+        h.initialized = true
         h.iconDr.iconTint = if (active) Color.WHITE else if (dark) Color.argb(150, 255, 255, 255) else Color.argb(165, 24, 28, 32)
         h.iconDr.invalidateSelf()
         h.titleTv.text = st.label
@@ -2499,7 +2690,7 @@ class OneUiPanelView(
         h.chevron.visibility = if (active) View.VISIBLE else View.INVISIBLE
     }
 
-    private fun applyToggleHolder(h: ToggleHolder, dark: Boolean, accent: Int) {
+    private fun applyToggleHolder(h: ToggleHolder, dark: Boolean, accent: Int, animate: Boolean) {
         if (h.spec.equals("sound", true)) {
             val rm = bridge.getRingerModeIndex()
             val active = rm != 0
@@ -2508,22 +2699,47 @@ class OneUiPanelView(
                 1 -> BentoIcon.VIBRATE to "Vibrate"
                 else -> BentoIcon.SOUND to "Sound"
             }
-            h.circleBg.setColor(if (active) accent else OneUiSemanticColors.inactiveTileFill(dark))
+            val targetBg = if (active) accent else OneUiSemanticColors.inactiveTileFill(dark)
+            animateDrawableColor(
+                bg = h.circleBg,
+                fromColor = h.curBgColor,
+                toColor = targetBg,
+                initialized = h.initialized,
+                animate = animate,
+                prevAnim = h.bgAnim,
+                onUpdateColor = { h.curBgColor = it },
+                onStoreAnim = { h.bgAnim = it },
+                popTarget = h.circleView
+            )
+            h.initialized = true
             val ink = if (active) Color.WHITE else OneUiSemanticColors.primaryText(dark)
-            h.iconView.setImageDrawable(BentoIconDrawable.forContext(context, icon, ink))
+            if (h.lastRingerMode != rm) {
+                h.lastRingerMode = rm
+                h.iconView.setImageDrawable(BentoIconDrawable.forContext(context, icon, ink))
+            }
             h.labelTv.text = lbl
             return
         }
         val st = bridge.readTileState(h.spec)
         val active = st.active
         val onColor = OneUiSemanticColors.activeCircleColor(h.spec, accent)
-        h.circleBg.setColor(
-            when {
-                !st.available -> Color.TRANSPARENT
-                active -> onColor
-                else -> OneUiSemanticColors.inactiveTileFill(dark)
-            }
+        val targetBg = when {
+            !st.available -> Color.TRANSPARENT
+            active -> onColor
+            else -> OneUiSemanticColors.inactiveTileFill(dark)
+        }
+        animateDrawableColor(
+            bg = h.circleBg,
+            fromColor = h.curBgColor,
+            toColor = targetBg,
+            initialized = h.initialized,
+            animate = animate,
+            prevAnim = h.bgAnim,
+            onUpdateColor = { h.curBgColor = it },
+            onStoreAnim = { h.bgAnim = it },
+            popTarget = h.circleView
         )
+        h.initialized = true
         val ink = when {
             !st.available -> if (dark) OneUiSemanticColors.DISABLED_FG_DARK else OneUiSemanticColors.DISABLED_FG_LIGHT
             active -> Color.WHITE
@@ -2567,11 +2783,15 @@ class OneUiPanelView(
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     view.animate().cancel()
-                    view.animate().scaleX(0.94f).scaleY(0.94f).setDuration(110L).setInterpolator(DecelerateInterpolator()).start()
+                    view.animate().scaleX(0.94f).scaleY(0.94f).setDuration(100L).setInterpolator(DecelerateInterpolator(1.4f)).start()
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_UP -> {
                     view.animate().cancel()
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(220L).setInterpolator(BentoMotion.emphasizedDecel).start()
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(250L).setInterpolator(OvershootInterpolator(1.25f)).start()
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    view.animate().cancel()
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(190L).setInterpolator(BentoMotion.emphasizedDecel).start()
                 }
             }
             false

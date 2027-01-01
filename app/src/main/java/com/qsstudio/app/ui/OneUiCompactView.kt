@@ -14,6 +14,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -49,11 +50,15 @@ class OneUiCompactView(
         val spec: String,
         val root: View,
         val glass: IosGlassDrawable,
+        val badgeView: View,
         val badgeBg: GradientDrawable,
         val iconDr: BentoIconDrawable,
         val titleTv: TextView,
         val subTv: TextView,
-        val chevron: View
+        val chevron: View,
+        var curBgColor: Int = Color.TRANSPARENT,
+        var bgAnim: ValueAnimator? = null,
+        var initialized: Boolean = false
     )
 
     private data class CircleRef(
@@ -62,7 +67,11 @@ class OneUiCompactView(
         val circleBg: GradientDrawable,
         val iconView: ImageView,
         val iconDr: BentoIconDrawable,
-        val nativeIcon: android.graphics.drawable.Drawable?
+        val nativeIcon: android.graphics.drawable.Drawable?,
+        var curBgColor: Int = Color.TRANSPARENT,
+        var bgAnim: ValueAnimator? = null,
+        var initialized: Boolean = false,
+        var lastRingerMode: Int = -1
     )
 
     private val pills = mutableListOf<PillRef>()
@@ -97,6 +106,8 @@ class OneUiCompactView(
     fun rebuild(availableWidthPx: Int) {
         if (availableWidthPx <= 0) return
         lastBuiltW = availableWidthPx
+        pills.forEach { it.bgAnim?.cancel(); it.bgAnim = null }
+        circles.forEach { it.bgAnim?.cancel(); it.bgAnim = null }
         removeAllViews()
         pills.clear()
         circles.clear()
@@ -182,7 +193,11 @@ class OneUiCompactView(
                 }
                 setOnLongClickListener {
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.LONG_PRESS)
-                    bridge.openTileSettings(spec)
+                    if (spec.equals("flashlight", true) || spec.equals("torch", true)) {
+                        bridge.openTorchDialog(this)
+                    } else {
+                        bridge.openTileSettings(spec)
+                    }
                     true
                 }
             }
@@ -347,7 +362,7 @@ class OneUiCompactView(
         val chev = makeMiniChevron(OneUiSemanticColors.secondaryText(dark))
         pill.addView(chev, LayoutParams(sdp(12f), sdp(12f)))
 
-        pills.add(PillRef(spec, pill, glass, badgeBg, iconDr, titleTv, subTv, chev))
+        pills.add(PillRef(spec, pill, glass, badge, badgeBg, iconDr, titleTv, subTv, chev))
         return pill
     }
 
@@ -372,16 +387,26 @@ class OneUiCompactView(
         }
     }
 
+    override fun onDetachedFromWindow() {
+        pills.forEach { it.bgAnim?.cancel(); it.bgAnim = null }
+        circles.forEach { it.bgAnim?.cancel(); it.bgAnim = null }
+        super.onDetachedFromWindow()
+    }
+
     private fun attachOneUiPress(v: View) {
         v.setOnTouchListener { view, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     view.animate().cancel()
-                    view.animate().scaleX(0.94f).scaleY(0.94f).setDuration(110L).setInterpolator(DecelerateInterpolator()).start()
+                    view.animate().scaleX(0.94f).scaleY(0.94f).setDuration(100L).setInterpolator(DecelerateInterpolator(1.4f)).start()
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_UP -> {
                     view.animate().cancel()
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(220L).setInterpolator(BentoMotion.emphasizedDecel).start()
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(250L).setInterpolator(OvershootInterpolator(1.25f)).start()
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    view.animate().cancel()
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(190L).setInterpolator(BentoMotion.emphasizedDecel).start()
                 }
             }
             false
@@ -392,8 +417,8 @@ class OneUiCompactView(
         val pal = config.resolvePalette(context)
         val dark = pal.isDark
         val accent = pal.accent
-        pills.forEach { applyPill(it, bridge.readTileState(it.spec), dark, accent) }
-        circles.forEach { applyCircle(it, dark, accent) }
+        pills.forEach { applyPill(it, bridge.readTileState(it.spec), dark, accent, animate = false) }
+        circles.forEach { applyCircle(it, dark, accent, animate = false) }
         refreshAutoAndSlider()
     }
 
@@ -403,9 +428,9 @@ class OneUiCompactView(
         val accent = pal.accent
         val key = BentoItem.canonicalKey(spec)
         pills.filter { it.spec.equals(spec, true) || BentoItem.canonicalKey(it.spec) == key }
-            .forEach { applyPill(it, bridge.readTileState(it.spec), dark, accent) }
+            .forEach { applyPill(it, bridge.readTileState(it.spec), dark, accent, animate = true) }
         circles.filter { it.spec.equals(spec, true) || BentoItem.canonicalKey(it.spec) == key }
-            .forEach { applyCircle(it, dark, accent) }
+            .forEach { applyCircle(it, dark, accent, animate = true) }
         if (spec.equals("auto_brightness", true)) refreshAutoAndSlider()
     }
 
@@ -420,12 +445,61 @@ class OneUiCompactView(
         brightSlider?.progress = bridge.getBrightnessProgress()
     }
 
-    private fun applyPill(ref: PillRef, st: TileUiState, dark: Boolean, accent: Int) {
+    private fun animateColor(
+        bg: GradientDrawable,
+        fromCol: Int,
+        toCol: Int,
+        initialized: Boolean,
+        animate: Boolean,
+        prevAnim: ValueAnimator?,
+        onColor: (Int) -> Unit,
+        onAnim: (ValueAnimator?) -> Unit,
+        popTarget: View?
+    ) {
+        if (!animate || !initialized || fromCol == toCol) {
+            prevAnim?.cancel()
+            onAnim(null)
+            onColor(toCol)
+            bg.setColor(toCol)
+            return
+        }
+        prevAnim?.cancel()
+        val anim = ValueAnimator.ofArgb(fromCol, toCol).apply {
+            duration = 190L
+            interpolator = BentoMotion.emphasizedDecel
+            addUpdateListener {
+                val c = it.animatedValue as Int
+                onColor(c)
+                bg.setColor(c)
+            }
+            start()
+        }
+        onAnim(anim)
+        popTarget?.let { v ->
+            v.animate().cancel()
+            v.scaleX = 0.90f
+            v.scaleY = 0.90f
+            v.animate().scaleX(1f).scaleY(1f).setDuration(220L).setInterpolator(OvershootInterpolator(1.35f)).start()
+        }
+    }
+
+    private fun applyPill(ref: PillRef, st: TileUiState, dark: Boolean, accent: Int, animate: Boolean) {
         val active = st.active
-        // Real One UI keeps the pill body velvety frosted while the circular icon badge lights up Samsung Blue
         ref.glass.fillColor = OneUiSemanticColors.cardFill(dark)
         ref.glass.invalidateSelf()
-        ref.badgeBg.setColor(if (active) accent else OneUiSemanticColors.inactiveBadge(dark))
+        val targetBadge = if (active) accent else OneUiSemanticColors.inactiveBadge(dark)
+        animateColor(
+            bg = ref.badgeBg,
+            fromCol = ref.curBgColor,
+            toCol = targetBadge,
+            initialized = ref.initialized,
+            animate = animate,
+            prevAnim = ref.bgAnim,
+            onColor = { ref.curBgColor = it },
+            onAnim = { ref.bgAnim = it },
+            popTarget = ref.badgeView
+        )
+        ref.initialized = true
         ref.iconDr.iconTint = if (active) Color.WHITE else if (dark) Color.argb(150, 255, 255, 255) else Color.argb(165, 24, 28, 32)
         ref.iconDr.invalidateSelf()
         ref.titleTv.text = st.label
@@ -437,7 +511,7 @@ class OneUiCompactView(
         ref.chevron.visibility = if (active) View.VISIBLE else View.INVISIBLE
     }
 
-    private fun applyCircle(ref: CircleRef, dark: Boolean, accent: Int) {
+    private fun applyCircle(ref: CircleRef, dark: Boolean, accent: Int, animate: Boolean) {
         if (ref.spec.equals("sound", true)) {
             val rm = bridge.getRingerModeIndex()
             val active = rm != 0
@@ -446,15 +520,42 @@ class OneUiCompactView(
                 1 -> BentoIcon.VIBRATE
                 else -> BentoIcon.SOUND
             }
-            ref.circleBg.setColor(if (active) accent else OneUiSemanticColors.inactiveTileFill(dark))
+            val targetBg = if (active) accent else OneUiSemanticColors.inactiveTileFill(dark)
+            animateColor(
+                bg = ref.circleBg,
+                fromCol = ref.curBgColor,
+                toCol = targetBg,
+                initialized = ref.initialized,
+                animate = animate,
+                prevAnim = ref.bgAnim,
+                onColor = { ref.curBgColor = it },
+                onAnim = { ref.bgAnim = it },
+                popTarget = ref.circle
+            )
+            ref.initialized = true
             val ink = if (active) Color.WHITE else OneUiSemanticColors.primaryText(dark)
-            ref.iconView.setImageDrawable(BentoIconDrawable.forContext(context, icon, ink))
+            if (ref.lastRingerMode != rm) {
+                ref.lastRingerMode = rm
+                ref.iconView.setImageDrawable(BentoIconDrawable.forContext(context, icon, ink))
+            }
             return
         }
         val st = bridge.readTileState(ref.spec)
         val active = st.active
         val onColor = OneUiSemanticColors.activeCircleColor(ref.spec, accent)
-        ref.circleBg.setColor(if (active) onColor else OneUiSemanticColors.inactiveTileFill(dark))
+        val targetBg = if (active) onColor else OneUiSemanticColors.inactiveTileFill(dark)
+        animateColor(
+            bg = ref.circleBg,
+            fromCol = ref.curBgColor,
+            toCol = targetBg,
+            initialized = ref.initialized,
+            animate = animate,
+            prevAnim = ref.bgAnim,
+            onColor = { ref.curBgColor = it },
+            onAnim = { ref.bgAnim = it },
+            popTarget = ref.circle
+        )
+        ref.initialized = true
         val ink = if (active) Color.WHITE else OneUiSemanticColors.primaryText(dark)
         if (ref.nativeIcon != null) {
             ref.nativeIcon.setTintMode(android.graphics.PorterDuff.Mode.SRC_IN)

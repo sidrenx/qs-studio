@@ -85,6 +85,12 @@ class BentoQsView(
         private set
     var onEditModeChanged: ((Boolean) -> Unit)? = null
 
+    fun setOneUiExpansionProgress(progress: Float) {
+        if (config.isOneUiStyle) {
+            oneUiPanelView?.setExpansionProgress(progress)
+        }
+    }
+
     fun resetToMainPage() {
         if (config.isOneUiStyle) {
             oneUiPanelView?.resetToMainPage()

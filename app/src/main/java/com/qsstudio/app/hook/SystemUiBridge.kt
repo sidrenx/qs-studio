@@ -317,7 +317,13 @@ class SystemUiBridge(
         return ok
     }
 
-    private fun showCustomTorchDialog() {
+    fun openTorchDialog(anchorView: android.view.View? = null) {
+        if (config.isIosStyle || config.isOneUiStyle || config.customTorchDialog || !openSystemFlashlightDialog("flashlight")) {
+            showCustomTorchDialog(anchorView)
+        }
+    }
+
+    private fun showCustomTorchDialog(anchorView: android.view.View? = null) {
         val pal = config.resolvePalette(context)
         val liveMax = torchMaxLevel.coerceAtLeast(1)
         val initLvl = if (isTorchCurrentlyOn()) {
@@ -327,6 +333,26 @@ class SystemUiBridge(
             (if (curFromHw > 0) curFromHw else torchCurrentLevel.takeIf { it > 0 } ?: preferredTorchLevel()).coerceIn(1, liveMax)
         } else {
             preferredTorchLevel()
+        }
+        if (config.isOneUiStyle) {
+            lastDialogDebug = "flash->oneUiOverlay(maxLvl=$liveMax,init=$initLvl)"
+            com.qsstudio.app.ui.OneUiExpandedOverlay.showTorchDialog(
+                context = context,
+                anchorView = anchorView,
+                isDark = pal.isDark,
+                accentColor = pal.accent,
+                maxLevel = liveMax,
+                initialLevel = initLvl,
+                isCurrentlyOn = { isTorchCurrentlyOn() },
+                onSetLevel = { lvl -> setTorchLevel(lvl) },
+                onSavePreferredPercent = { pct ->
+                    sessionTorchPercent = pct.coerceIn(10, 100)
+                    config = config.copy(torchIntensityPercent = pct)
+                },
+                hapticsEnabled = hapticsEnabled,
+                onDismiss = { onTileStateChanged?.invoke("flashlight") }
+            )
+            return
         }
         if (config.isIosStyle) {
             lastDialogDebug = "flash->iosOverlay(maxLvl=$liveMax,init=$initLvl)"
@@ -1039,7 +1065,7 @@ class SystemUiBridge(
             }
 
             "flashlight", "torch" -> {
-                if (config.isIosStyle || config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
+                if (config.isIosStyle || config.isOneUiStyle || config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
                     showCustomTorchDialog()
                 }
             }
@@ -1369,9 +1395,9 @@ class SystemUiBridge(
     fun openTileSettings(spec: String) {
         val s = spec.lowercase()
         if (s == "flashlight" || s == "torch" || s.contains("flashlight") || s.contains("torch")) {
-            if (config.isIosStyle || config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
-                showCustomTorchDialog()
-            }
+            if (config.isIosStyle || config.isOneUiStyle || config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
+                    showCustomTorchDialog()
+                }
             return
         }
         if (isDeviceLocked()) {

@@ -772,6 +772,11 @@ object QsBentoHook {
                 if (editing) {
                     installShadeRootTouchForwarder(this)
                     applyVisibility()
+                } else {
+                    applyVisibility()
+                    val snap = bridge.readMediaState()
+                    applyMediaState(snap)
+                    if (snap.playing) startMediaTicker()
                 }
             }
         }
@@ -1089,13 +1094,13 @@ object QsBentoHook {
         } else {
             (qsExp > 0.01f && qsExp < 0.99f) || (panelExp > 0.01f && panelExp < 0.99f && qsExp <= 0.01f)
         }
-        val targetLayer = if (transitioning) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
+        val targetLayer = if (transitioning && !config.isOneUiStyle) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
 
         // Overlapping smooth cross-fade curves (PixelOS / M3 Expressive motion):
         //   Portrait: QQS glides up & softly tucks away over qsExp 0.00 -> 0.28; Full QS fades in over qsExp 0.04 -> 0.48
         //   Landscape split-shade: Full QS card glides & extends down naturally across the entire 0 -> 1 shade pull
         val qqsEnter = smoothStep((panelExp - 0.08f) / 0.30f)
-        val qqsExit = smoothStep(qsExp / 0.28f)
+        val qqsExit = smoothStep(qsExp / 0.34f)
         val qqsAlpha = if (active && !isSplitLand && !bento.isEditing && config.showBentoQqs && qqs != null) {
             (qqsEnter * (1f - qqsExit)).coerceIn(0f, 1f)
         } else 0f
@@ -1105,8 +1110,8 @@ object QsBentoHook {
             0f
         } else if (isSplitLand) {
             ((landPull - 0.01f) / 0.92f).coerceIn(0f, 1f)
-        } else if (qsExp > 0.04f) {
-            ((qsExp - 0.04f) / 0.44f).coerceIn(0f, 1f)
+        } else if (qsExp > 0.03f) {
+            ((qsExp - 0.03f) / 0.49f).coerceIn(0f, 1f)
         } else 0f
         val bentoAlpha = if (editLocked) 1f else if (isSplitLand) {
             smoothStep(((landPull - 0.01f) / 0.55f).coerceIn(0f, 1f))
@@ -1144,10 +1149,11 @@ object QsBentoHook {
                 } else {
                     if (bento.height > 0) bento.pivotY = bento.height * 0.16f
                     bento.alpha = bentoAlpha
-                    bento.translationY = (1f - bentoMotion) * (-22f * d)
-                    val bScale = 0.964f + 0.036f * bentoMotion
+                    bento.translationY = (1f - bentoMotion) * (-16f * d)
+                    val bScale = 0.972f + 0.028f * bentoMotion
                     bento.scaleX = bScale
                     bento.scaleY = bScale
+                    bento.setOneUiExpansionProgress(if (editLocked) 1f else bentoMotion)
                 }
             } else {
                 if (bentoWasShown) {
@@ -1159,6 +1165,7 @@ object QsBentoHook {
                 bento.translationY = 0f
                 bento.scaleX = 1f
                 bento.scaleY = 1f
+                bento.setOneUiExpansionProgress(0f)
                 if (bento.visibility != View.GONE) bento.visibility = View.GONE
             }
 
@@ -1219,7 +1226,8 @@ object QsBentoHook {
             bento.translationY = 0f
             bento.scaleX = 1f
             bento.scaleY = 1f
-            if (bento.visibility != View.GONE) bento.visibility = View.GONE
+            bento.setOneUiExpansionProgress(0f)
+                if (bento.visibility != View.GONE) bento.visibility = View.GONE
             if (qqs != null) {
                 if (qqs.layerType != View.LAYER_TYPE_NONE) qqs.setLayerType(View.LAYER_TYPE_NONE, null)
                 qqs.alpha = 0f

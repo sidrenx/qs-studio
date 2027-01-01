@@ -70,6 +70,7 @@ object OneUiExpandedOverlay {
     private fun showCardDialog(
         context: Context,
         anchorRect: Rect?,
+        onDismiss: () -> Unit = {},
         cardBuilder: (dismissWithAnim: () -> Unit) -> View
     ): Dialog? {
         dismissActive()
@@ -180,6 +181,7 @@ object OneUiExpandedOverlay {
 
             dialog.setOnDismissListener {
                 if (activeRef?.get() === dialog) activeRef = null
+                runCatching { onDismiss() }
             }
 
             val ok = runCatching {
@@ -563,6 +565,484 @@ object OneUiExpandedOverlay {
             card.addView(ringer, LinearLayout.LayoutParams(innerW, dp(48f)).apply { topMargin = dp(14f) })
 
             card
+        }
+    }
+
+    /**
+     * Samsung One UI 7 / 8.5 Dedicated Flashlight Intensity Dialog:
+     * - Borderless frosted 32dp focus card expanding from the long-pressed Torch circle
+     * - Header with animated Torch badge, live "Level X of Y" status, and One UI ON/OFF switch
+     * - 52dp stepped stadium intensity slider + 1..5 quick-tap level pills (scaled to hardware maxLevel)
+     * - Authentic One UI warm-temperature notice at high intensity (>= 80%)
+     */
+    fun showTorchDialog(
+        context: Context,
+        anchorView: View?,
+        isDark: Boolean,
+        accentColor: Int,
+        maxLevel: Int,
+        initialLevel: Int,
+        isCurrentlyOn: () -> Boolean,
+        onSetLevel: (Int) -> Unit,
+        onSavePreferredPercent: (Int) -> Unit = {},
+        hapticsEnabled: Boolean = true,
+        onDismiss: () -> Unit = {}
+    ) {
+        val dm = context.resources.displayMetrics
+        val d = dm.density
+        val isLand = dm.widthPixels > dm.heightPixels
+        fun dp(v: Float): Int = (v * d).roundToInt()
+        fun dpF(v: Float): Float = v * d
+
+        val tokens = ThemePresets.OneUi85
+        val anchorRect = captureScreenRect(anchorView)
+        val primaryTxt = OneUiSemanticColors.primaryText(isDark)
+        val secondaryTxt = OneUiSemanticColors.secondaryText(isDark)
+        val cardFill = if (isDark) Color.argb(236, 28, 32, 40) else Color.argb(244, 246, 248, 252)
+        val cardW = if (isLand) {
+            (dm.widthPixels * 0.64f).roundToInt().coerceAtMost(dp(460f))
+        } else {
+            (dm.widthPixels * 0.90f).roundToInt().coerceAtMost(dp(376f))
+        }
+        val innerW = cardW - dp(36f)
+
+        val safeMax = maxLevel.coerceAtLeast(1)
+        val hasLevels = safeMax > 1
+        var isOn = isCurrentlyOn()
+        var savedLevel = initialLevel.coerceIn(1, safeMax)
+        val activeInk = if (QsConfig.isLightColor(accentColor)) Color.parseColor("#11161C") else Color.WHITE
+
+        // Map 1..5 preset pills cleanly onto 1..safeMax
+        val presetCount = if (hasLevels) safeMax.coerceAtMost(5) else 0
+        val presetLevels: List<Int> = if (presetCount >= 2) {
+            (0 until presetCount).map { i ->
+                (1f + (i.toFloat() / (presetCount - 1).toFloat()) * (safeMax - 1)).roundToInt().coerceIn(1, safeMax)
+            }
+        } else emptyList()
+
+        showCardDialog(context, anchorRect, onDismiss = onDismiss) { dismissWithAnim ->
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = IosGlassDrawable(cardFill, dpF(32f), 0.6f, tokens, d)
+                setPadding(dp(18f), dp(18f), dp(18f), dp(16f))
+                isClickable = true
+                applyIosShadow(this, 20f, 96)
+            }
+
+            // ---- Header: Torch badge + Title/Subtitle + One UI ON/OFF switch ----
+            val hdr = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2f), 0, dp(2f), dp(16f))
+            }
+
+            val badgeBg = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (isOn) accentColor else OneUiSemanticColors.inactiveTileFill(isDark))
+            }
+            val badgeIcon = BentoIconDrawable.forContext(
+                context,
+                BentoIcon.FLASHLIGHT,
+                if (isOn) activeInk else primaryTxt
+            )
+            val badge = FrameLayout(context).apply {
+                background = badgeBg
+                addView(ImageView(context).apply { setImageDrawable(badgeIcon) }, FrameLayout.LayoutParams(dp(20f), dp(20f), Gravity.CENTER))
+            }
+            hdr.addView(badge, LinearLayout.LayoutParams(dp(40f), dp(40f)).apply { marginEnd = dp(12f) })
+
+            val titleCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            titleCol.addView(TextView(context).apply {
+                text = "Flashlight"
+                setTextColor(primaryTxt)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                includeFontPadding = false
+            })
+            val subTv = TextView(context).apply {
+                setTextColor(secondaryTxt)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                includeFontPadding = false
+                setPadding(0, dp(3f), 0, 0)
+            }
+            titleCol.addView(subTv)
+            hdr.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10f) })
+
+            val powerSwitch = OneUiToggleSwitch(context, accentColor, isDark).apply {
+                setChecked(isOn, animate = false)
+            }
+            hdr.addView(powerSwitch, LinearLayout.LayoutParams(dp(48f), dp(28f)))
+            card.addView(hdr, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+            // Dynamic views updated by syncUi()
+            var stepSlider: OneUiTorchStepSlider? = null
+            val presetViews = mutableListOf<Triple<Int, TextView, GradientDrawable>>()
+            var hintTv: TextView? = null
+            var singleToggleBtn: TextView? = null
+            var singleToggleBg: GradientDrawable? = null
+
+            fun percentFor(lvl: Int): Int =
+                ((lvl.toFloat() / safeMax.toFloat()) * 100f).roundToInt().coerceIn(10, 100)
+
+            fun syncUi(animateSwitch: Boolean) {
+                badgeBg.setColor(if (isOn) accentColor else OneUiSemanticColors.inactiveTileFill(isDark))
+                badgeIcon.iconTint = if (isOn) activeInk else primaryTxt
+                badgeIcon.invalidateSelf()
+                powerSwitch.setChecked(isOn, animate = animateSwitch)
+
+                val pct = percentFor(savedLevel)
+                subTv.text = when {
+                    !isOn -> "Off"
+                    hasLevels -> "Level $savedLevel of $safeMax · $pct%"
+                    else -> "On"
+                }
+
+                stepSlider?.setTorchState(savedLevel, isOn)
+
+                if (presetViews.isNotEmpty()) {
+                    var closestIdx = 0
+                    var bestDist = Int.MAX_VALUE
+                    presetLevels.forEachIndexed { idx, pLvl ->
+                        val dist = abs(pLvl - savedLevel)
+                        if (dist < bestDist) {
+                            bestDist = dist
+                            closestIdx = idx
+                        }
+                    }
+                    presetViews.forEachIndexed { idx, (_, tv, bg) ->
+                        val sel = isOn && idx == closestIdx
+                        bg.setColor(if (sel) accentColor else OneUiSemanticColors.inactiveTileFill(isDark))
+                        tv.setTextColor(if (sel) activeInk else primaryTxt)
+                        tv.typeface = Typeface.create("sans-serif-medium", if (sel) Typeface.BOLD else Typeface.NORMAL)
+                        tv.alpha = if (isOn) 1f else 0.65f
+                    }
+                }
+
+                hintTv?.let { hv ->
+                    val highBeam = isOn && hasLevels && (savedLevel.toFloat() / safeMax.toFloat()) >= 0.78f
+                    hv.text = when {
+                        !hasLevels -> "This device's camera flash supports on/off only."
+                        highBeam -> "High brightness may make your phone feel warm."
+                        !isOn -> "Turn on or drag the slider to adjust brightness."
+                        else -> "Drag the slider or tap a level below."
+                    }
+                    hv.setTextColor(if (highBeam) Color.parseColor("#FF9F2E") else secondaryTxt)
+                }
+
+                singleToggleBtn?.let { btn ->
+                    btn.text = if (isOn) "Turn off flashlight" else "Turn on flashlight"
+                    btn.setTextColor(if (isOn) activeInk else primaryTxt)
+                    singleToggleBg?.setColor(if (isOn) accentColor else OneUiSemanticColors.inactiveTileFill(isDark))
+                }
+            }
+
+            fun applyPower(turnOn: Boolean) {
+                isOn = turnOn
+                if (turnOn) {
+                    val lvl = savedLevel.coerceIn(1, safeMax)
+                    onSetLevel(lvl)
+                    if (hasLevels) onSavePreferredPercent(percentFor(lvl))
+                } else {
+                    onSetLevel(0)
+                }
+                if (hapticsEnabled) {
+                    BentoMotion.performHaptic(card, if (turnOn) BentoMotion.HapticKind.TOGGLE_ON else BentoMotion.HapticKind.TICK)
+                }
+                syncUi(animateSwitch = true)
+            }
+
+            powerSwitch.setOnClickListener { applyPower(!isOn) }
+            badge.setOnClickListener { applyPower(!isOn) }
+
+            if (hasLevels) {
+                // ---- 52dp Stepped One UI Stadium Slider ----
+                val slider = OneUiTorchStepSlider(
+                    context = context,
+                    isDark = isDark,
+                    accentColor = accentColor,
+                    maxLevel = safeMax,
+                    enableHaptics = hapticsEnabled
+                ).apply {
+                    setTorchState(savedLevel, isOn)
+                    onLevelChanged = { newLvl ->
+                        savedLevel = newLvl.coerceIn(1, safeMax)
+                        isOn = true
+                        onSetLevel(savedLevel)
+                        syncUi(animateSwitch = true)
+                    }
+                    onCommit = { finalLvl ->
+                        savedLevel = finalLvl.coerceIn(1, safeMax)
+                        onSavePreferredPercent(percentFor(savedLevel))
+                    }
+                }
+                stepSlider = slider
+                card.addView(slider, LinearLayout.LayoutParams(innerW, dp(52f)).apply { bottomMargin = dp(12f) })
+
+                // ---- 1..5 Quick-Tap Level Pills ----
+                val pillRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                presetLevels.forEachIndexed { idx, mappedLvl ->
+                    val bg = GradientDrawable().apply {
+                        setColor(OneUiSemanticColors.inactiveTileFill(isDark))
+                        cornerRadius = 999f
+                    }
+                    val tv = TextView(context).apply {
+                        text = "${idx + 1}"
+                        setTextColor(primaryTxt)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                        gravity = Gravity.CENTER
+                        includeFontPadding = false
+                        background = bg
+                        setOnClickListener {
+                            savedLevel = mappedLvl
+                            isOn = true
+                            onSetLevel(mappedLvl)
+                            onSavePreferredPercent(percentFor(mappedLvl))
+                            if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                            syncUi(animateSwitch = true)
+                        }
+                    }
+                    presetViews.add(Triple(mappedLvl, tv, bg))
+                    pillRow.addView(tv, LinearLayout.LayoutParams(0, dp(36f), 1f).apply {
+                        if (idx < presetLevels.lastIndex) marginEnd = dp(8f)
+                    })
+                }
+                card.addView(pillRow, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(12f)
+                })
+            } else {
+                // Single-level LED fallback button
+                val btnBg = GradientDrawable().apply { cornerRadius = 999f }
+                val btn = TextView(context).apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    background = btnBg
+                    setOnClickListener { applyPower(!isOn) }
+                }
+                singleToggleBg = btnBg
+                singleToggleBtn = btn
+                card.addView(btn, LinearLayout.LayoutParams(innerW, dp(48f)).apply { bottomMargin = dp(10f) })
+            }
+
+            // ---- Contextual Tip / Heat Notice ----
+            val note = TextView(context).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
+                gravity = Gravity.CENTER
+                maxLines = 2
+                setPadding(dp(4f), 0, dp(4f), dp(14f))
+            }
+            hintTv = note
+            card.addView(note, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+            // ---- Bottom One UI "Done" Pill ----
+            val doneBtn = TextView(context).apply {
+                text = "Done"
+                setTextColor(primaryTxt)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    setColor(OneUiSemanticColors.inactiveTileFill(isDark))
+                    cornerRadius = 999f
+                }
+                setOnClickListener {
+                    if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+                    dismissWithAnim()
+                }
+            }
+            card.addView(doneBtn, LinearLayout.LayoutParams(innerW, dp(44f)))
+
+            syncUi(animateSwitch = false)
+            card
+        }
+    }
+
+    /** Borderless One UI stepped stadium Torch intensity slider with tick dots & tabular readout. */
+    private class OneUiTorchStepSlider(
+        context: Context,
+        private val isDark: Boolean,
+        private val accentColor: Int,
+        private val maxLevel: Int,
+        private val enableHaptics: Boolean
+    ) : View(context) {
+        private val d = context.resources.displayMetrics.density
+        private val clipPath = Path()
+        private val rect = RectF()
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            textSize = 12f * d
+            fontFeatureSettings = "tnum"
+        }
+        private val torchIcon = BentoIconDrawable.forContext(context, BentoIcon.FLASHLIGHT, Color.WHITE)
+
+        private var curLevel = 1
+        private var torchOn = false
+        private var visualFrac = 0.5f
+        private var anim: ValueAnimator? = null
+        private var dragging = false
+
+        var onLevelChanged: ((Int) -> Unit)? = null
+        var onCommit: ((Int) -> Unit)? = null
+
+        fun setTorchState(level: Int, isOn: Boolean) {
+            curLevel = level.coerceIn(1, maxLevel)
+            torchOn = isOn
+            val target = fractionForLevel(curLevel)
+            if (dragging) {
+                visualFrac = target
+                invalidate()
+            } else {
+                anim?.cancel()
+                val start = visualFrac
+                anim = ValueAnimator.ofFloat(start, target).apply {
+                    duration = 150L
+                    interpolator = DecelerateInterpolator(1.5f)
+                    addUpdateListener {
+                        visualFrac = it.animatedValue as Float
+                        invalidate()
+                    }
+                    start()
+                }
+            }
+        }
+
+        private fun fractionForLevel(lvl: Int): Float =
+            if (maxLevel <= 1) 1f else ((lvl - 1).toFloat() / (maxLevel - 1).toFloat()).coerceIn(0f, 1f)
+
+        private fun levelForX(x: Float): Int {
+            val h = height.toFloat().coerceAtLeast(1f)
+            val pad = h * 0.5f
+            val span = (width.toFloat() - pad * 2f).coerceAtLeast(1f)
+            val f = ((x - pad) / span).coerceIn(0f, 1f)
+            return (1f + f * (maxLevel - 1)).roundToInt().coerceIn(1, maxLevel)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragging = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    val next = levelForX(event.x)
+                    if (next != curLevel || !torchOn) {
+                        curLevel = next
+                        torchOn = true
+                        visualFrac = fractionForLevel(curLevel)
+                        if (enableHaptics) {
+                            val hk = if (curLevel == 1 || curLevel == maxLevel) BentoMotion.HapticKind.TOGGLE_ON else BentoMotion.HapticKind.TICK
+                            BentoMotion.performHaptic(this, hk)
+                        }
+                        onLevelChanged?.invoke(curLevel)
+                        invalidate()
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val next = levelForX(event.x)
+                    if (next != curLevel || !torchOn) {
+                        curLevel = next
+                        torchOn = true
+                        visualFrac = fractionForLevel(curLevel)
+                        if (enableHaptics) {
+                            val hk = if (curLevel == 1 || curLevel == maxLevel) BentoMotion.HapticKind.TOGGLE_ON else BentoMotion.HapticKind.TICK
+                            BentoMotion.performHaptic(this, hk)
+                        }
+                        onLevelChanged?.invoke(curLevel)
+                        invalidate()
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    dragging = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    onCommit?.invoke(curLevel)
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val r = h * 0.5f
+
+            clipPath.reset()
+            clipPath.addRoundRect(0f, 0f, w, h, r, r, Path.Direction.CW)
+
+            val trackCol = OneUiSemanticColors.sliderTrack(isDark)
+            val baseFill = if (isDark) {
+                if (curLevel == maxLevel && torchOn) Color.argb(248, 255, 248, 226) else Color.argb(244, 245, 247, 250)
+            } else accentColor
+            val fillCol = if (torchOn) baseFill else Color.argb(82, Color.red(baseFill), Color.green(baseFill), Color.blue(baseFill))
+            val fillLight = QsConfig.isLightColor(baseFill)
+            val onFillInk = if (fillLight) Color.parseColor("#1A1E24") else Color.WHITE
+            val onTrackInk = if (isDark) Color.argb(225, 255, 255, 255) else Color.parseColor("#1A1E24")
+
+            canvas.save()
+            canvas.clipPath(clipPath)
+            trackPaint.color = trackCol
+            canvas.drawRect(0f, 0f, w, h, trackPaint)
+
+            val minPillW = h.coerceAtMost(w)
+            val fillRight = (minPillW + (w - minPillW) * visualFrac.coerceIn(0f, 1f)).coerceIn(minPillW, w)
+            fillPaint.color = fillCol
+            rect.set(0f, 0f, fillRight, h)
+            canvas.drawRoundRect(rect, r, r, fillPaint)
+
+            // Subtle One UI step dots along the track (skipped on the far-left icon spot)
+            val ticks = maxLevel.coerceIn(2, 5)
+            val usableSpan = (w - h).coerceAtLeast(1f)
+            val cy = h * 0.5f
+            for (i in 1 until ticks) {
+                val tx = r + usableSpan * (i.toFloat() / (ticks - 1).toFloat())
+                val inside = tx <= fillRight - 6f * d
+                dotPaint.color = if (inside && torchOn) {
+                    Color.argb(64, Color.red(onFillInk), Color.green(onFillInk), Color.blue(onFillInk))
+                } else {
+                    Color.argb(84, Color.red(onTrackInk), Color.green(onTrackInk), Color.blue(onTrackInk))
+                }
+                canvas.drawCircle(tx, cy, 2.2f * d, dotPaint)
+            }
+
+            // Left Torch icon inside stadium head
+            val iconHalf = (10.5f * d).roundToInt()
+            torchIcon.iconTint = if (torchOn) onFillInk else onTrackInk
+            torchIcon.setBounds(
+                r.roundToInt() - iconHalf, cy.roundToInt() - iconHalf,
+                r.roundToInt() + iconHalf, cy.roundToInt() + iconHalf
+            )
+            torchIcon.draw(canvas)
+
+            // Tabular percentage readout
+            val pct = "${((curLevel.toFloat() / maxLevel.toFloat()) * 100f).roundToInt()}%"
+            val textW = textPaint.measureText(pct)
+            val placeInside = torchOn && fillRight >= r + iconHalf + textW + 24f * d
+            val tx = if (placeInside) (fillRight - 14f * d - textW * 0.5f) else (w - 16f * d - textW * 0.5f)
+            val ink = if (placeInside) onFillInk else onTrackInk
+            textPaint.color = Color.argb(if (torchOn) 195 else 135, Color.red(ink), Color.green(ink), Color.blue(ink))
+            val baseline = cy - (textPaint.descent() + textPaint.ascent()) * 0.5f
+            canvas.drawText(pct, tx, baseline, textPaint)
+
+            canvas.restore()
+        }
+
+        override fun onDetachedFromWindow() {
+            anim?.cancel()
+            super.onDetachedFromWindow()
         }
     }
 
