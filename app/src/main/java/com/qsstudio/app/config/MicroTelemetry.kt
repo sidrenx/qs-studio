@@ -315,10 +315,21 @@ object MicroTelemetry {
         }
     }
 
-    fun buildFullDiagnosticBundle(context: Context, config: QsConfig, versionName: String, versionCode: Int): String {
+    fun buildFullDiagnosticBundle(
+        context: Context,
+        config: QsConfig,
+        versionName: String,
+        versionCode: Int,
+        maxLogBytes: Int = 90_000
+    ): String {
         val (status, hookDiag, ts) = ConfigStore.getLastStatus(context)
-        val logs = MicroLogger.readRecent(context, 180_000)
-        val errLines = logs.lines().filter { it.contains("[ERR]") }
+        val logs = MicroLogger.readRecent(context, maxLogBytes)
+        val allLines = if (logs.isBlank()) emptyList() else logs.trimEnd().lines()
+        val errLines = allLines.filter { it.contains("[ERR]") }
+        val perfLines = allLines.filter { it.contains("[PERF]") }
+        val tileLines = allLines.filter { it.contains("[TILE]") }
+        val popupLines = allLines.filter { it.contains("[POPUP]") }
+        val editLines = allLines.filter { it.contains("[EDIT]") }
         val styleName = when {
             config.isOneUiStyle -> "One UI"
             config.isIosStyle -> "iOS Control"
@@ -336,15 +347,49 @@ object MicroTelemetry {
             append("--- SYSTEMUI HOOK DIAGNOSTICS (ts=$ts) ---\n")
             append("Status: ").append(status).append("\n")
             append(hookDiag).append("\n\n")
-            append("--- ERROR SUMMARY (${errLines.size} errors in tail) ---\n")
+            append("--- ERROR SUMMARY (${errLines.size} errors) ---\n")
             if (errLines.isEmpty()) append("(none)\n\n")
-            else {
-                errLines.takeLast(25).forEach { append(it).append("\n") }
-                append("\n")
-            }
-            append("--- RECENT MICRO-TRACE LOGS ---\n")
+            else { errLines.takeLast(20).forEach { append(it).append("\n") }; append("\n") }
+            append("--- PERF & FPS SESSIONS (last ${minOf(perfLines.size, 15)} of ${perfLines.size}) ---\n")
+            if (perfLines.isEmpty()) append("(none yet — pull & close QS shade first)\n\n")
+            else { perfLines.takeLast(15).forEach { append(it).append("\n") }; append("\n") }
+            append("--- TILE PRESS & RESPONSE (last ${minOf(tileLines.size, 16)} of ${tileLines.size}) ---\n")
+            if (tileLines.isEmpty()) append("(none)\n\n")
+            else { tileLines.takeLast(16).forEach { append(it).append("\n") }; append("\n") }
+            append("--- POPUPS & OVERLAYS (last ${minOf(popupLines.size, 12)} of ${popupLines.size}) ---\n")
+            if (popupLines.isEmpty()) append("(none)\n\n")
+            else { popupLines.takeLast(12).forEach { append(it).append("\n") }; append("\n") }
+            append("--- EDIT MODE EVENTS (last ${minOf(editLines.size, 15)} of ${editLines.size}) ---\n")
+            if (editLines.isEmpty()) append("(none)\n\n")
+            else { editLines.takeLast(15).forEach { append(it).append("\n") }; append("\n") }
+            append("--- CHRONOLOGICAL MICRO-TRACE TAIL (${allLines.size} lines) ---\n")
             append(if (logs.isBlank()) "(No micro-trace logs recorded yet)\n" else logs)
         }
+    }
+
+    /** Saves the complete uncut diagnostic bundle as a .txt file directly into Downloads (zero permissions on Android 10+). */
+    fun saveBundleToDownloads(context: Context, bundleText: String, versionName: String): String? {
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(java.util.Date())
+        val fileName = "qs_studio_v${versionName}_$stamp.txt"
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@runCatching null
+                context.contentResolver.openOutputStream(uri)?.use { os ->
+                    os.write(bundleText.toByteArray(Charsets.UTF_8))
+                }
+                "Downloads/$fileName"
+            } else {
+                val outFile = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, fileName)
+                outFile.writeText(bundleText, Charsets.UTF_8)
+                outFile.absolutePath
+            }
+        }.getOrNull()
     }
 
     private fun fmt1(v: Float): String = String.format(Locale.US, "%.1f", v)

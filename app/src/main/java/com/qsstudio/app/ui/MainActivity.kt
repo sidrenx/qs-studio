@@ -1846,7 +1846,13 @@ class MainActivity : Activity() {
             actionItem("Micro-trace logs", "Search, filter by category (PERF, TILE, POPUP, EDIT, ERR...)", "${kb} KB") {
                 showMicroLogsDialog()
             }
-            actionItem("Copy full bug report bundle", "Device specs + live RAM + hook health + micro-logs", null, titleColor = t.accent) {
+            actionItem("Save full report (.txt) to Downloads", "Exports complete uncut logs & specs (no clipboard cutoff)", null, titleColor = t.accent) {
+                val bundle = MicroTelemetry.buildFullDiagnosticBundle(this@MainActivity, config, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, maxLogBytes = 1_500_000)
+                val savedPath = MicroTelemetry.saveBundleToDownloads(this@MainActivity, bundle, BuildConfig.VERSION_NAME)
+                if (savedPath != null) toast("Saved to $savedPath (${bundle.length / 1024} KB)")
+                else toast("Save failed — use Copy or Share instead")
+            }
+            actionItem("Copy full bug report bundle", "Compact rollups + recent logs for quick paste", null) {
                 val bundle = MicroTelemetry.buildFullDiagnosticBundle(this@MainActivity, config, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("QS Studio Full Bug Report", bundle))

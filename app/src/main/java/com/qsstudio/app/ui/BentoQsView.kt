@@ -1243,6 +1243,7 @@ class BentoQsView(
         var badgeGlassBg: IosGlassDrawable? = null
     )
 
+    private var isRebuildingLayout = false
     private var lastBuiltWidthPx = -1
     private var lastBuiltOrientation = -1
     private var lastUiNightMask = -1
@@ -1591,13 +1592,15 @@ class BentoQsView(
 
     fun contentItemCount(): Int =
         if (config.isOneUiStyle && oneUiPanelView != null) 12 else
-        tileHolders.size + mediaCards.size + compactMedias.size +
-            volumeSliders.size + brightnessSliders.size + ringerSliders.size +
-            autoBrightControls.size + volMuteControls.size
+        tileHolders.size + connectivityViews.size + mediaCards.size + compactMedias.size +
+        volumeSliders.size + brightnessSliders.size + ringerSliders.size +
+        autoBrightControls.size + volMuteControls.size
 
-    fun isLayoutEmpty(): Boolean =
-        if (config.isOneUiStyle) (oneUiPanelView == null) else
-        (pager.childCount == 0 && rootColumn.childCount == 0) || contentItemCount() == 0
+    fun isLayoutEmpty(): Boolean {
+        if (config.isOneUiStyle) return oneUiPanelView == null
+        if (isEditing && activeEditList().isEmpty()) return false
+        return (pager.childCount == 0 && rootColumn.childCount == 0) || contentItemCount() == 0
+    }
 
     fun ensureLayoutBuilt() {
         val curOrient = resources.configuration.orientation
@@ -1917,8 +1920,19 @@ class BentoQsView(
     }
 
     private fun rebuildLayoutSafe(totalWidthPx: Int) {
+        if (isRebuildingLayout) {
+            com.qsstudio.app.config.MicroLogger.logIfChanged(
+                "reentrant_rebuild",
+                "ERR",
+                "FULL/rebuildLayout REENTRANT_BLOCKED w=$totalWidthPx edit=$isEditing items=${contentItemCount()}"
+            )
+            return
+        }
+        isRebuildingLayout = true
         val t0 = android.os.SystemClock.elapsedRealtimeNanos()
         try {
+            lastBuiltOrientation = resources.configuration.orientation
+            lastUiNightMask = currentNightMask()
             rebuildLayout(totalWidthPx)
             lastBuildError = null
             if (com.qsstudio.app.config.MicroLogger.enabled) {
@@ -1932,6 +1946,8 @@ class BentoQsView(
             com.qsstudio.app.config.MicroLogger.logError("FULL", "rebuildLayout", t)
             lastBuildError = "${t.javaClass.simpleName}: ${t.message}"
             android.util.Log.e("QsStudio", "rebuildLayout failed", t)
+        } finally {
+            isRebuildingLayout = false
         }
     }
 
@@ -1998,7 +2014,7 @@ class BentoQsView(
         iosSubPages?.let { (it.parent as? ViewGroup)?.removeView(it) }
         iosSubPages = null
         iosActiveSubPage = 0
-        dismissIosOverlay()
+        dismissIosOverlay(keepGallery = isEditing)
         editTargets.clear()
         tileHolders.forEach { it.stateAnim?.cancel(); it.stateAnim = null }
         tileHolders.clear()
@@ -3180,7 +3196,7 @@ class BentoQsView(
             iosRail = rail
         }
 
-        refreshAllStates()
+        refreshAllStatesInternal(ensureBuilt = false)
     }
 
     private fun makeIosRipple(glass: IosGlassDrawable, radiusPx: Float, isCircle: Boolean): RippleDrawable {
@@ -4035,8 +4051,10 @@ class BentoQsView(
         )
     }
 
-    fun refreshAllStates() {
-        ensureLayoutBuilt()
+    fun refreshAllStates() = refreshAllStatesInternal(ensureBuilt = true)
+
+    private fun refreshAllStatesInternal(ensureBuilt: Boolean) {
+        if (ensureBuilt && !isRebuildingLayout) ensureLayoutBuilt()
         if (config.isOneUiStyle) {
             oneUiPanelView?.refreshAllStates()
             return
@@ -4456,10 +4474,10 @@ class BentoQsView(
     private fun formatToday(): String =
         SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date())
 
-    private fun dismissIosOverlay() {
+    private fun dismissIosOverlay(keepGallery: Boolean = false) {
         runCatching { SystemUiDialogs.dismissActive() }
         runCatching { IosExpandedOverlay.dismissActive() }
-        runCatching { IosControlsGallerySheet.dismissActive() }
+        if (!keepGallery) runCatching { IosControlsGallerySheet.dismissActive() }
         runCatching { OneUiExpandedOverlay.dismissActive() }
     }
 

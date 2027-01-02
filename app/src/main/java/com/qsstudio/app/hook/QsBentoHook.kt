@@ -62,6 +62,7 @@ object QsBentoHook {
     private var qqsWasShown = false
     private var bentoPrewarmed = false
     private var lastBentoRefreshMs = 0L
+    private var lastStatusReportMs = 0L
     private var isTransitioningNow = false
     private var lastQsExpTimeNs = 0L
     private var qsVelocityPerSec = 0f
@@ -1440,6 +1441,11 @@ object QsBentoHook {
             setStockMediaHidden(bento.rootView, false)
             stopMediaTicker()
             com.qsstudio.app.config.MicroTelemetry.endFrameSession(bento.context, reason = "shade_close")
+            val nowMs = android.os.SystemClock.uptimeMillis()
+            if (nowMs - lastStatusReportMs > 2000L) {
+                lastStatusReportMs = nowMs
+                appContextRef?.get()?.let { ctx -> reportStatus(ctx, "Active on QSFragmentCompose") }
+            }
         }
     }
 
