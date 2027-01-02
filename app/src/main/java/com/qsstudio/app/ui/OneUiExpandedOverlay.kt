@@ -67,12 +67,41 @@ object OneUiExpandedOverlay {
         return Rect(loc[0], loc[1], loc[0] + anchor.width, loc[1] + anchor.height)
     }
 
-    private fun makeCardSurface(fill: Int, radiusPx: Float, isDark: Boolean, d: Float): GradientDrawable =
-        GradientDrawable().apply {
-            setColor(fill)
-            cornerRadius = radiusPx
-            setStroke((0.85f * d).roundToInt().coerceAtLeast(1), OneUiSemanticColors.cardStroke(isDark))
+    private fun overlayCardFill(isDark: Boolean, layoutStyle: Int, surfaceMode: Int): Int {
+        val base = OneUiSemanticColors.cardFill(isDark, surfaceMode, layoutStyle)
+        val minAlpha = when (surfaceMode) {
+            2 -> if (isDark) 246 else 252
+            1 -> if (isDark) 224 else 242
+            else -> if (layoutStyle == 2) {
+                if (isDark) 196 else 232
+            } else {
+                if (isDark) 210 else 238
+            }
         }
+        return Color.argb(maxOf(Color.alpha(base), minAlpha), Color.red(base), Color.green(base), Color.blue(base))
+    }
+
+    private fun makeCardSurface(
+        fill: Int,
+        radiusPx: Float,
+        isDark: Boolean,
+        d: Float,
+        layoutStyle: Int = 1,
+        surfaceMode: Int = 0
+    ): OneUiGlassDrawable = OneUiGlassDrawable(
+        fillColor = fill,
+        radiusPx = radiusPx,
+        density = d,
+        isDark = isDark,
+        opticalMode = OneUiSemanticColors.opticalMode(layoutStyle, surfaceMode),
+        isCircle = false
+    )
+
+    private fun applyOverlayShadow(view: View, isDark: Boolean, layoutStyle: Int, surfaceMode: Int) {
+        val elev = OneUiSemanticColors.shadowElevationDp(layoutStyle, surfaceMode) + 12f
+        val alpha = (OneUiSemanticColors.shadowAlpha(isDark, layoutStyle, surfaceMode) + (if (isDark) 52 else 28)).coerceIn(32, 118)
+        applyIosShadow(view, elev, alpha)
+    }
 
     private fun showCardDialog(
         context: Context,
@@ -282,6 +311,9 @@ object OneUiExpandedOverlay {
         isDark: Boolean,
         accentColor: Int,
         hapticsEnabled: Boolean = true,
+        layoutStyle: Int = 1,
+        surfaceMode: Int = 0,
+        activeStyle: Int = 0,
         onChanged: () -> Unit = {}
     ) {
         val dm = context.resources.displayMetrics
@@ -294,7 +326,8 @@ object OneUiExpandedOverlay {
         val anchorRect = captureScreenRect(anchorView)
         val primaryTxt = OneUiSemanticColors.primaryText(isDark)
         val secondaryTxt = OneUiSemanticColors.secondaryText(isDark)
-        val cardFill = if (isDark) Color.argb(232, 26, 30, 36) else Color.argb(242, 246, 248, 252)
+        val optMode = OneUiSemanticColors.opticalMode(layoutStyle, surfaceMode)
+        val cardFill = overlayCardFill(isDark, layoutStyle, surfaceMode)
         val cardW = if (isLand) {
             (dm.widthPixels * 0.66f).roundToInt().coerceAtMost(dp(480f))
         } else {
@@ -305,10 +338,10 @@ object OneUiExpandedOverlay {
         showCardDialog(context, anchorRect, isDark = isDark, tag = "OneUiBrightness") { dismissWithAnim ->
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = makeCardSurface(cardFill, dpF(30f), isDark, d)
+                background = makeCardSurface(cardFill, dpF(30f), isDark, d, layoutStyle, surfaceMode)
                 setPadding(dp(18f), dp(18f), dp(18f), dp(16f))
                 isClickable = true
-                applyIosShadow(this, 20f, 96)
+                applyOverlayShadow(this, isDark, layoutStyle, surfaceMode)
             }
 
             // Header row: Brightness title + Settings shortcut
@@ -345,6 +378,7 @@ object OneUiExpandedOverlay {
             // Live horizontal One UI slider with % readout
             val slider = VerticalSliderView(context, BentoIcon.BRIGHTNESS).apply {
                 oneUiStyle = true
+                oneUiOpticalMode = optMode
                 oneUiDark = isDark
                 oneUiAccentColor = accentColor
                 showOneUiPercent = true
@@ -455,6 +489,9 @@ object OneUiExpandedOverlay {
         isDark: Boolean,
         accentColor: Int,
         hapticsEnabled: Boolean = true,
+        layoutStyle: Int = 1,
+        surfaceMode: Int = 0,
+        activeStyle: Int = 0,
         onChanged: () -> Unit = {}
     ) {
         val dm = context.resources.displayMetrics
@@ -467,7 +504,8 @@ object OneUiExpandedOverlay {
         val anchorRect = captureScreenRect(anchorView)
         val primaryTxt = OneUiSemanticColors.primaryText(isDark)
         val secondaryTxt = OneUiSemanticColors.secondaryText(isDark)
-        val cardFill = if (isDark) Color.argb(232, 26, 30, 36) else Color.argb(242, 246, 248, 252)
+        val optMode = OneUiSemanticColors.opticalMode(layoutStyle, surfaceMode)
+        val cardFill = overlayCardFill(isDark, layoutStyle, surfaceMode)
         val cardW = if (isLand) {
             (dm.widthPixels * 0.72f).roundToInt().coerceAtMost(dp(520f))
         } else {
@@ -486,10 +524,10 @@ object OneUiExpandedOverlay {
         showCardDialog(context, anchorRect, isDark = isDark, tag = "OneUiVolume") { dismissWithAnim ->
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = makeCardSurface(cardFill, dpF(30f), isDark, d)
+                background = makeCardSurface(cardFill, dpF(30f), isDark, d, layoutStyle, surfaceMode)
                 setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
                 isClickable = true
-                applyIosShadow(this, 20f, 96)
+                applyOverlayShadow(this, isDark, layoutStyle, surfaceMode)
             }
 
             // Header
@@ -550,6 +588,7 @@ object OneUiExpandedOverlay {
 
                 val vSlider = VerticalSliderView(context, sDef.icon).apply {
                     oneUiStyle = true
+                    oneUiOpticalMode = optMode
                     oneUiDark = isDark
                     oneUiAccentColor = accentColor
                     showOneUiPercent = false // shown cleanly above each column
@@ -622,6 +661,9 @@ object OneUiExpandedOverlay {
         useAccentSliders: Boolean = false,
         trimLetterbox: Boolean = true,
         hapticsEnabled: Boolean = true,
+        layoutStyle: Int = 1,
+        surfaceMode: Int = 0,
+        activeStyle: Int = 0,
         onChanged: () -> Unit = {}
     ) {
         val dm = context.resources.displayMetrics
@@ -633,7 +675,8 @@ object OneUiExpandedOverlay {
         val anchorRect = captureScreenRect(anchorView)
         val primaryTxt = OneUiSemanticColors.primaryText(isDark)
         val secondaryTxt = OneUiSemanticColors.secondaryText(isDark)
-        val cardFill = if (isDark) Color.argb(236, 26, 30, 38) else Color.argb(246, 248, 250, 253)
+        val optMode = OneUiSemanticColors.opticalMode(layoutStyle, surfaceMode)
+        val cardFill = overlayCardFill(isDark, layoutStyle, surfaceMode)
         val cardW = if (isLand) {
             (dm.widthPixels * 0.66f).roundToInt().coerceAtMost(dp(460f))
         } else {
@@ -670,10 +713,10 @@ object OneUiExpandedOverlay {
         ) { dismissWithAnim ->
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = makeCardSurface(cardFill, dpF(30f), isDark, d)
+                background = makeCardSurface(cardFill, dpF(30f), isDark, d, layoutStyle, surfaceMode)
                 setPadding(dp(18f), dp(18f), dp(18f), dp(16f))
                 isClickable = true
-                applyIosShadow(this, 20f, if (isDark) 92 else 44)
+                applyOverlayShadow(this, isDark, layoutStyle, surfaceMode)
             }
 
             val topRow = LinearLayout(context).apply {
@@ -736,6 +779,7 @@ object OneUiExpandedOverlay {
                     setColor(OneUiSemanticColors.inactiveTileFill(isDark))
                     cornerRadius = 999f
                 }
+                BentoMotion.attachOneUiSpringPress(this)
                 setOnClickListener {
                     if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
                     dismissWithAnim()
@@ -760,29 +804,21 @@ object OneUiExpandedOverlay {
                 fontFeatureSettings = "tnum"
                 gravity = Gravity.END
             }
-            val scrubBar = VerticalSliderView(context, BentoIcon.MUSIC).apply {
-                oneUiStyle = true
-                oneUiDark = isDark
-                oneUiAccentColor = accentColor
-                oneUiUseAccentFill = true
-                showOneUiPercent = false
-                cornerRadiusPx = dpF(8f)
-                iconSizePx = 0f
+            val scrubBar = OneUiWaveformBar(context, isDark, accentColor).apply {
                 this.hapticsEnabled = hapticsEnabled
-                accidentalTouchGuard = false
-                onProgressChange = { frac, fromUser ->
-                    if (fromUser && curDurationMs > 0L) {
+                onProgressPreview = { frac ->
+                    if (curDurationMs > 0L) {
                         elapsedTv.text = fmtMs((curDurationMs * frac).toLong())
                     }
                 }
-                onProgressCommit = { frac ->
+                onSeek = { frac ->
                     if (curDurationMs > 0L) {
                         bridge.seekMedia((curDurationMs * frac).toLong())
                         mainHandler.postDelayed({ syncNow?.invoke(); onChanged() }, 160L)
                     }
                 }
             }
-            card.addView(scrubBar, LinearLayout.LayoutParams(innerW, dp(10f)).apply { topMargin = dp(16f) })
+            card.addView(scrubBar, LinearLayout.LayoutParams(innerW, dp(26f)).apply { topMargin = dp(14f) })
             val timeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             timeRow.addView(elapsedTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             timeRow.addView(totalTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -798,6 +834,7 @@ object OneUiExpandedOverlay {
                     setImageDrawable(BentoIconDrawable.forContext(context, icon, primaryTxt))
                     val p = dp(10f)
                     setPadding(p, p, p, p)
+                    BentoMotion.attachOneUiSpringPress(this)
                     setOnClickListener {
                         if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
                         onClick()
@@ -822,6 +859,7 @@ object OneUiExpandedOverlay {
 
             val volSlider = VerticalSliderView(context, BentoIcon.VOLUME).apply {
                 oneUiStyle = true
+                oneUiOpticalMode = optMode
                 oneUiDark = isDark
                 oneUiAccentColor = accentColor
                 oneUiUseAccentFill = useAccentSliders
@@ -859,17 +897,21 @@ object OneUiExpandedOverlay {
                 val gen = if (art != null && !art.isRecycled) runCatching { art.generationId }.getOrDefault(System.identityHashCode(art)) else 0
                 if (gen != lastArtGen) {
                     lastArtGen = gen
-                    val bmp = art?.takeIf { !it.isRecycled }?.let { MediaArtUtils.process(it, trimLetterbox, cardFill).croppedThumb }
-                    if (bmp != null && !bmp.isRecycled) {
+                    val proc = art?.takeIf { !it.isRecycled }?.let { MediaArtUtils.process(it, trimLetterbox, cardFill) }
+                    val bmp = proc?.croppedThumb
+                    if (proc != null && bmp != null && !bmp.isRecycled) {
                         artView.setPadding(0, 0, 0, 0)
                         artView.setImageBitmap(bmp)
+                        scrubBar.setPalette(proc.vibrantColor, proc.dominantColor)
                     } else {
                         val p = dp(15f)
                         artView.setPadding(p, p, p, p)
                         artView.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, primaryTxt))
+                        scrubBar.setPalette(accentColor, accentColor)
                     }
                 }
-                if (!scrubBar.isUserDragging) {
+                scrubBar.isPlaying = hasTrack && m.playing
+                if (!scrubBar.isDragging) {
                     if (hasTrack && m.durationMs > 0L) {
                         scrubBar.progress = (m.positionMs.toFloat() / m.durationMs.toFloat()).coerceIn(0f, 1f)
                         elapsedTv.text = fmtMs(m.positionMs)
@@ -910,6 +952,9 @@ object OneUiExpandedOverlay {
         onSavePreferredPercent: (Int) -> Unit = {},
         hapticsEnabled: Boolean = true,
         useActivityWindow: Boolean = false,
+        layoutStyle: Int = 1,
+        surfaceMode: Int = 0,
+        activeStyle: Int = 0,
         onDismiss: () -> Unit = {}
     ) {
         val dm = context.resources.displayMetrics
@@ -922,7 +967,7 @@ object OneUiExpandedOverlay {
         val anchorRect = captureScreenRect(anchorView)
         val primaryTxt = OneUiSemanticColors.primaryText(isDark)
         val secondaryTxt = OneUiSemanticColors.secondaryText(isDark)
-        val cardFill = if (isDark) Color.argb(236, 28, 32, 40) else Color.argb(244, 246, 248, 252)
+        val cardFill = overlayCardFill(isDark, layoutStyle, surfaceMode)
         val cardW = if (isLand) {
             (dm.widthPixels * 0.64f).roundToInt().coerceAtMost(dp(460f))
         } else {
@@ -934,7 +979,10 @@ object OneUiExpandedOverlay {
         val hasLevels = safeMax > 1
         var isOn = isCurrentlyOn()
         var savedLevel = initialLevel.coerceIn(1, safeMax)
-        val activeInk = if (QsConfig.isLightColor(accentColor)) Color.parseColor("#11161C") else Color.WHITE
+        val actVis = OneUiSemanticColors.resolveActiveVisual("flashlight", accentColor, activeStyle, isDark)
+        val activeFill = actVis.fill
+        val activeInk = actVis.icon
+        val activeStroke = actVis.stroke
 
         // Map 1..5 preset pills cleanly onto 1..safeMax
         val presetCount = if (hasLevels) safeMax.coerceAtMost(5) else 0
@@ -947,10 +995,10 @@ object OneUiExpandedOverlay {
         showCardDialog(context, anchorRect, isDark = isDark, tag = "OneUiTorch", useActivityWindow = useActivityWindow, onDismiss = onDismiss) { dismissWithAnim ->
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = makeCardSurface(cardFill, dpF(30f), isDark, d)
+                background = makeCardSurface(cardFill, dpF(30f), isDark, d, layoutStyle, surfaceMode)
                 setPadding(dp(18f), dp(18f), dp(18f), dp(16f))
                 isClickable = true
-                applyIosShadow(this, 20f, 96)
+                applyOverlayShadow(this, isDark, layoutStyle, surfaceMode)
             }
 
             // ---- Header: Torch badge + Title/Subtitle + One UI ON/OFF switch ----
@@ -1010,7 +1058,8 @@ object OneUiExpandedOverlay {
                 ((lvl.toFloat() / safeMax.toFloat()) * 100f).roundToInt().coerceIn(10, 100)
 
             fun syncUi(animateSwitch: Boolean) {
-                badgeBg.setColor(if (isOn) accentColor else OneUiSemanticColors.inactiveTileFill(isDark))
+                badgeBg.setColor(if (isOn) activeFill else OneUiSemanticColors.inactiveTileFill(isDark))
+                badgeBg.setStroke(if (isOn && activeStroke != Color.TRANSPARENT) dp(1.6f).coerceAtLeast(2) else 0, if (isOn) activeStroke else Color.TRANSPARENT)
                 badgeIcon.iconTint = if (isOn) activeInk else primaryTxt
                 badgeIcon.invalidateSelf()
                 powerSwitch.setChecked(isOn, animate = animateSwitch)
@@ -1036,7 +1085,8 @@ object OneUiExpandedOverlay {
                     }
                     presetViews.forEachIndexed { idx, (_, tv, bg) ->
                         val sel = isOn && idx == closestIdx
-                        bg.setColor(if (sel) accentColor else OneUiSemanticColors.inactiveTileFill(isDark))
+                        bg.setColor(if (sel) activeFill else OneUiSemanticColors.inactiveTileFill(isDark))
+                        bg.setStroke(if (sel && activeStroke != Color.TRANSPARENT) dp(1.5f).coerceAtLeast(2) else 0, if (sel) activeStroke else Color.TRANSPARENT)
                         tv.setTextColor(if (sel) activeInk else primaryTxt)
                         tv.typeface = Typeface.create("sans-serif-medium", if (sel) Typeface.BOLD else Typeface.NORMAL)
                         tv.alpha = if (isOn) 1f else 0.65f
@@ -1121,6 +1171,7 @@ object OneUiExpandedOverlay {
                         gravity = Gravity.CENTER
                         includeFontPadding = false
                         background = bg
+                        BentoMotion.attachOneUiSpringPress(this)
                         setOnClickListener {
                             savedLevel = mappedLvl
                             isOn = true
@@ -1174,6 +1225,7 @@ object OneUiExpandedOverlay {
                     setColor(OneUiSemanticColors.inactiveTileFill(isDark))
                     cornerRadius = 999f
                 }
+                BentoMotion.attachOneUiSpringPress(this)
                 setOnClickListener {
                     if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
                     dismissWithAnim()

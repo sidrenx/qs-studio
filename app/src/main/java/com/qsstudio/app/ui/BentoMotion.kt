@@ -304,6 +304,65 @@ object BentoMotion {
         }
     }
 
+    /**
+     * 120Hz Choreographer SpringRunner press/release physics for One UI 9 / 9.5 surfaces:
+     * - Area-aware press compression (0.925f on small circles -> 0.968f on large cards)
+     * - Velocity-preserving mid-flight retargeting on rapid taps
+     * - Automatic detach cleanup so Choreographer callbacks never leak
+     */
+    fun attachOneUiSpringPress(
+        view: View,
+        pressedScale: Float? = null,
+        pressStiffness: Float = 560f,
+        pressDamping: Float = 0.86f,
+        releaseStiffness: Float = 360f,
+        releaseDamping: Float = 0.68f
+    ) {
+        val runner = SpringRunner(
+            stiffness = pressStiffness,
+            dampingRatio = pressDamping,
+            valueThreshold = 0.0012f,
+            velocityThreshold = 0.015f,
+            onUpdate = { sc ->
+                view.scaleX = sc
+                view.scaleY = sc
+            }
+        )
+        runner.snapTo(1f)
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {}
+            override fun onViewDetachedFromWindow(v: View) {
+                runner.snapTo(1f)
+                v.scaleX = 1f
+                v.scaleY = 1f
+            }
+        })
+        view.setOnTouchListener { v, ev ->
+            val downTarget = pressedScale ?: computeAreaScale(v).coerceIn(0.925f, 0.968f)
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().cancel()
+                    runner.stiffness = pressStiffness
+                    runner.dampingRatio = pressDamping
+                    runner.setTarget(downTarget)
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.animate().cancel()
+                    runner.stiffness = releaseStiffness
+                    runner.dampingRatio = releaseDamping
+                    runner.setTarget(1f)
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.animate().cancel()
+                    runner.stiffness = 440f
+                    runner.dampingRatio = 0.90f
+                    runner.setTarget(1f)
+                }
+            }
+            false
+        }
+    }
+
     /** Whisper-light haptic detent when crossing the 1-Swipe QQS <-> Full QS threshold. */
     fun performDetentHaptic(view: View, closing: Boolean = false) {
         val flag = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING

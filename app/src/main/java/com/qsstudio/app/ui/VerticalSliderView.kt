@@ -148,6 +148,14 @@ class VerticalSliderView(
                 invalidate()
             }
         }
+    var oneUiOpticalMode: Int = 1 // 0=Classic, 1=Borderless 9.0, 2=Mirror 9.5
+        set(value) {
+            if (field != value) {
+                field = value
+                lastOneUiOptMode = -1
+                invalidate()
+            }
+        }
     var onProgressChange: ((Float, Boolean) -> Unit)? = null
     var onProgressCommit: ((Float) -> Unit)? = null
     var onIconTap: (() -> Unit)? = null
@@ -189,7 +197,23 @@ class VerticalSliderView(
     private var overStretchPx = 0f
     private var stretchStartSx = 1f
     private var stretchStartSy = 1f
+    private var stretchStartTx = 0f
     private var stretchStartTy = 0f
+    private val oneUiSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val oneUiRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val oneUiDepthPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+    private var lastOneUiW = -1f
+    private var lastOneUiH = -1f
+    private var lastOneUiDark = true
+    private var lastOneUiOptMode = -1
     private val stretchSpring = BentoMotion.SpringRunner(
         stiffness = 380f,
         dampingRatio = 0.72f,
@@ -198,6 +222,7 @@ class VerticalSliderView(
         onUpdate = { f ->
             scaleX = stretchStartSx + (1f - stretchStartSx) * f
             scaleY = stretchStartSy + (1f - stretchStartSy) * f
+            translationX = stretchStartTx * (1f - f)
             translationY = stretchStartTy * (1f - f)
         }
     )
@@ -492,45 +517,133 @@ class VerticalSliderView(
      * - Crisp bright/accent active fill bar
      * - QuickStar 10.0 embedded numerical % readout (tabular numerals, auto contrast)
      */
-    private fun drawOneUiSlider(canvas: Canvas, w: Float, h: Float, iconSize: Float, half: Int) {
-        val maxR = minOf(w, h) * 0.5f
-        val r = cornerRadiusPx.coerceIn(0f, maxR)
-        iosPath.reset()
-        iosPath.addRoundRect(0f, 0f, w, h, r, r, Path.Direction.CW)
+    private fun drawOneUiGlyph(canvas: Canvas, cx: Float, cy: Float, iconSize: Float, half: Int, iconCol: Int) {
+        if (iconSizePx <= 1f) return
+        val p = progress.coerceIn(0f, 1f)
+        if (icon == BentoIcon.VOLUME) {
+            canvas.save()
+            if (iconBounceScale != 1f) canvas.scale(iconBounceScale, iconBounceScale, cx, cy)
+            drawIosDynamicVolumeGlyph(canvas, cx, cy, iconSize, p, iconCol)
+            canvas.restore()
+            return
+        }
+        iconDrawable.iconTint = iconCol
+        iconDrawable.setBounds(
+            cx.roundToInt() - half, cy.roundToInt() - half,
+            cx.roundToInt() + half, cy.roundToInt() + half
+        )
+        if (icon == BentoIcon.BRIGHTNESS) {
+            canvas.save()
+            val sunScale = (0.88f + 0.16f * p) * iconBounceScale
+            canvas.translate(cx, cy)
+            canvas.rotate(p * 68f)
+            canvas.scale(sunScale, sunScale)
+            canvas.translate(-cx, -cy)
+            iconDrawable.draw(canvas)
+            canvas.restore()
+        } else if (iconBounceScale != 1f) {
+            canvas.save()
+            canvas.scale(iconBounceScale, iconBounceScale, cx, cy)
+            iconDrawable.draw(canvas)
+            canvas.restore()
+        } else {
+            iconDrawable.draw(canvas)
+        }
+    }
 
-        val trackCol = com.qsstudio.app.config.OneUiSemanticColors.sliderTrack(oneUiDark)
+    private fun drawOneUiSlider(canvas: Canvas, w: Float, h: Float, iconSize: Float, half: Int) {
+        val rimInset = if (oneUiOpticalMode == 2) (if (oneUiDark) 0.55f else 0.65f) * density else 0f
+        val l = rimInset
+        val t = rimInset
+        val right = w - rimInset
+        val bot = h - rimInset
+        val effW = (right - l).coerceAtLeast(1f)
+        val effH = (bot - t).coerceAtLeast(1f)
+        val maxR = minOf(effW, effH) * 0.5f
+        val r = cornerRadiusPx.coerceIn(0f, maxR)
+
+        if (w != lastOneUiW || h != lastOneUiH || oneUiDark != lastOneUiDark || oneUiOpticalMode != lastOneUiOptMode) {
+            lastOneUiW = w
+            lastOneUiH = h
+            lastOneUiDark = oneUiDark
+            lastOneUiOptMode = oneUiOpticalMode
+            iosPath.reset()
+            iosPath.addRoundRect(l, t, right, bot, r, r, Path.Direction.CW)
+            when (oneUiOpticalMode) {
+                2 -> {
+                    oneUiSheenPaint.shader = LinearGradient(
+                        l, t, right * 0.85f + l * 0.15f, bot,
+                        intArrayOf(
+                            Color.argb(if (oneUiDark) 36 else 74, 255, 255, 255),
+                            Color.argb(if (oneUiDark) 6 else 14, 255, 255, 255),
+                            Color.argb(if (oneUiDark) 16 else 32, 255, 255, 255)
+                        ),
+                        floatArrayOf(0f, 0.48f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    oneUiRimPaint.strokeWidth = (if (oneUiDark) 1.05f else 1.25f) * density
+                    oneUiRimPaint.shader = LinearGradient(
+                        l, t, right, bot,
+                        intArrayOf(
+                            Color.argb(if (oneUiDark) 128 else 242, 255, 255, 255),
+                            Color.argb(if (oneUiDark) 20 else 108, 255, 255, 255),
+                            Color.argb(if (oneUiDark) 56 else 188, 255, 255, 255)
+                        ),
+                        floatArrayOf(0f, 0.48f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                1 -> {
+                    oneUiSheenPaint.shader = LinearGradient(
+                        l, t, l, bot,
+                        intArrayOf(
+                            Color.argb(if (oneUiDark) 14 else 38, 255, 255, 255),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, 0.55f),
+                        Shader.TileMode.CLAMP
+                    )
+                    oneUiRimPaint.shader = null
+                }
+                else -> {
+                    oneUiSheenPaint.shader = null
+                    oneUiRimPaint.shader = null
+                }
+            }
+        }
+
+        val trackCol = com.qsstudio.app.config.OneUiSemanticColors.sliderTrack(oneUiDark, oneUiOpticalMode)
         val fillCol = com.qsstudio.app.config.OneUiSemanticColors.sliderFill(oneUiDark, oneUiAccentColor, oneUiUseAccentFill)
         val fillLight = com.qsstudio.app.config.QsConfig.isLightColor(fillCol)
-        val onFillInk = if (fillLight) Color.parseColor("#181C22") else Color.WHITE
-        val onTrackInk = if (oneUiDark) Color.argb(232, 255, 255, 255) else Color.parseColor("#181C22")
+        val onFillInk = if (fillLight) Color.parseColor("#161B22") else Color.WHITE
+        val onTrackInk = com.qsstudio.app.config.OneUiSemanticColors.inactiveIcon(oneUiDark)
 
         canvas.save()
         canvas.clipPath(iosPath)
         iosTrackPaint.color = trackCol
         iosFillPaint.color = fillCol
         canvas.drawRect(0f, 0f, w, h, iosTrackPaint)
+        if (oneUiSheenPaint.shader != null) {
+            canvas.drawRect(0f, 0f, w, h, oneUiSheenPaint)
+        }
 
         if (isHorizontal) {
-            val minPillW = h.coerceAtMost(w)
-            val fillRight = (minPillW + (w - minPillW) * progress.coerceIn(0f, 1f)).coerceIn(0f, w)
+            val minPillW = effH.coerceAtMost(effW)
+            val fillRight = (l + minPillW + (effW - minPillW) * progress.coerceIn(0f, 1f)).coerceIn(l, right)
             if (progress > 0.005f) {
-                segRect.set(0f, 0f, fillRight, h)
+                segRect.set(l, t, fillRight, bot)
                 canvas.drawRoundRect(segRect, r, r, iosFillPaint)
                 if (!oneUiDark && !oneUiUseAccentFill) {
                     iosRimPaint.shader = null
-                    iosRimPaint.strokeWidth = 1f * density
-                    iosRimPaint.color = Color.argb(30, 20, 28, 40)
+                    iosRimPaint.strokeWidth = 0.9f * density
+                    iosRimPaint.color = Color.argb(32, 20, 30, 46)
                     canvas.drawRoundRect(segRect, r, r, iosRimPaint)
                 }
             }
-            val iconCx = (h * 0.5f).coerceIn(iconSize * 0.5f + 8f * density, w * 0.5f)
+            val iconCx = (l + effH * 0.5f).coerceIn(iconSize * 0.5f + 8f * density, w * 0.5f)
             val iconCy = h * 0.5f
-            iconDrawable.iconTint = if (progress > 0.02f) onFillInk else onTrackInk
-            iconDrawable.setBounds(
-                iconCx.roundToInt() - half, iconCy.roundToInt() - half,
-                iconCx.roundToInt() + half, iconCy.roundToInt() + half
-            )
-            iconDrawable.draw(canvas)
+            val iconCol = if (progress > 0.02f) onFillInk else onTrackInk
+            drawOneUiGlyph(canvas, iconCx, iconCy, iconSize, half, iconCol)
 
             if (showOneUiPercent && w >= 120f * density) {
                 val pct = "${(progress * 100f).roundToInt()}%"
@@ -542,7 +655,7 @@ class VerticalSliderView(
                 val tx = if (placeInsideFill) {
                     (fillRight - 14f * density - textW * 0.5f)
                 } else {
-                    (w - 16f * density - textW * 0.5f)
+                    (right - 16f * density - textW * 0.5f)
                 }
                 val baseInk = if (placeInsideFill) onFillInk else onTrackInk
                 textPaint.color = Color.argb(185, Color.red(baseInk), Color.green(baseInk), Color.blue(baseInk))
@@ -550,27 +663,23 @@ class VerticalSliderView(
                 canvas.drawText(pct, tx, baseline, textPaint)
             }
         } else {
-            val minPillH = w.coerceAtMost(h)
-            val fillH = (minPillH + (h - minPillH) * progress.coerceIn(0f, 1f)).coerceIn(0f, h)
-            val fillTop = h - fillH
+            val minPillH = effW.coerceAtMost(effH)
+            val fillH = (minPillH + (effH - minPillH) * progress.coerceIn(0f, 1f)).coerceIn(0f, effH)
+            val fillTop = bot - fillH
             if (progress > 0.005f) {
-                segRect.set(0f, fillTop, w, h)
+                segRect.set(l, fillTop, right, bot)
                 canvas.drawRoundRect(segRect, r, r, iosFillPaint)
                 if (!oneUiDark && !oneUiUseAccentFill) {
                     iosRimPaint.shader = null
-                    iosRimPaint.strokeWidth = 1f * density
-                    iosRimPaint.color = Color.argb(30, 20, 28, 40)
+                    iosRimPaint.strokeWidth = 0.9f * density
+                    iosRimPaint.color = Color.argb(32, 20, 30, 46)
                     canvas.drawRoundRect(segRect, r, r, iosRimPaint)
                 }
             }
             val iconCx = w * 0.5f
-            val iconCy = (h - w * 0.5f).coerceIn(iconSize * 0.5f + 6f * density, h - iconSize * 0.5f - 6f * density)
-            iconDrawable.iconTint = if (progress > 0.02f) onFillInk else onTrackInk
-            iconDrawable.setBounds(
-                iconCx.roundToInt() - half, iconCy.roundToInt() - half,
-                iconCx.roundToInt() + half, iconCy.roundToInt() + half
-            )
-            iconDrawable.draw(canvas)
+            val iconCy = (bot - effW * 0.5f).coerceIn(iconSize * 0.5f + 6f * density, h - iconSize * 0.5f - 6f * density)
+            val iconCol = if (progress > 0.02f) onFillInk else onTrackInk
+            drawOneUiGlyph(canvas, iconCx, iconCy, iconSize, half, iconCol)
 
             if (showOneUiPercent && h >= 110f * density) {
                 val pct = "${(progress * 100f).roundToInt()}%"
@@ -584,6 +693,13 @@ class VerticalSliderView(
             }
         }
         canvas.restore()
+
+        if (oneUiOpticalMode == 2 && oneUiRimPaint.shader != null) {
+            oneUiDepthPaint.strokeWidth = (if (oneUiDark) 1.5f else 1.85f) * density
+            oneUiDepthPaint.color = if (oneUiDark) Color.argb(26, 0, 0, 0) else Color.argb(22, 20, 28, 40)
+            canvas.drawPath(iosPath, oneUiDepthPaint)
+            canvas.drawPath(iosPath, oneUiRimPaint)
+        }
     }
 
     /** AxionOS 2.8 M3 Expressive slider tokens. */
@@ -742,6 +858,9 @@ class VerticalSliderView(
                             applyIosShadow(this, IosControlSpec.SHADOW_PRESSED_ELEV_DP, 72)
                             animate().scaleX(1.035f).scaleY(1.015f).setDuration(110L).start()
                             if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.selection)
+                        } else if (oneUiStyle) {
+                            animate().scaleX(1.018f).scaleY(1.018f).setDuration(90L).start()
+                            if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
                         } else {
                             animate().scaleX(0.97f).scaleY(0.985f).setDuration(70L).start()
                             if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
@@ -764,10 +883,14 @@ class VerticalSliderView(
                 if (iosStyle) {
                     applyIosShadow(this, IosControlSpec.SHADOW_IDLE_ELEV_DP)
                     if (!dragging) {
-                        animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(220L).start()
+                        animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(0f).setDuration(220L).start()
+                    }
+                } else if (oneUiStyle) {
+                    if (!dragging) {
+                        animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(0f).setDuration(200L).start()
                     }
                 } else {
-                    animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(200L).start()
+                    animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(0f).setDuration(200L).start()
                 }
                 if (iosLongFired) {
                     dragging = false
@@ -782,6 +905,8 @@ class VerticalSliderView(
                     if (iosStyle) {
                         settleOverStretch()
                         if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.selection)
+                    } else if (oneUiStyle) {
+                        settleOverStretch()
                     }
                     onProgressCommit?.invoke(progress)
                 } else if (!axisRejected) {
@@ -813,8 +938,10 @@ class VerticalSliderView(
                 if (iosStyle) {
                     applyIosShadow(this, IosControlSpec.SHADOW_IDLE_ELEV_DP)
                     settleOverStretch()
+                } else if (oneUiStyle) {
+                    settleOverStretch()
                 } else {
-                    animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(150L).start()
+                    animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(0f).setDuration(150L).start()
                 }
                 dragging = false
                 axisRejected = false
@@ -828,7 +955,7 @@ class VerticalSliderView(
     }
 
     private fun updateFromTouch(x: Float, y: Float, fromUser: Boolean) {
-        val rawP = if (iosStyle) {
+        val rawP = if (iosStyle || (oneUiStyle && dragging)) {
             if (isHorizontal) {
                 dragStartProg + (x - downX) / width.toFloat().coerceAtLeast(1f)
             } else {
@@ -851,9 +978,35 @@ class VerticalSliderView(
             scaleY = 1f + (abs(overStretchPx) / height.toFloat()).coerceAtMost(0.065f)
             scaleX = (1f - (2f * density * frac) / width.toFloat()).coerceAtLeast(0.95f)
             translationY = -overStretchPx * 0.35f
+        } else if (oneUiStyle && dragging && height > 0 && width > 0) {
+            if (isHorizontal) {
+                val maxStretch = 8f * density
+                overStretchPx = when {
+                    rawP > 1f -> ((rawP - 1f) * width * 0.28f).coerceAtMost(maxStretch)
+                    rawP < 0f -> -((-rawP) * width * 0.28f).coerceAtMost(maxStretch)
+                    else -> 0f
+                }
+                val frac = (abs(overStretchPx) / maxStretch).coerceIn(0f, 1f)
+                scaleX = 1f + (abs(overStretchPx) / width.toFloat()).coerceAtMost(0.045f)
+                scaleY = (1f - (1.8f * density * frac) / height.toFloat()).coerceAtLeast(0.96f)
+                translationX = overStretchPx * 0.30f
+                translationY = 0f
+            } else {
+                val maxStretch = 9f * density
+                overStretchPx = when {
+                    rawP > 1f -> ((rawP - 1f) * height * 0.28f).coerceAtMost(maxStretch)
+                    rawP < 0f -> -((-rawP) * height * 0.28f).coerceAtMost(maxStretch)
+                    else -> 0f
+                }
+                val frac = (abs(overStretchPx) / maxStretch).coerceIn(0f, 1f)
+                scaleY = 1f + (abs(overStretchPx) / height.toFloat()).coerceAtMost(0.055f)
+                scaleX = (1f - (2f * density * frac) / width.toFloat()).coerceAtLeast(0.955f)
+                translationY = -overStretchPx * 0.32f
+                translationX = 0f
+            }
         }
         progress = p
-        if (iosStyle) {
+        if (iosStyle || oneUiStyle) {
             if (p <= 0.005f && lastEdgeBounce != -1) {
                 lastEdgeBounce = -1
                 triggerEndpointBounce()
@@ -887,12 +1040,13 @@ class VerticalSliderView(
 
     private fun settleOverStretch() {
         stretchSpring.cancel()
-        if (abs(overStretchPx) < 0.2f && scaleX == 1f && scaleY == 1f && translationY == 0f) {
+        if (abs(overStretchPx) < 0.2f && scaleX == 1f && scaleY == 1f && translationX == 0f && translationY == 0f) {
             overStretchPx = 0f
             return
         }
         stretchStartSx = scaleX
         stretchStartSy = scaleY
+        stretchStartTx = translationX
         stretchStartTy = translationY
         overStretchPx = 0f
         stretchSpring.snapTo(0f)

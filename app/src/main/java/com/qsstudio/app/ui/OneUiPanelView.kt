@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
@@ -142,12 +143,50 @@ class OneUiPanelView(
     private var togglesPager: QsHorizontalPager? = null
     private val toggleDotViews = mutableListOf<View>()
 
-    private fun makeOneUiCardBg(fill: Int, radiusPx: Float, dark: Boolean): GradientDrawable =
-        GradientDrawable().apply {
-            setColor(fill)
-            cornerRadius = radiusPx
-            setStroke((0.85f * density).roundToInt().coerceAtLeast(1), OneUiSemanticColors.cardStroke(dark, config.oneUiSurfaceMode))
+    private fun oneUiOpticalMode(): Int =
+        OneUiSemanticColors.opticalMode(config.oneUiLayoutStyle, config.oneUiSurfaceMode)
+
+    private fun makeOneUiCardBg(fill: Int, radiusPx: Float, dark: Boolean): OneUiGlassDrawable =
+        OneUiGlassDrawable(
+            fillColor = fill,
+            radiusPx = radiusPx,
+            density = density,
+            isDark = dark,
+            opticalMode = oneUiOpticalMode(),
+            isCircle = false
+        )
+
+    private fun makeOneUiCircleBg(fill: Int, dark: Boolean): OneUiGlassDrawable =
+        OneUiGlassDrawable(
+            fillColor = fill,
+            radiusPx = 999f,
+            density = density,
+            isDark = dark,
+            opticalMode = oneUiOpticalMode(),
+            isCircle = true
+        )
+
+    private fun applyOneUiShadow(view: View, dark: Boolean, isCompact: Boolean = false) {
+        applyIosShadow(
+            view,
+            OneUiSemanticColors.shadowElevationDp(config.oneUiLayoutStyle, config.oneUiSurfaceMode, isCompact),
+            OneUiSemanticColors.shadowAlpha(dark, config.oneUiLayoutStyle, config.oneUiSurfaceMode)
+        )
+    }
+
+    private fun setSurfaceFill(bg: Drawable, color: Int) {
+        when (bg) {
+            is OneUiGlassDrawable -> bg.setFillColor(color)
+            is GradientDrawable -> bg.setColor(color)
         }
+    }
+
+    private fun setSurfaceStroke(bg: Drawable, widthPx: Int, color: Int) {
+        when (bg) {
+            is OneUiGlassDrawable -> bg.setAccentRing(widthPx.toFloat(), color)
+            is GradientDrawable -> bg.setStroke(widthPx, color)
+        }
+    }
 
     private fun oneUiCardRadiusPx(): Float = sdpF(config.oneUiCardRadius.coerceIn(18, 36).toFloat())
 
@@ -160,7 +199,7 @@ class OneUiPanelView(
 
     private data class ConnPillHolder(
         val spec: String,
-        val cardBg: GradientDrawable,
+        val cardBg: OneUiGlassDrawable,
         val badgeView: View,
         val badgeBg: GradientDrawable,
         val iconDr: BentoIconDrawable,
@@ -176,7 +215,7 @@ class OneUiPanelView(
         val spec: String,
         val standalone: Boolean = false,
         val circleView: View,
-        val circleBg: GradientDrawable,
+        val circleBg: Drawable,
         val iconView: ImageView,
         val iconDr: BentoIconDrawable,
         val labelTv: TextView,
@@ -191,7 +230,7 @@ class OneUiPanelView(
         val spec: String,
         val fallbackTitle: String,
         val defaultSubtitle: String,
-        val cardBg: GradientDrawable?,
+        val cardBg: OneUiGlassDrawable?,
         val badgeView: View,
         val badgeBg: GradientDrawable,
         val iconView: ImageView,
@@ -209,12 +248,11 @@ class OneUiPanelView(
     private val actionPillHolders = mutableListOf<ActionPillHolder>()
 
     // Media card refs
-    private var mediaCardBg: GradientDrawable? = null
+    private var mediaCardBg: OneUiGlassDrawable? = null
     private var mediaArtView: ImageView? = null
     private var mediaTitleTv: TextView? = null
     private var mediaArtistTv: TextView? = null
     private var mediaPlayIcon: ImageView? = null
-    private var mediaScrubber: OneUiThinScrubber? = null
     private var mediaWaveformBar: OneUiWaveformBar? = null
     private var mediaSquareArtView: ImageView? = null
     private var mediaElapsedTv: TextView? = null
@@ -239,12 +277,12 @@ class OneUiPanelView(
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startY = ev.y
-                    if (isEditing || brightSlider?.isUserDragging == true || volSlider?.isUserDragging == true || (mediaScrubber?.isDragging == true || mediaWaveformBar?.isDragging == true)) {
+                    if (isEditing || brightSlider?.isUserDragging == true || volSlider?.isUserDragging == true || mediaWaveformBar?.isDragging == true) {
                         parent?.requestDisallowInterceptTouchEvent(true)
                     }
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (isEditing || brightSlider?.isUserDragging == true || volSlider?.isUserDragging == true || (mediaScrubber?.isDragging == true || mediaWaveformBar?.isDragging == true)) {
+                    if (isEditing || brightSlider?.isUserDragging == true || volSlider?.isUserDragging == true || mediaWaveformBar?.isDragging == true) {
                         parent?.requestDisallowInterceptTouchEvent(true)
                     } else {
                         val dy = ev.y - startY
@@ -264,8 +302,8 @@ class OneUiPanelView(
         isVerticalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_ALWAYS
         isFillViewport = true
-        clipChildren = false
-        clipToPadding = false
+        clipChildren = true
+        clipToPadding = true
     }
 
     private val outerCol = LinearLayout(context).apply {
@@ -398,38 +436,45 @@ class OneUiPanelView(
         val count = normalCardViews.size
         val maxIdx = (count - 1).coerceAtLeast(1).toFloat()
 
-        // Header glides lightly with zero overshoot
-        headerSlot.translationY = -inv * sdpF(if (isClosing) 14f else 10f)
-        headerSlot.alpha = ((p - 0.02f) / 0.36f).coerceIn(0f, 1f)
+        headerSlot.translationY = -inv * sdpF(if (isClosing) 12f else 9f)
+        headerSlot.alpha = if (isClosing) {
+            (p * 1.25f).coerceIn(0f, 1f)
+        } else {
+            ((p - 0.02f) / 0.32f).coerceIn(0f, 1f)
+        }
 
         normalCardViews.forEachIndexed { idx, card ->
-            val depth = idx / maxIdx // 0.0 (top card) -> 1.0 (bottom card)
-            val stagger = if (isClosing) (1f - depth) * 0.07f else depth * 0.14f
+            val depth = idx / maxIdx
+            val stagger = if (isClosing) (1f - depth) * 0.09f else depth * 0.13f
             val local = ((p - stagger) / (1f - stagger).coerceAtLeast(0.25f)).coerceIn(0f, 1f)
-            val localInv = 1f - local
-
-            // Calm weighted One UI accordion lag + gentle velocity breathing + rubber-band stretch
-            val lagDp = if (isClosing) {
-                10f + depth * 22f
+            val eased = if (isClosing) {
+                local * local * (3f - 2f * local)
             } else {
-                8f + depth * (20f + 10f * velBoost)
+                val u = 1f - local
+                1f - u * u
             }
-            val stretchDp = oversh * (6f + depth * 26f)
-            card.translationY = (-localInv * sdpF(lagDp)) + sdpF(stretchDp)
+            val easedInv = 1f - eased
 
-            val scaleDrop = (0.018f + depth * 0.026f) * localInv
+            val lagDp = if (isClosing) {
+                8f + depth * 26f
+            } else {
+                6f + depth * (17f + 8f * velBoost)
+            }
+            val stretchDp = oversh * (5f + depth * 24f)
+            card.translationY = (-easedInv * sdpF(lagDp)) + sdpF(stretchDp)
+
+            val scaleDrop = (if (isClosing) (0.016f + depth * 0.032f) else (0.016f + depth * 0.022f)) * easedInv
             val sc = (1f - scaleDrop).coerceIn(0.92f, 1.0f)
             if (card.width > 0) card.pivotX = card.width * 0.5f
             card.pivotY = 0f
             card.scaleX = sc
             card.scaleY = sc
 
-            val cardAlpha = if (isClosing) {
-                (local * 1.15f).coerceIn(0f, 1f)
+            card.alpha = if (isClosing) {
+                (eased * 1.18f).coerceIn(0f, 1f)
             } else {
-                ((local - 0.02f) / 0.62f).coerceIn(0f, 1f)
+                ((local - 0.02f) / 0.56f).coerceIn(0f, 1f)
             }
-            card.alpha = cardAlpha
         }
     }
 
@@ -907,7 +952,6 @@ class OneUiPanelView(
         mediaTitleTv = null
         mediaArtistTv = null
         mediaPlayIcon = null
-        mediaScrubber = null
         mediaWaveformBar = null
         mediaSquareArtView = null
         mediaElapsedTv = null
@@ -1413,7 +1457,7 @@ class OneUiPanelView(
             val rowCard = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), sdpF(24f), dark)
+                background = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle), sdpF(24f), dark)
                 setPadding(sdp(14f), sdp(11f), sdp(14f), sdp(11f))
                 alpha = if (isVisible) 1f else 0.54f
             }
@@ -1541,7 +1585,7 @@ class OneUiPanelView(
 
         val activeCard = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), oneUiCardRadiusPx(), dark)
+            background = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle), oneUiCardRadiusPx(), dark)
             setPadding(sdp(10f), sdp(12f), sdp(10f), sdp(12f))
         }
         val activeHeader = LinearLayout(context).apply {
@@ -1659,7 +1703,7 @@ class OneUiPanelView(
 
         val previewCard = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), oneUiCardRadiusPx(), dark)
+            background = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle), oneUiCardRadiusPx(), dark)
             setPadding(sdp(12f), sdp(14f), sdp(12f), sdp(14f))
         }
         previewCard.addView(TextView(context).apply {
@@ -1897,7 +1941,7 @@ class OneUiPanelView(
         val secondary = OneUiSemanticColors.secondaryText(dark)
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), oneUiCardRadiusPx(), dark)
+            background = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle), oneUiCardRadiusPx(), dark)
             setPadding(sdp(12f), sdp(14f), sdp(12f), sdp(12f))
         }
         box.addView(TextView(context).apply {
@@ -2131,7 +2175,7 @@ class OneUiPanelView(
         accent: Int,
         tokens: com.qsstudio.app.config.ThemeTokens
     ): View {
-        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), radiusPx, dark)
+        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle), radiusPx, dark)
         val badgeSz = sdp(42f)
         val badgeBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -2144,7 +2188,7 @@ class OneUiPanelView(
             gravity = Gravity.CENTER_VERTICAL
             background = cardBg
             setPadding(sdp(11f), 0, sdp(10f), 0)
-            applyIosShadow(this, 6f, if (dark) 30 else 16)
+            applyOneUiShadow(this, dark)
             attachPress(this)
             setOnClickListener {
                 if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
@@ -2215,12 +2259,12 @@ class OneUiPanelView(
         accent: Int,
         tokens: com.qsstudio.app.config.ThemeTokens
     ): View {
-        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), oneUiCardRadiusPx(), dark)
+        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle), oneUiCardRadiusPx(), dark)
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg
             setPadding(sdp(10f), sdp(14f), sdp(10f), sdp(12f))
-            applyIosShadow(this, 6f, if (dark) 30 else 16)
+            applyOneUiShadow(this, dark)
         }
 
         val chunks = if (specs.isEmpty()) listOf(emptyList()) else specs.chunked(12)
@@ -2360,7 +2404,7 @@ class OneUiPanelView(
     }
 
     private fun buildMediaCard(dark: Boolean, accent: Int, tokens: com.qsstudio.app.config.ThemeTokens): View {
-        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), oneUiCardRadiusPx(), dark)
+        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle), oneUiCardRadiusPx(), dark)
         mediaCardBg = cardBg
 
         val card = LinearLayout(context).apply {
@@ -2368,7 +2412,7 @@ class OneUiPanelView(
             gravity = Gravity.CENTER_VERTICAL
             background = cardBg
             setPadding(sdp(14f), sdp(12f), sdp(14f), sdp(12f))
-            applyIosShadow(this, 6f, if (dark) 30 else 16)
+            applyOneUiShadow(this, dark)
             attachPress(this)
             setOnClickListener {
                 if (config.mediaPopupOnLongPress) bridge.openMediaApp()
@@ -2477,7 +2521,8 @@ class OneUiPanelView(
         ctrlRow.addView(playBtn, LinearLayout.LayoutParams(sdp(30f), sdp(28f)).apply { marginEnd = sdp(6f) })
         ctrlRow.addView(nextBtn, LinearLayout.LayoutParams(sdp(28f), sdp(28f)).apply { marginEnd = sdp(10f) })
 
-        val scrub = OneUiThinScrubber(context, dark, accent).apply {
+        val wave = OneUiWaveformBar(context, dark, accent).apply {
+            hapticsEnabled = config.sliderHaptics
             onSeek = { frac ->
                 if (mediaDurationMs > 0L) {
                     bridge.seekMedia((mediaDurationMs * frac).toLong())
@@ -2485,8 +2530,8 @@ class OneUiPanelView(
                 }
             }
         }
-        mediaScrubber = scrub
-        ctrlRow.addView(scrub, LinearLayout.LayoutParams(0, sdp(22f), 1f))
+        mediaWaveformBar = wave
+        ctrlRow.addView(wave, LinearLayout.LayoutParams(0, sdp(24f), 1f))
         rightCol.addView(ctrlRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         card.addView(rightCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
@@ -2517,6 +2562,9 @@ class OneUiPanelView(
             useAccentSliders = config.oneUiAccentSliders,
             trimLetterbox = config.mediaTrimLetterbox,
             hapticsEnabled = config.sliderHaptics,
+            layoutStyle = config.oneUiLayoutStyle,
+            surfaceMode = config.oneUiSurfaceMode,
+            activeStyle = config.oneUiActiveStyle,
             onChanged = {
                 refreshMedia()
                 refreshSliders()
@@ -2525,12 +2573,12 @@ class OneUiPanelView(
     }
 
     private fun buildSlidersCard(dark: Boolean, accent: Int, tokens: com.qsstudio.app.config.ThemeTokens): View {
-        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), oneUiCardRadiusPx(), dark)
+        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle), oneUiCardRadiusPx(), dark)
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg
             setPadding(sdp(12f), sdp(12f), sdp(12f), sdp(12f))
-            applyIosShadow(this, 6f, if (dark) 30 else 16)
+            applyOneUiShadow(this, dark)
         }
 
         val aBg = GradientDrawable().apply {
@@ -2552,7 +2600,7 @@ class OneUiPanelView(
                 postDelayed({ refreshSliders() }, 180L)
             }
             setOnLongClickListener {
-                OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics) { refreshSliders() }
+                OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics, config.oneUiLayoutStyle, config.oneUiSurfaceMode, config.oneUiActiveStyle) { refreshSliders() }
                 true
             }
         }
@@ -2571,7 +2619,7 @@ class OneUiPanelView(
             attachPress(this)
             setOnClickListener {
                 if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
-                OneUiExpandedOverlay.showVolumeMixer(context, bridge, this, dark, accent, config.sliderHaptics) {
+                OneUiExpandedOverlay.showVolumeMixer(context, bridge, this, dark, accent, config.sliderHaptics, config.oneUiLayoutStyle, config.oneUiSurfaceMode, config.oneUiActiveStyle) {
                     refreshSliders()
                 }
             }
@@ -2609,7 +2657,7 @@ class OneUiPanelView(
                 onProgressChange = { p, fromUser -> if (fromUser) bridge.setBrightnessProgress(p, forceWrite = false) }
                 onProgressCommit = { p -> bridge.setBrightnessProgress(p, forceWrite = true) }
                 onOneUiLongPress = {
-                    OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics) {
+                    OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics, config.oneUiLayoutStyle, config.oneUiSurfaceMode, config.oneUiActiveStyle) {
                         refreshSliders()
                     }
                 }
@@ -2647,7 +2695,7 @@ class OneUiPanelView(
                     postDelayed({ refreshSliders() }, 60L)
                 }
                 onOneUiLongPress = {
-                    OneUiExpandedOverlay.showVolumeMixer(context, bridge, this, dark, accent, config.sliderHaptics) {
+                    OneUiExpandedOverlay.showVolumeMixer(context, bridge, this, dark, accent, config.sliderHaptics, config.oneUiLayoutStyle, config.oneUiSurfaceMode, config.oneUiActiveStyle) {
                         refreshSliders()
                     }
                 }
@@ -2690,7 +2738,7 @@ class OneUiPanelView(
             onProgressChange = { p, fromUser -> if (fromUser) bridge.setBrightnessProgress(p, forceWrite = false) }
             onProgressCommit = { p -> bridge.setBrightnessProgress(p, forceWrite = true) }
             onOneUiLongPress = {
-                OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics) {
+                OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics, config.oneUiLayoutStyle, config.oneUiSurfaceMode, config.oneUiActiveStyle) {
                     refreshSliders()
                 }
             }
@@ -2722,7 +2770,7 @@ class OneUiPanelView(
                 postDelayed({ refreshSliders() }, 60L)
             }
             onOneUiLongPress = {
-                OneUiExpandedOverlay.showVolumeMixer(context, bridge, this, dark, accent, config.sliderHaptics) {
+                OneUiExpandedOverlay.showVolumeMixer(context, bridge, this, dark, accent, config.sliderHaptics, config.oneUiLayoutStyle, config.oneUiSurfaceMode, config.oneUiActiveStyle) {
                     refreshSliders()
                 }
             }
@@ -2777,13 +2825,13 @@ class OneUiPanelView(
         fun makeUtilPill(spec: String): View {
             val label = utilLabelFor(spec)
             val icon = if (spec.equals("settings", true)) BentoIcon.SETTINGS else iconForSpec(spec)
-            val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), h * 0.5f, dark)
+            val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle), h * 0.5f, dark)
             return LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
                 background = cardBg
                 setPadding(sdp(12f), 0, sdp(12f), 0)
-                applyIosShadow(this, 6f, if (dark) 30 else 16)
+                applyOneUiShadow(this, dark)
                 addView(
                     ImageView(context).apply {
                         setImageDrawable(BentoIconDrawable.forContext(context, icon, OneUiSemanticColors.primaryText(dark)))
@@ -2858,18 +2906,14 @@ class OneUiPanelView(
         iconPx: Int,
         dark: Boolean
     ): View {
-        val cBg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(OneUiSemanticColors.standaloneCircleFill(dark, config.oneUiSurfaceMode))
-            setStroke((0.85f * density).roundToInt().coerceAtLeast(1), OneUiSemanticColors.cardStroke(dark, config.oneUiSurfaceMode))
-        }
+        val cBg = makeOneUiCircleBg(OneUiSemanticColors.standaloneCircleFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle), dark)
         val iconDr = BentoIconDrawable.forContext(context, iconForSpec(spec), OneUiSemanticColors.primaryText(dark))
         val nativeIcon = if (spec.startsWith("custom(", true)) bridge.readCustomTileIcon(spec) else null
         val iv = ImageView(context).apply { setImageDrawable(nativeIcon ?: iconDr) }
         val dummyLbl = TextView(context).apply { visibility = View.GONE }
         val circle = FrameLayout(context).apply {
             background = cBg
-            applyIosShadow(this, 6f, if (dark) 28 else 16)
+            applyOneUiShadow(this, dark)
             addView(iv, LayoutParams(iconPx, iconPx, Gravity.CENTER))
             attachPress(this)
             setOnClickListener {
@@ -2953,7 +2997,7 @@ class OneUiPanelView(
     ): View {
         val label = oneUiFriendlyLabel(spec)
         val defSub = oneUiDefaultSubtitle(spec)
-        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), heightPx * 0.5f, dark)
+        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle), heightPx * 0.5f, dark)
         val badgeSz = (heightPx - sdp(16f)).coerceIn(sdp(34f), sdp(42f))
         val badgeBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -2997,7 +3041,7 @@ class OneUiPanelView(
             gravity = Gravity.CENTER_VERTICAL
             background = cardBg
             setPadding(sdp(9f), 0, sdp(11f), 0)
-            applyIosShadow(this, 6f, if (dark) 28 else 15)
+            applyOneUiShadow(this, dark)
             addView(badge, LinearLayout.LayoutParams(badgeSz, badgeSz))
             addView(txtCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             attachPress(this)
@@ -3035,12 +3079,12 @@ class OneUiPanelView(
         dark: Boolean,
         accent: Int
     ): View {
-        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), oneUiCardRadiusPx(), dark)
+        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle), oneUiCardRadiusPx(), dark)
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg
             setPadding(sdp(10f), sdp(13f), sdp(10f), sdp(10f))
-            applyIosShadow(this, 6f, if (dark) 30 else 16)
+            applyOneUiShadow(this, dark)
         }
         val chunks = if (specs.isEmpty()) listOf(emptyList()) else specs.chunked(8)
         val circleSz = sdp(46f)
@@ -3167,7 +3211,7 @@ class OneUiPanelView(
             background = cardBg
             clipToOutline = true
             outlineProvider = ViewOutlineProvider.BACKGROUND
-            applyIosShadow(this, 8f, if (dark) 36 else 18)
+            applyOneUiShadow(this, dark)
             attachPress(this)
             setOnClickListener {
                 if (config.mediaPopupOnLongPress) bridge.openMediaApp()
@@ -3272,6 +3316,12 @@ class OneUiPanelView(
         col.addView(aTv, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         val wave = OneUiWaveformBar(context, dark, accent).apply {
+            hapticsEnabled = config.sliderHaptics
+            onProgressPreview = { frac ->
+                if (mediaDurationMs > 0L) {
+                    mediaElapsedTv?.text = fmtMediaTime((mediaDurationMs * frac).toLong())
+                }
+            }
             onSeek = { frac ->
                 if (mediaDurationMs > 0L) {
                     bridge.seekMedia((mediaDurationMs * frac).toLong())
@@ -3280,7 +3330,7 @@ class OneUiPanelView(
             }
         }
         mediaWaveformBar = wave
-        col.addView(wave, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, sdp(22f)).apply { topMargin = sdp(4f) })
+        col.addView(wave, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, sdp(24f)).apply { topMargin = sdp(4f) })
 
         val timeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         val eTv = TextView(context).apply {
@@ -3327,10 +3377,10 @@ class OneUiPanelView(
         return root
     }
 
-    /** One UI 9.5 Sleek 4x1 "Play last song" / Live Media Bar with inline output & waveform. */
+    /** One UI 9.5 Sleek 4x1 "Play last song" / Live Media Bar with inline output & micro-waveform. */
     private fun buildOneUi95SlimMediaBar(dark: Boolean, accent: Int): View {
-        val h = sdp(58f)
-        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), h * 0.5f, dark)
+        val h = sdp(64f)
+        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle), h * 0.5f, dark)
         mediaCardBg = cardBg
         val fg = OneUiSemanticColors.primaryText(dark)
         val sub = OneUiSemanticColors.secondaryText(dark)
@@ -3340,7 +3390,7 @@ class OneUiPanelView(
             gravity = Gravity.CENTER_VERTICAL
             background = cardBg
             setPadding(sdp(10f), sdp(7f), sdp(10f), sdp(7f))
-            applyIosShadow(this, 6f, if (dark) 30 else 16)
+            applyOneUiShadow(this, dark)
             attachPress(this)
             setOnClickListener {
                 if (config.mediaPopupOnLongPress) bridge.openMediaApp()
@@ -3390,10 +3440,15 @@ class OneUiPanelView(
             includeFontPadding = false
             setPadding(0, sdp(1.5f), 0, 0)
         }
+        val slimWave = OneUiWaveformBar(context, dark, accent, compactMode = true, interactive = false).apply {
+            visibility = View.GONE
+        }
+        mediaWaveformBar = slimWave
         mediaTitleTv = tTv
         mediaArtistTv = aTv
         midCol.addView(tTv)
         midCol.addView(aTv)
+        midCol.addView(slimWave, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, sdp(10f)).apply { topMargin = sdp(3f) })
         row.addView(midCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
         val playBtn = makeMediaBtn(BentoIcon.PLAY, sdp(20f), fg) {
@@ -3456,9 +3511,9 @@ class OneUiPanelView(
             }
             onOneUiLongPress = {
                 if (isVol) {
-                    OneUiExpandedOverlay.showVolumeMixer(context, bridge, this, dark, accent, config.sliderHaptics) { refreshSliders() }
+                    OneUiExpandedOverlay.showVolumeMixer(context, bridge, this, dark, accent, config.sliderHaptics, config.oneUiLayoutStyle, config.oneUiSurfaceMode, config.oneUiActiveStyle) { refreshSliders() }
                 } else {
-                    OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics) { refreshSliders() }
+                    OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics, config.oneUiLayoutStyle, config.oneUiSurfaceMode, config.oneUiActiveStyle) { refreshSliders() }
                 }
             }
         }
@@ -3497,10 +3552,10 @@ class OneUiPanelView(
         views.add(topRow)
 
         // Row 2: 4x2 Frosted Glass Toggles Dock (excluding the top 4 & bottom detached companions)
-        val topKeys = topSpecs.map { BentoItem.canonicalKey(it) }.toSet()
-        val dockSpecs = (toggles + listOf("rotation", "hotspot", "battery", "screenrecord", "quickshare", "night", "flashlight", "sync"))
+        val excludedKeys = topSpecs.map { BentoItem.canonicalKey(it) }.toSet() + setOf("sound", "cell", "dark")
+        val dockSpecs = (toggles + listOf("rotation", "hotspot", "battery", "screenrecord", "quickshare", "night", "flashlight", "sync", "dnd", "reduce_brightness"))
             .distinctBy { BentoItem.canonicalKey(it) }
-            .filter { BentoItem.canonicalKey(it) !in topKeys }
+            .filter { BentoItem.canonicalKey(it) !in excludedKeys }
         views.add(buildOneUi9TogglesDock(dockSpecs, dark, accent))
 
         // Row 3: Split Hero Row — Vertical Brightness & Volume Capsules + 2x2 Waveform Media Card
@@ -3719,8 +3774,11 @@ class OneUiPanelView(
         brightSlider?.progress = bridge.getBrightnessProgress()
         volSlider?.progress = bridge.getVolumeProgress()
         val autoOn = bridge.isAutoBrightnessEnabled()
-        autoBtnBg?.setColor(if (autoOn) accent else OneUiSemanticColors.inactiveTileFill(dark))
-        autoIconDr?.iconTint = if (autoOn) pal.activeIcon else OneUiSemanticColors.primaryText(dark)
+        val actVis = OneUiSemanticColors.resolveActiveVisual("auto_brightness", accent, config.oneUiActiveStyle, dark)
+        autoBtnBg?.setColor(if (autoOn) actVis.fill else OneUiSemanticColors.inactiveTileFill(dark))
+        val aStroke = if (autoOn && actVis.stroke != Color.TRANSPARENT) sdp(1.6f).coerceAtLeast(2) else 0
+        autoBtnBg?.setStroke(aStroke, if (autoOn) actVis.stroke else Color.TRANSPARENT)
+        autoIconDr?.iconTint = if (autoOn) actVis.icon else OneUiSemanticColors.primaryText(dark)
         autoIconDr?.invalidateSelf()
     }
 
@@ -3749,19 +3807,23 @@ class OneUiPanelView(
             mediaPlayIcon?.setImageDrawable(BentoIconDrawable.forContext(context, ic, OneUiSemanticColors.primaryText(dark)))
         }
 
+        val waveBar = mediaWaveformBar
+        if (waveBar != null && waveBar.compactMode) {
+            waveBar.visibility = if (hasTrack) View.VISIBLE else View.GONE
+        }
         if (hasTrack && m.durationMs > 0L) {
             val frac = (m.positionMs.toFloat() / m.durationMs.toFloat()).coerceIn(0f, 1f)
-            if (mediaScrubber?.isDragging != true) mediaScrubber?.progress = frac
-            if (mediaWaveformBar?.isDragging != true) mediaWaveformBar?.progress = frac
-            mediaElapsedTv?.text = fmtMediaTime(m.positionMs)
+            if (waveBar?.isDragging != true) {
+                waveBar?.progress = frac
+                mediaElapsedTv?.text = fmtMediaTime(m.positionMs)
+            }
             mediaTotalTv?.text = fmtMediaTime(m.durationMs)
         } else {
-            mediaScrubber?.progress = 0f
-            mediaWaveformBar?.progress = 0f
+            waveBar?.progress = 0f
             mediaElapsedTv?.text = "0:00"
             mediaTotalTv?.text = "0:00"
         }
-        mediaWaveformBar?.isPlaying = m.playing
+        waveBar?.isPlaying = hasTrack && m.playing
 
         val art = m.art
         val gen = if (art != null && !art.isRecycled) runCatching { art.generationId }.getOrDefault(System.identityHashCode(art)) else 0
@@ -3769,31 +3831,31 @@ class OneUiPanelView(
             lastMediaArtGen = gen
             val iv = mediaArtView
             val sqBg = mediaSquareArtView
-            val baseFill = OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode)
+            val baseFill = OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle)
             if (art != null && !art.isRecycled) {
                 val proc = MediaArtUtils.process(art, config.mediaTrimLetterbox, baseFill)
                 iv?.setPadding(0, 0, 0, 0)
                 iv?.setImageBitmap(proc.croppedThumb)
                 sqBg?.setImageBitmap(proc.croppedThumb)
-                mediaWaveformBar?.accentColor = proc.vibrantColor
+                waveBar?.setPalette(proc.vibrantColor, proc.dominantColor)
                 val dom = proc.dominantColor
                 if (sqBg == null) {
-                    val tinted = if (dark) blendColor(baseFill, dom, 0.22f) else blendColor(baseFill, dom, 0.08f)
-                    mediaCardBg?.setColor(tinted)
+                    val tinted = if (dark) blendColor(baseFill, dom, 0.24f) else blendColor(baseFill, dom, 0.09f)
+                    mediaCardBg?.setFillColor(tinted)
                 }
             } else {
                 val p = sdp(if (sqBg != null) 6f else 12f)
                 iv?.setPadding(p, p, p, p)
                 iv?.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, OneUiSemanticColors.primaryText(dark)))
                 sqBg?.setImageDrawable(null)
-                mediaWaveformBar?.accentColor = pal.accent
-                if (sqBg == null) mediaCardBg?.setColor(baseFill)
+                waveBar?.setPalette(pal.accent, pal.accent)
+                if (sqBg == null) mediaCardBg?.setFillColor(baseFill)
             }
         }
     }
 
     private fun animateDrawableColor(
-        bg: GradientDrawable,
+        bg: Drawable,
         fromColor: Int,
         toColor: Int,
         initialized: Boolean,
@@ -3807,7 +3869,7 @@ class OneUiPanelView(
             prevAnim?.cancel()
             onStoreAnim(null)
             onUpdateColor(toColor)
-            bg.setColor(toColor)
+            setSurfaceFill(bg, toColor)
             return
         }
         prevAnim?.cancel()
@@ -3817,7 +3879,7 @@ class OneUiPanelView(
             addUpdateListener {
                 val c = it.animatedValue as Int
                 onUpdateColor(c)
-                bg.setColor(c)
+                setSurfaceFill(bg, c)
             }
             start()
         }
@@ -3832,9 +3894,9 @@ class OneUiPanelView(
 
     private fun applyConnHolder(h: ConnPillHolder, st: TileUiState, dark: Boolean, accent: Int, animate: Boolean) {
         val active = st.active
-        val baseCard = OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode)
+        val baseCard = OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle)
         val actVis = OneUiSemanticColors.resolveActiveVisual(h.spec, accent, config.oneUiActiveStyle, dark)
-        h.cardBg.setColor(
+        h.cardBg.setFillColor(
             if (active && config.oneUiActiveStyle == 1) blendColor(baseCard, accent, if (dark) 0.14f else 0.07f)
             else baseCard
         )
@@ -3914,9 +3976,9 @@ class OneUiPanelView(
     }
 
     private fun applyToggleHolder(h: ToggleHolder, dark: Boolean, accent: Int, animate: Boolean) {
-        val offFill = if (h.standalone) OneUiSemanticColors.standaloneCircleFill(dark, config.oneUiSurfaceMode) else OneUiSemanticColors.inactiveTileFill(dark)
-        val offStrokeCol = if (h.standalone) OneUiSemanticColors.cardStroke(dark, config.oneUiSurfaceMode) else Color.TRANSPARENT
-        val offStrokeW = if (h.standalone) (0.85f * density).roundToInt().coerceAtLeast(1) else 0
+        val offFill = if (h.standalone) OneUiSemanticColors.standaloneCircleFill(dark, config.oneUiSurfaceMode, config.oneUiLayoutStyle) else OneUiSemanticColors.inactiveTileFill(dark)
+        val offStrokeCol = Color.TRANSPARENT
+        val offStrokeW = 0
 
         if (h.spec.equals("sound", true)) {
             val rm = bridge.getRingerModeIndex()
@@ -3929,9 +3991,9 @@ class OneUiPanelView(
             val actVis = OneUiSemanticColors.resolveActiveVisual(h.spec, accent, config.oneUiActiveStyle, dark)
             val targetBg = if (active) actVis.fill else offFill
             if (active && actVis.stroke != Color.TRANSPARENT) {
-                h.circleBg.setStroke(sdp(1.8f).coerceAtLeast(2), actVis.stroke)
+                setSurfaceStroke(h.circleBg, sdp(1.8f).coerceAtLeast(2), actVis.stroke)
             } else {
-                h.circleBg.setStroke(offStrokeW, offStrokeCol)
+                setSurfaceStroke(h.circleBg, offStrokeW, offStrokeCol)
             }
             animateDrawableColor(
                 bg = h.circleBg,
@@ -3961,9 +4023,9 @@ class OneUiPanelView(
             else -> offFill
         }
         if (active && st.available && actVis.stroke != Color.TRANSPARENT) {
-            h.circleBg.setStroke(sdp(1.8f).coerceAtLeast(2), actVis.stroke)
+            setSurfaceStroke(h.circleBg, sdp(1.8f).coerceAtLeast(2), actVis.stroke)
         } else {
-            h.circleBg.setStroke(offStrokeW, offStrokeCol)
+            setSurfaceStroke(h.circleBg, offStrokeW, offStrokeCol)
         }
         animateDrawableColor(
             bg = h.circleBg,
@@ -4017,23 +4079,7 @@ class OneUiPanelView(
     }
 
     private fun attachPress(v: View) {
-        v.setOnTouchListener { view, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    view.animate().cancel()
-                    view.animate().scaleX(0.94f).scaleY(0.94f).setDuration(100L).setInterpolator(DecelerateInterpolator(1.4f)).start()
-                }
-                MotionEvent.ACTION_UP -> {
-                    view.animate().cancel()
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(250L).setInterpolator(OvershootInterpolator(1.25f)).start()
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    view.animate().cancel()
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(190L).setInterpolator(BentoMotion.emphasizedDecel).start()
-                }
-            }
-            false
-        }
+        BentoMotion.attachOneUiSpringPress(v)
     }
 
     private fun formatTimeNow(): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
@@ -4092,266 +4138,6 @@ class OneUiPanelView(
         override fun onDetachedFromWindow() {
             anim?.cancel()
             super.onDetachedFromWindow()
-        }
-    }
-
-    /** Compact 3 dp draggable timeline scrubber for One UI Card 3 Media Player. */
-    private class OneUiThinScrubber(context: Context, private val dark: Boolean, accent: Int) : View(context) {
-        private val d = context.resources.displayMetrics.density
-        private val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-        private var downX = 0f
-        private var downY = 0f
-        private var axisRejected = false
-        var progress: Float = 0f
-            set(value) {
-                val c = value.coerceIn(0f, 1f)
-                if (field != c) {
-                    field = c
-                    invalidate()
-                }
-            }
-        var isDragging = false
-            private set
-        var onSeek: ((Float) -> Unit)? = null
-
-        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (dark) Color.argb(52, 255, 255, 255) else Color.argb(46, 24, 28, 36)
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeWidth = 3f * d
-        }
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (dark) Color.argb(215, 255, 255, 255) else accent
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeWidth = 3f * d
-        }
-        private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (dark) Color.WHITE else accent
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-            val pad = 5f * d
-            val usable = (w - pad * 2f).coerceAtLeast(1f)
-            val cy = h * 0.5f
-            val fx = pad + usable * progress
-            canvas.drawLine(pad, cy, pad + usable, cy, trackPaint)
-            if (fx > pad) canvas.drawLine(pad, cy, fx, cy, fillPaint)
-            canvas.drawCircle(fx, cy, (if (isDragging) 5.2f else 3.8f) * d, thumbPaint)
-        }
-
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            val pad = 5f * d
-            val usable = (width - pad * 2f).coerceAtLeast(1f)
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.x
-                    downY = event.y
-                    isDragging = false
-                    axisRejected = false
-                    return true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (axisRejected) return false
-                    if (!isDragging) {
-                        val dx = abs(event.x - downX)
-                        val dy = abs(event.y - downY)
-                        if (dy > slop && dy > dx * 1.15f) {
-                            axisRejected = true
-                            parent?.requestDisallowInterceptTouchEvent(false)
-                            return false
-                        }
-                        if (dx > slop * 0.85f && dx >= dy * 1.1f) {
-                            isDragging = true
-                            parent?.requestDisallowInterceptTouchEvent(true)
-                        }
-                    }
-                    if (isDragging) {
-                        progress = ((event.x - pad) / usable).coerceIn(0f, 1f)
-                    }
-                    return true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (isDragging) {
-                        progress = ((event.x - pad) / usable).coerceIn(0f, 1f)
-                        onSeek?.invoke(progress)
-                    } else if (!axisRejected && abs(event.x - downX) <= slop && abs(event.y - downY) <= slop) {
-                        progress = ((event.x - pad) / usable).coerceIn(0f, 1f)
-                        onSeek?.invoke(progress)
-                    }
-                    isDragging = false
-                    axisRejected = false
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    return true
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    isDragging = false
-                    axisRejected = false
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    return true
-                }
-            }
-            return super.onTouchEvent(event)
-        }
-    }
-
-    /** One UI 9.0 dynamic glowing waveform media progress visualizer + draggable seekbar. */
-    private class OneUiWaveformBar(
-        context: Context,
-        private val dark: Boolean,
-        initialAccent: Int
-    ) : View(context) {
-        private val d = context.resources.displayMetrics.density
-        private val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-        private var downX = 0f
-        private var downY = 0f
-        private var axisRejected = false
-        var accentColor: Int = initialAccent
-            set(value) {
-                field = value
-                invalidate()
-            }
-        var progress: Float = 0f
-            set(value) {
-                val c = value.coerceIn(0f, 1f)
-                if (field != c) {
-                    field = c
-                    invalidate()
-                }
-            }
-        var isPlaying: Boolean = false
-            set(value) {
-                if (field != value) {
-                    field = value
-                    invalidate()
-                }
-            }
-        var isDragging: Boolean = false
-            private set
-        var onSeek: ((Float) -> Unit)? = null
-
-        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeWidth = 2.6f * d
-        }
-        private val waveFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val waveStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            strokeWidth = 2.2f * d
-        }
-        private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val wavePath = Path()
-        private val fillPath = Path()
-
-        override fun onDraw(canvas: Canvas) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-            val pad = 5f * d
-            val usable = (w - pad * 2f).coerceAtLeast(1f)
-            val baseY = h * 0.72f
-            val fx = pad + usable * progress
-
-            trackPaint.color = if (dark) Color.argb(66, 255, 255, 255) else Color.argb(54, 24, 28, 36)
-            canvas.drawLine(fx, baseY, pad + usable, baseY, trackPaint)
-
-            if (fx > pad + 2f) {
-                val phase = if (isPlaying) ((SystemClock.uptimeMillis() % 1800L) / 1800f) * (2f * kotlin.math.PI.toFloat()) else 0.8f
-                val maxAmp = (h * 0.44f).coerceAtLeast(4f * d)
-                wavePath.reset()
-                fillPath.reset()
-                fillPath.moveTo(pad, baseY)
-                var x = pad
-                var first = true
-                while (x <= fx) {
-                    val norm = ((x - pad) / usable).coerceIn(0f, 1f)
-                    val env = kotlin.math.sin(norm * kotlin.math.PI.toFloat()).coerceAtLeast(0.25f)
-                    val peak = (0.45f + 0.55f * kotlin.math.sin(norm * 14f - phase).coerceAtLeast(0f)) * env
-                    val y = baseY - (if (isPlaying) maxAmp * peak else maxAmp * 0.22f * env)
-                    if (first) {
-                        wavePath.moveTo(x, y)
-                        fillPath.lineTo(x, y)
-                        first = false
-                    } else {
-                        wavePath.lineTo(x, y)
-                        fillPath.lineTo(x, y)
-                    }
-                    x += 3f * d
-                }
-                wavePath.lineTo(fx, baseY)
-                fillPath.lineTo(fx, baseY)
-                fillPath.close()
-
-                val topCol = Color.argb(175, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
-                val botCol = Color.argb(18, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
-                waveFillPaint.shader = android.graphics.LinearGradient(
-                    0f, baseY - maxAmp, 0f, baseY, topCol, botCol, android.graphics.Shader.TileMode.CLAMP
-                )
-                canvas.drawPath(fillPath, waveFillPaint)
-                waveFillPaint.shader = null
-
-                waveStrokePaint.color = if (dark) Color.argb(235, 255, 255, 255) else accentColor
-                canvas.drawPath(wavePath, waveStrokePaint)
-
-                if (isPlaying && isAttachedToWindow && isShown) {
-                    postInvalidateOnAnimation()
-                }
-            }
-
-            thumbPaint.color = accentColor
-            canvas.drawCircle(fx, baseY, (if (isDragging) 5.5f else 4.2f) * d, thumbPaint)
-            thumbPaint.color = Color.WHITE
-            canvas.drawCircle(fx, baseY, (if (isDragging) 2.6f else 2.0f) * d, thumbPaint)
-        }
-
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            val pad = 5f * d
-            val usable = (width - pad * 2f).coerceAtLeast(1f)
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.x; downY = event.y
-                    isDragging = false; axisRejected = false
-                    return true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (axisRejected) return false
-                    if (!isDragging) {
-                        val dx = abs(event.x - downX); val dy = abs(event.y - downY)
-                        if (dy > slop && dy > dx * 1.15f) {
-                            axisRejected = true
-                            parent?.requestDisallowInterceptTouchEvent(false)
-                            return false
-                        }
-                        if (dx > slop * 0.85f && dx >= dy * 1.1f) {
-                            isDragging = true
-                            parent?.requestDisallowInterceptTouchEvent(true)
-                        }
-                    }
-                    if (isDragging) progress = ((event.x - pad) / usable).coerceIn(0f, 1f)
-                    return true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (isDragging || (!axisRejected && abs(event.x - downX) <= slop && abs(event.y - downY) <= slop)) {
-                        progress = ((event.x - pad) / usable).coerceIn(0f, 1f)
-                        onSeek?.invoke(progress)
-                    }
-                    isDragging = false; axisRejected = false
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    return true
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    isDragging = false; axisRejected = false
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    return true
-                }
-            }
-            return super.onTouchEvent(event)
         }
     }
 }

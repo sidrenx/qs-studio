@@ -54,6 +54,9 @@ data class QsConfig(
     val oneUiActiveStyle: Int = 0, // 0 = White Glass (One UI 9), 1 = Color Fill (One UI 7/8.5), 2 = Glowing Border (QuickStar)
     val oneUiSliderDockToggles: Boolean = true, // Dock Eye comfort shield & Dark mode inside Classic slider card
     val oneUiCompactStyle: Int = 1, // 0 = Classic Cards (7/8.5), 1 = One UI 9 (6 toggles + brightness + Device/Output pills)
+    val oneUiCompactShowUtility: Boolean = true, // Show Device control & Media output pills in One UI 9 1-Swipe
+    val oneUiCompactBrightCompanion: Int = 0, // 0 = Auto-Brightness, 1 = Dark Mode, 2 = Hidden (full-width bar)
+    val oneUiCompactGlassTray: Boolean = false, // false = 9.0 Floating circles, true = 9.5 Glass pill tray
     val panelTranslucentMode: Boolean = false, // off by default (Axion OS solid); user can toggle blur on in Customize
     val transparencyIntensity: Int = 0, // 0..100% (used when panelTranslucentMode is on)
     val panelTintAlpha: Int = 225,     // 0..255 base scrim tint ceiling
@@ -187,6 +190,9 @@ data class QsConfig(
         put("oneUiActiveStyle", oneUiActiveStyle)
         put("oneUiSliderDockToggles", oneUiSliderDockToggles)
         put("oneUiCompactStyle", oneUiCompactStyle)
+        put("oneUiCompactShowUtility", oneUiCompactShowUtility)
+        put("oneUiCompactBrightCompanion", oneUiCompactBrightCompanion)
+        put("oneUiCompactGlassTray", oneUiCompactGlassTray)
         put("panelTranslucentMode", panelTranslucentMode)
         put("transparencyIntensity", transparencyIntensity)
         put("panelTintAlpha", panelTintAlpha)
@@ -374,6 +380,9 @@ data class QsConfig(
                     oneUiActiveStyle = j.optInt("oneUiActiveStyle", d.oneUiActiveStyle).coerceIn(0, 2),
                     oneUiSliderDockToggles = j.optBoolean("oneUiSliderDockToggles", d.oneUiSliderDockToggles),
                     oneUiCompactStyle = j.optInt("oneUiCompactStyle", d.oneUiCompactStyle).coerceIn(0, 1),
+                    oneUiCompactShowUtility = j.optBoolean("oneUiCompactShowUtility", d.oneUiCompactShowUtility),
+                    oneUiCompactBrightCompanion = j.optInt("oneUiCompactBrightCompanion", d.oneUiCompactBrightCompanion).coerceIn(0, 2),
+                    oneUiCompactGlassTray = j.optBoolean("oneUiCompactGlassTray", d.oneUiCompactGlassTray),
                     panelTranslucentMode = j.optBoolean("panelTranslucentMode", d.panelTranslucentMode),
                     transparencyIntensity = j.optInt("transparencyIntensity", d.transparencyIntensity).coerceIn(0, 100),
                     panelTintAlpha = j.optInt("panelTintAlpha", d.panelTintAlpha).coerceIn(0, 255),
@@ -723,14 +732,19 @@ data class QsPalette(
             }
 
             if (config.isOneUiStyle) {
+                val defaultBlue = OneUiSemanticColors.accentForMode(dark)
                 val resolvedAccent = if (config.useMonetAccent && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                     runCatching {
                         context.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
-                    }.getOrDefault(OneUiSemanticColors.ONE_UI_BLUE)
-                } else if (config.accentColor.equals("#B7DEFA", ignoreCase = true) || config.accentColor.equals("#1B76FF", ignoreCase = true)) {
-                    OneUiSemanticColors.ONE_UI_BLUE
+                    }.getOrDefault(defaultBlue)
+                } else if (
+                    config.accentColor.equals("#B7DEFA", ignoreCase = true) ||
+                    config.accentColor.equals("#1B76FF", ignoreCase = true) ||
+                    config.accentColor.equals("#2B7FFF", ignoreCase = true)
+                ) {
+                    defaultBlue
                 } else {
-                    QsConfig.parseColorSafe(config.accentColor, OneUiSemanticColors.ONE_UI_BLUE)
+                    QsConfig.parseColorSafe(config.accentColor, defaultBlue)
                 }
                 val activeInk = if (QsConfig.isLightColor(resolvedAccent)) Color.parseColor("#11161C") else Color.WHITE
                 val stroke = OneUiSemanticColors.cardStroke(dark, config.oneUiSurfaceMode)
