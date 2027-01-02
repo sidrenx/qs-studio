@@ -648,14 +648,13 @@ class BentoIconDrawable(
                 return true
             }
             BentoIcon.QUICK_SHARE -> {
+                // Android Quick Share opposing arrows in a clean iOS-weight circle
                 strokePaint.strokeWidth = 1.9f
-                rect.set(3.2f, 3.8f, 20.8f, 21.4f)
-                canvas.drawArc(rect, 130f, 280f, false, strokePaint)
-                rect.set(6.4f, 7.0f, 17.6f, 18.2f)
-                canvas.drawArc(rect, 132f, 276f, false, strokePaint)
-                rect.set(9.5f, 10.1f, 14.5f, 15.1f)
-                canvas.drawArc(rect, 135f, 270f, false, strokePaint)
-                canvas.drawCircle(12f, 12.8f, 1.35f, fillPaint)
+                canvas.drawCircle(12f, 12f, 8.4f, strokePaint)
+                path.reset()
+                path.moveTo(7.8f, 9.8f); path.lineTo(15.8f, 9.8f); path.lineTo(13.4f, 7.4f)
+                path.moveTo(16.2f, 14.2f); path.lineTo(8.2f, 14.2f); path.lineTo(10.6f, 16.6f)
+                canvas.drawPath(path, strokePaint)
                 return true
             }
             BentoIcon.FLASHLIGHT -> {

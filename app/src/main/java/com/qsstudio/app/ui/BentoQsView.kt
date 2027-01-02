@@ -3363,8 +3363,12 @@ class BentoQsView(
         // 2x1 / 4x1 stadium glass pill (e.g. Focus / DND)
         if (rowSpan == 1 && colSpan >= 2) {
             val radius = minOf(hPx / 2f, wPx / 2f)
-            val badgeSize = (hPx * 0.62f).roundToInt().coerceIn(dp(38), hPx - dp(10))
-            val iconSize = (badgeSize * 0.50f).roundToInt().coerceIn(dp(18), badgeSize - dp(10))
+            val maxBadge = (hPx - dp(10)).coerceAtLeast(dp(24))
+        val minBadge = dp(38).coerceAtMost(maxBadge)
+        val badgeSize = (hPx * 0.62f).roundToInt().coerceIn(minBadge, maxBadge)
+        val maxIcon = (badgeSize - dp(8)).coerceAtLeast(dp(14))
+        val minIcon = dp(18).coerceAtMost(maxIcon)
+        val iconSize = (badgeSize * 0.50f).roundToInt().coerceIn(minIcon, maxIcon)
             val glass = IosGlassDrawable(inactiveFill, radius, smoothing, tokens, density, isDark = dark)
             val badgeGlass = IosGlassDrawable(inactiveBadge, badgeSize / 2f, 0f, tokens, density, isDark = dark)
             val root = LinearLayout(context).apply {

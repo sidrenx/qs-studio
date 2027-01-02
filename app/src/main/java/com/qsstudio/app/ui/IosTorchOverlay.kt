@@ -68,8 +68,13 @@ object IosTorchOverlay {
 
         val dm = context.resources.displayMetrics
         val d = dm.density
-        val screenWidthDp = (dm.widthPixels / d).coerceAtLeast(320f)
-        val scale = (screenWidthDp / 390f).coerceIn(0.82f, 1.25f)
+        val isLandscape = dm.widthPixels > dm.heightPixels
+        val shortDp = (minOf(dm.widthPixels, dm.heightPixels) / d).coerceAtLeast(320f)
+        val scale = if (isLandscape) {
+            (shortDp / 520f).coerceIn(0.62f, 0.84f)
+        } else {
+            (shortDp / 390f).coerceIn(0.82f, 1.25f)
+        }
         fun dp(v: Float): Float = v * d * scale
         fun dpI(v: Float): Int = dp(v).roundToInt()
 
@@ -120,8 +125,8 @@ object IosTorchOverlay {
             }
 
             val contentCol = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
+                orientation = if (isLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
                 isClickable = false
                 alpha = 0f
                 scaleX = 0.80f
@@ -144,21 +149,14 @@ object IosTorchOverlay {
                 addView(beamHalo, FrameLayout.LayoutParams(dpI(52f), dpI(52f), Gravity.CENTER))
                 addView(iconView, FrameLayout.LayoutParams(dpI(36f), dpI(36f), Gravity.CENTER))
             }
-            contentCol.addView(iconWrap, LinearLayout.LayoutParams(dpI(52f), dpI(52f)))
 
             val titleTv = TextView(context).apply {
                 text = "Torch"
                 setTextColor(primaryCol)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f * scale)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isLandscape) 16.5f else 18f * scale)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 gravity = Gravity.CENTER
             }
-            contentCol.addView(titleTv, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dpI(8f)
-            })
 
             fun subtitleFor(level: Int): String = when {
                 !hasLevels -> if (level > 0) "On" else "Off"
@@ -169,16 +167,26 @@ object IosTorchOverlay {
             val subtitleTv = TextView(context).apply {
                 text = subtitleFor(curLevel)
                 setTextColor(secondaryCol)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * scale)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isLandscape) 12.5f else 13f * scale)
                 gravity = Gravity.CENTER
             }
-            contentCol.addView(subtitleTv, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dpI(4f)
-                bottomMargin = dpI(32f)
-            })
+
+            val headerCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(iconWrap, LinearLayout.LayoutParams(dpI(52f), dpI(52f)))
+                addView(titleTv, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dpI(8f) })
+                addView(subtitleTv, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dpI(4f)
+                    if (!isLandscape) bottomMargin = dpI(32f)
+                })
+            }
 
             val dismissWithAnim: () -> Unit = {
                 contentCol.animate()
@@ -197,6 +205,8 @@ object IosTorchOverlay {
 
             rootOverlay.setOnClickListener { dismissWithAnim() }
 
+            val capsuleHost: View
+            val capsuleLp: LinearLayout.LayoutParams
             if (hasLevels) {
                 val capsuleView = SegmentedTorchCapsuleView(
                     context = context,
@@ -218,12 +228,12 @@ object IosTorchOverlay {
                         }
                     }
                 )
-                // Add room around capsule for rubber-band stretch (+10dp vertical / -2dp horizontal)
+                val maxAllowedH = (dm.heightPixels * 0.78f).roundToInt()
                 val capsuleW = dpI(130f)
-                val capsuleH = dpI(320f) + dpI(20f)
-                contentCol.addView(capsuleView, LinearLayout.LayoutParams(capsuleW, capsuleH))
+                val capsuleH = (dpI(320f) + dpI(20f)).coerceAtMost(maxAllowedH)
+                capsuleHost = capsuleView
+                capsuleLp = LinearLayout.LayoutParams(capsuleW, capsuleH)
             } else {
-                // Hardware only supports binary ON/OFF — show a clean 130x130 toggle capsule
                 val toggleView = BinaryTorchCapsuleView(
                     context = context,
                     initialOn = curLevel > 0,
@@ -235,7 +245,22 @@ object IosTorchOverlay {
                         onSetLevel(curLevel)
                     }
                 )
-                contentCol.addView(toggleView, LinearLayout.LayoutParams(dpI(130f), dpI(130f)))
+                capsuleHost = toggleView
+                capsuleLp = LinearLayout.LayoutParams(dpI(130f), dpI(130f))
+            }
+
+            if (isLandscape) {
+                contentCol.addView(capsuleHost, capsuleLp)
+                contentCol.addView(headerCol, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = dpI(28f) })
+            } else {
+                contentCol.addView(headerCol, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ))
+                contentCol.addView(capsuleHost, capsuleLp)
             }
 
             rootOverlay.addView(contentCol, FrameLayout.LayoutParams(

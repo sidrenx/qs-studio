@@ -84,7 +84,9 @@ object MicroTelemetry {
                     if (dtMs >= 700f) frozenFrames++
 
                     // Log individual stutter spikes (throttled to >= 140ms apart to avoid log storms)
-                    if (MicroLogger.enabled && (frameTimeNanos - lastSpikeLogNs) > 140_000_000L && dtMs >= budgetMs * 1.65f) {
+                    val isIdleNow = !ctxEditing && (ctxQsExp <= 0.02f || ctxQsExp >= 0.98f) && (ctxPanelExp <= 0.02f || ctxPanelExp >= 0.98f)
+                    val isVrrIdleCadence = isIdleNow && (abs(dtMs - 16.67f) < 1.1f || abs(dtMs - 33.33f) < 1.5f)
+                    if (MicroLogger.enabled && !isVrrIdleCadence && (frameTimeNanos - lastSpikeLogNs) > 140_000_000L && dtMs >= budgetMs * 1.65f) {
                         lastSpikeLogNs = frameTimeNanos
                         val phase = when {
                             ctxEditing -> "EDIT"

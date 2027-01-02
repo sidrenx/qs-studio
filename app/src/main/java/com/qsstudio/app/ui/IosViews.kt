@@ -544,29 +544,36 @@ class IosConnectivityView(
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        val scale = min(w, h) / 160f
-        val ox = (w - 160f * scale) * 0.5f
-        val oy = (h - 160f * scale) * 0.5f
-        fun setCell(idx: Int, x: Float, y: Float, sz: Float) {
-            cells[idx].rect.set(
-                ox + x * scale,
-                oy + y * scale,
-                ox + (x + sz) * scale,
-                oy + (y + sz) * scale
-            )
-        }
-        setCell(0, 14f, 14f, 58f)
-        setCell(1, 88f, 14f, 58f)
-        setCell(2, 14f, 88f, 58f)
-        setCell(3, 88f, 88f, 26f)
-        setCell(4, 120f, 88f, 26f)
-        setCell(5, 88f, 120f, 26f)
-        setCell(6, 120f, 120f, 26f)
+        val minDim = min(w, h)
+        val scale = minDim / 160f
+        val pad = 14f * scale
+        val bigSz = 58f * scale
+        val miniSz = 26f * scale
+        val miniGap = 6f * scale
+        val miniBlock = miniSz * 2f + miniGap
+
+        // Anchor each 2x2 quadrant symmetrically inside the actual w x h card
+        // so portrait (1:1) and landscape (wide) both keep crisp even margins
+        val leftX = pad
+        val rightX = (w - pad - bigSz).coerceAtLeast(leftX + bigSz * 0.8f)
+        val topY = pad
+        val botY = (h - pad - bigSz).coerceAtLeast(topY + bigSz * 0.8f)
+
+        cells[0].rect.set(leftX, topY, leftX + bigSz, topY + bigSz)
+        cells[1].rect.set(rightX, topY, rightX + bigSz, topY + bigSz)
+        cells[2].rect.set(leftX, botY, leftX + bigSz, botY + bigSz)
+
+        val mx = rightX + (bigSz - miniBlock) * 0.5f
+        val my = botY + (bigSz - miniBlock) * 0.5f
+        cells[3].rect.set(mx, my, mx + miniSz, my + miniSz)
+        cells[4].rect.set(mx + miniSz + miniGap, my, mx + miniBlock, my + miniSz)
+        cells[5].rect.set(mx, my + miniSz + miniGap, mx + miniSz, my + miniBlock)
+        cells[6].rect.set(mx + miniSz + miniGap, my + miniSz + miniGap, mx + miniBlock, my + miniBlock)
         miniClusterRect.set(
-            ox + 84f * scale,
-            oy + 84f * scale,
-            ox + 150f * scale,
-            oy + 150f * scale
+            mx - 4f * scale,
+            my - 4f * scale,
+            mx + miniBlock + 4f * scale,
+            my + miniBlock + 4f * scale
         )
     }
 

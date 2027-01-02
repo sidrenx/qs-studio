@@ -1654,12 +1654,20 @@ class SystemUiBridge(
         }
     }
 
+    private fun resolveFirstAvailableIntent(vararg intents: Intent): Intent? {
+        for (i in intents) {
+            val ok = runCatching { context.packageManager.resolveActivity(i, 0) != null }.getOrDefault(false)
+            if (ok) return i
+        }
+        return null
+    }
+
     private fun openTileSettingsInternal(spec: String) {
         val s = spec.lowercase()
         if (s == "flashlight" || s == "torch" || s.contains("flashlight") || s.contains("torch")) {
             if (config.isIosStyle || config.isOneUiStyle || config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
-                    showCustomTorchDialog()
-                }
+                showCustomTorchDialog()
+            }
             return
         }
         if (isDeviceLocked()) {
@@ -1669,28 +1677,63 @@ class SystemUiBridge(
             return
         }
         if (s == "quickshare" || s.contains("sharing") || s.contains("nearby")) {
-            val i = Intent().setClassName("com.google.android.gms", "com.google.android.gms.nearby.sharing.SettingsActivity")
-            val ok = runCatching { context.packageManager.resolveActivity(i, 0) != null }.getOrDefault(false)
-            if (ok) {
+            val i = resolveFirstAvailableIntent(
+                Intent().setClassName("com.google.android.gms", "com.google.android.gms.nearby.sharing.SettingsActivity"),
+                Intent("com.google.android.gms.settings.NEARBY_SHARE_SETTINGS")
+            )
+            if (i != null) {
+                lastDialogDebug = "quickshare->gmsSettings"
                 collapsePanelsAndLaunch(i)
                 return
             }
             openQuickShare()
             return
         }
+
+        // 1) Primary: invoke Android SystemUI's native tile.longClick() so every system & custom tile
+        // opens its exact real Android Settings sub-screen (Extra Dim, Dark Theme, Night Light, Sync, etc.)
+        if (invokeTileClick(spec, "longClick")) {
+            lastDialogDebug = "$spec->tile.longClick"
+            return
+        }
+
+        // 2) Fallback: exact Android Settings intents per tile (never dumping straight to root Settings unless unavoidable)
         val intent = when {
             s == "wifi" -> Intent(Settings.ACTION_WIFI_SETTINGS)
             s == "bt" || s == "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
             s == "internet" -> Intent(Settings.ACTION_WIRELESS_SETTINGS)
-            s == "cell" -> Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
-            s == "hotspot" -> Intent("android.settings.TETHER_SETTINGS")
+            s == "cell" -> resolveFirstAvailableIntent(
+                Intent(Settings.ACTION_NETWORK_OPERATOR_SETTINGS),
+                Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
+            ) ?: Intent(Settings.ACTION_WIRELESS_SETTINGS)
+            s == "hotspot" -> resolveFirstAvailableIntent(
+                Intent("android.settings.TETHER_SETTINGS"),
+                Intent(Settings.ACTION_WIRELESS_SETTINGS)
+            ) ?: Intent(Settings.ACTION_WIRELESS_SETTINGS)
             s == "airplane" -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
-            s == "battery" -> Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
-            s == "dnd" || s == "modes" -> Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
+            s == "battery" -> resolveFirstAvailableIntent(
+                Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS),
+                Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
+            ) ?: Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
+            s == "dnd" || s == "modes" -> resolveFirstAvailableIntent(
+                Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS),
+                Intent("android.settings.ZEN_MODE_SETTINGS")
+            ) ?: Intent(Settings.ACTION_SOUND_SETTINGS)
             s == "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-            s == "night" -> Intent("android.settings.NIGHT_DISPLAY_SETTINGS")
-            s == "dark" || s == "auto_brightness" || s == "reduce_brightness" || s == "rotation" ->
+            s == "night" || s == "night_display" -> resolveFirstAvailableIntent(
+                Intent("android.settings.NIGHT_DISPLAY_SETTINGS"),
                 Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            ) ?: Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            s == "reduce_brightness" -> resolveFirstAvailableIntent(
+                Intent("android.settings.REDUCE_BRIGHT_COLORS_SETTINGS"),
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            ) ?: Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            s == "dark" -> resolveFirstAvailableIntent(
+                Intent("android.settings.DARK_THEME_SETTINGS"),
+                Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            ) ?: Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            s == "auto_brightness" || s == "rotation" -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
             s == "sound" || s.contains("dolby") || s.contains("audioeffect") || s.contains("vqe") ->
                 Intent(Settings.ACTION_SOUND_SETTINGS)
             s == "cast" -> Intent(Settings.ACTION_CAST_SETTINGS)
@@ -1699,20 +1742,22 @@ class SystemUiBridge(
             s == "sync" -> Intent(Settings.ACTION_SYNC_SETTINGS)
             s == "nfc" -> Intent(Settings.ACTION_NFC_SETTINGS)
             s == "cameratoggle" || s == "mictoggle" -> Intent(Settings.ACTION_PRIVACY_SETTINGS)
-            s == "controls" || s == "devicecontrols" -> {
-                if (invokeTileClick(spec, "longClick")) return
-                Intent(Settings.ACTION_SETTINGS)
-            }
+            s == "screenrecord" -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
             s.startsWith("custom(") -> {
-                if (invokeTileClick(spec, "longClick")) return
-                val pkg = s.removePrefix("custom(").substringBefore("/")
-                context.packageManager.getLaunchIntentForPackage(pkg) ?: Intent(Settings.ACTION_SETTINGS)
+                val inner = spec.removePrefix("custom(").removeSuffix(")")
+                val pkg = inner.substringBefore("/")
+                val cn = android.content.ComponentName.unflattenFromString(inner)
+                val prefsIntent = Intent("android.service.quicksettings.action.QS_TILE_PREFERENCES").apply {
+                    setPackage(pkg)
+                    if (cn != null) putExtra(Intent.EXTRA_COMPONENT_NAME, cn)
+                }
+                resolveFirstAvailableIntent(prefsIntent)
+                    ?: context.packageManager.getLaunchIntentForPackage(pkg)
+                    ?: Intent(Settings.ACTION_SETTINGS)
             }
-            else -> {
-                if (invokeTileClick(spec, "longClick")) return
-                Intent(Settings.ACTION_SETTINGS)
-            }
+            else -> Intent(Settings.ACTION_SETTINGS)
         }
+        lastDialogDebug = "$spec->intent(${intent.action ?: intent.component?.shortClassName ?: "app"})"
         collapsePanelsAndLaunch(intent)
     }
 
