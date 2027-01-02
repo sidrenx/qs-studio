@@ -159,6 +159,14 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             if (field != value) {
                 field = value
                 if (mediaStyle == 6) {
+                    val fgCol = if (value) Color.WHITE else com.qsstudio.app.config.IosSemanticColors.darkInk()
+                    val badgeBgCol = if (value) Color.argb(46, 255, 255, 255) else Color.argb(34, 28, 30, 36)
+                    outputBtn.background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(badgeBgCol)
+                    }
+                    seekBarView.fillColor = fgCol
+                    applyCurrentArt()
                     syncStyle0Colors()
                     updatePlayButtonAppearance()
                     invalidate()

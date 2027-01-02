@@ -834,7 +834,8 @@ object IosExpandedOverlay {
             val artView = ImageView(context).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 background = GradientDrawable().apply {
-                    setColor(badgeBgCol)
+                    setColor(if (isDark) badgeBgCol else Color.argb(232, 255, 255, 255))
+                    if (!isDark) setStroke(dp(0.8f).coerceAtLeast(1), Color.argb(18, 28, 30, 36))
                     cornerRadius = dpF(16f)
                 }
                 clipToOutline = true
@@ -1499,9 +1500,18 @@ object IosExpandedOverlay {
             }
             canvas.restore()
 
-            val rimTop = if (isDark) 97 else 172
-            val rimMid = if (isDark) 15 else 44
-            val rimBot = if (isDark) 46 else 92
+            val rimTop = if (isDark) 97 else 244
+            val rimMid = if (isDark) 15 else 140
+            val rimBot = if (isDark) 46 else 198
+            rimPaint.strokeWidth = (if (isDark) dp(1f) else dp(1.25f)).coerceAtLeast(1f)
+            if (!isDark) {
+                rimPaint.shader = null
+                val prevW = rimPaint.strokeWidth
+                rimPaint.strokeWidth = dp(2.0f).coerceAtLeast(2f)
+                rimPaint.color = Color.argb(26, 20, 26, 36)
+                canvas.drawPath(clipPath, rimPaint)
+                rimPaint.strokeWidth = prevW
+            }
             rimPaint.shader = LinearGradient(
                 b.left, b.top, b.right, b.bottom,
                 intArrayOf(

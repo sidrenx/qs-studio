@@ -183,6 +183,8 @@ class BentoQqsBarView(
 
     init {
         setBackgroundColor(Color.TRANSPARENT)
+        clipChildren = false
+        clipToPadding = false
         lastOrientation = resources.configuration.orientation
         lastUiNightMask = currentNightMask()
         setOnApplyWindowInsetsListener { _, insets ->
@@ -389,7 +391,10 @@ class BentoQqsBarView(
             "rebuild totalW=$totalW effW=$effectiveTotalW usableW=$usableW cols=$cols rows=${packed.totalRows} pad=($padL,$padTop,$padR,${dp(8)}) ins=($insetL,$insetR) cellW=$cellW rowH=$rowUnitH iconRowH=$extraIconRowH gap=($gapH,$gapV) cursorY=$cursorY effH=$effectiveGridH land=$isLand split=$isSplitLand items=[$placementSummary]"
         )
 
-        val gridBox = FrameLayout(context)
+        val gridBox = FrameLayout(context).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
         packed.placements.forEach { p ->
             val boxW = p.colSpan * cellW + (p.colSpan - 1) * gapH
             var boxH = (p.rowSpan - 1) * gapV
@@ -402,15 +407,31 @@ class BentoQqsBarView(
             val st = item.style
 
             val view: View = when {
-                item.isConnectivity && config.isIosStyle -> IosConnectivityView(
-                    context = context,
-                    bridge = bridge,
-                    isDark = pal.isDark,
-                    tinted = config.isGlassTinted,
-                    tokens = config.tokens(),
-                    hapticsEnabled = { config.sliderHaptics },
-                    onExpand = { bridge.openTileDialog("wifi") }
-                ).also { connectivityViews.add(it) }
+                item.isConnectivity && config.isIosStyle -> {
+                    var connRef: IosConnectivityView? = null
+                    IosConnectivityView(
+                        context = context,
+                        bridge = bridge,
+                        isDark = pal.isDark,
+                        tinted = config.isGlassTinted,
+                        tokens = config.tokens(),
+                        hapticsEnabled = { config.sliderHaptics },
+                        onExpand = {
+                            IosExpandedOverlay.showConnectivity(
+                                context = context,
+                                bridge = bridge,
+                                anchorView = connRef,
+                                isDark = pal.isDark,
+                                tinted = config.isGlassTinted,
+                                hapticsEnabled = config.sliderHaptics,
+                                onChanged = { refreshAll() }
+                            )
+                        }
+                    ).also {
+                        connRef = it
+                        connectivityViews.add(it)
+                    }
+                }
                 item.isMedia -> {
                     val tapAction: () -> Unit = {
                         if (config.mediaPopupOnLongPress) bridge.openMediaApp()
@@ -433,9 +454,9 @@ class BentoQqsBarView(
                             cardPaddingPx = dp(config.mediaPadding)
                             accentColor = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
                             activeIconColor = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
-                            mediaStyle = if (config.isIosStyle) 6 else config.mediaStyle
-                    iosDark = pal.isDark
-                    iosTinted = config.isGlassTinted
+                            iosDark = pal.isDark
+                        iosTinted = config.isGlassTinted
+                        mediaStyle = if (config.isIosStyle) 6 else config.mediaStyle
                             artDimPercent = config.mediaArtDim
                             showSeekBar = config.mediaShowSeekBar
                             trimLetterbox = config.mediaTrimLetterbox
@@ -489,6 +510,25 @@ class BentoQqsBarView(
                         hapticsEnabled = config.sliderHaptics
                         accidentalTouchGuard = config.accidentalTouchGuard
                         showPercentOnLarge = p.colSpan >= 4 || (p.colSpan >= 2 && p.rowSpan >= 2)
+                    iosStyle = config.isIosStyle
+                    iosDark = pal.isDark
+                    iosTinted = config.isGlassTinted
+                    iosIsBrightness = !isVol
+                    iosIsVolume = isVol
+                    if (iosStyle) {
+                        onIosLongPress = {
+                            IosExpandedOverlay.showSlider(
+                                context = context,
+                                bridge = bridge,
+                                isVolume = isVol,
+                                anchorView = this,
+                                isDark = pal.isDark,
+                                tinted = config.isGlassTinted,
+                                hapticsEnabled = config.sliderHaptics,
+                                onChanged = { refreshAll() }
+                            )
+                        }
+                    }
                     oneUiStyle = config.isOneUiStyle
                     oneUiDark = pal.isDark
                     oneUiAccentColor = accent
@@ -586,7 +626,7 @@ class BentoQqsBarView(
         secondaryText: Int,
         style: com.qsstudio.app.config.TileStyle? = null
     ): View {
-        val d = BentoIconDrawable.forContext(context, iconForSpec(spec), primaryText)
+        val d = BentoIconDrawable.forContext(context, iconForSpec(spec), primaryText, iosStyle = config.isIosStyle)
         val nativeIcon = if (spec.startsWith("custom(", ignoreCase = true)) {
             bridge.readCustomTileIcon(spec)?.apply {
                 setTintMode(android.graphics.PorterDuff.Mode.SRC_IN)
@@ -607,18 +647,30 @@ class BentoQqsBarView(
         if (colSpan == 1 && rowSpan == 1) {
             val r = dpF(if (style != null && style.radiusDp >= 0) style.radiusDp else config.tileRadius).coerceAtMost(minOf(wPx, hPx) / 2f)
             val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else config.tileIconSize).coerceAtMost(minOf(wPx, hPx) - dp(12))
-            val oneUiGlass = if (config.isOneUiStyle) {
+            val palNow = currentPalette()
+            val tileGlass = if (config.isIosStyle || config.isOneUiStyle) {
                 val t = config.tokens()
-                IosGlassDrawable(inactiveSurface, r, t.cornerSmoothing, t, density)
+                IosGlassDrawable(inactiveSurface, r, t.cornerSmoothing, t, density, isDark = palNow.isDark)
             } else null
             val btn = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = if (oneUiGlass != null) {
-                    val mask = GradientDrawable().apply { cornerRadius = r; setColor(Color.WHITE) }
-                    RippleDrawable(ColorStateList.valueOf(currentPalette().ripple), oneUiGlass, mask)
-                } else makeRipple(inactiveSurface, r)
-                BentoMotion.attachAxionPress(this, 0.90f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+                background = when {
+                    config.isIosStyle && tileGlass != null -> tileGlass
+                    tileGlass != null -> {
+                        val mask = GradientDrawable().apply { cornerRadius = r; setColor(Color.WHITE) }
+                        RippleDrawable(ColorStateList.valueOf(palNow.ripple), tileGlass, mask)
+                    }
+                    else -> makeRipple(inactiveSurface, r)
+                }
+                if (config.isIosStyle) {
+                    applyIosShadow(this, com.qsstudio.app.config.IosControlSpec.SHADOW_IDLE_ELEV_DP, if (palNow.isDark) 46 else 22)
+                    BentoMotion.attachIosPress(this, 1.05f, { config.sliderHaptics }, onDownHaptic = null) { pressed ->
+                        tileGlass?.setPressedHighlight(pressed)
+                    }
+                } else {
+                    BentoMotion.attachAxionPress(this, 0.90f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+                }
                 setOnClickListener {
                     BentoMotion.pulsePop(this)
                     if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
@@ -645,7 +697,7 @@ class BentoQqsBarView(
                     setPadding(dp(6), dp(2), dp(6), 0)
                 }.also { btn.addView(it, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
             } else null
-            holders.add(Holder(spec, false, btn, null, iv, labelTv, null, d, 0, r, style, nativeIcon = nativeIcon, glassBg = oneUiGlass))
+            holders.add(Holder(spec, false, btn, null, iv, labelTv, null, d, 0, r, style, nativeIcon = nativeIcon, glassBg = tileGlass))
             return btn
         }
 
@@ -657,18 +709,40 @@ class BentoQqsBarView(
         val badgeSize = dp(if (style != null && style.badgeSizeDp > 0) style.badgeSizeDp else config.pillBadgeSize).coerceAtMost(minOf(wPx, hPx) - dp(12))
         val iconSize = dp(if (style != null && style.iconSizeDp > 0) style.iconSizeDp else config.pillIconSize).coerceAtMost(badgeSize - dp(8))
         val isVertical = rowSpan >= 2 && colSpan == 1
+        val palNow = currentPalette()
+        val pillGlass = if (config.isIosStyle) {
+            val t = config.tokens()
+            IosGlassDrawable(inactiveSurface, radius, t.cornerSmoothing, t, density, isDark = palNow.isDark)
+        } else null
 
         val root = LinearLayout(context).apply {
             orientation = if (isVertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = if (isVertical) Gravity.CENTER else Gravity.CENTER_VERTICAL
             val padStart = ((minOf(wPx, hPx) - badgeSize) / 2).coerceAtLeast(dp(8))
             setPadding(padStart, if (isVertical) dp(10) else 0, dp(12), if (isVertical) dp(10) else 0)
-            background = makeRipple(inactiveSurface, radius)
-            BentoMotion.attachAxionPress(this, 0.95f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+            background = pillGlass ?: makeRipple(inactiveSurface, radius)
+            if (config.isIosStyle) {
+                applyIosShadow(this, com.qsstudio.app.config.IosControlSpec.SHADOW_IDLE_ELEV_DP, if (palNow.isDark) 46 else 22)
+                BentoMotion.attachIosPress(this, 1.035f, { config.sliderHaptics }, onDownHaptic = null) { pressed ->
+                    pillGlass?.setPressedHighlight(pressed)
+                }
+            } else {
+                BentoMotion.attachAxionPress(this, 0.95f, { config.areaPressScale }, { config.sliderHaptics }, BentoMotion.HapticKind.TICK)
+            }
             setOnClickListener {
-                BentoMotion.pulsePop(this)
-                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
-                bridge.openTileDialog(spec)
+                if (config.isIosStyle) {
+                    if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                    val sLow = spec.lowercase()
+                    if (sLow == "dnd" || sLow == "modes" || sLow == "zen") {
+                        IosExpandedOverlay.showFocus(context, bridge, this, palNow.isDark, config.isGlassTinted, config.sliderHaptics) { refreshAll() }
+                    } else {
+                        bridge.openTileDialog(spec)
+                    }
+                } else {
+                    BentoMotion.pulsePop(this)
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+                    bridge.openTileDialog(spec)
+                }
                 postDelayed({ refreshAll() }, 260)
             }
             setOnLongClickListener {
@@ -723,7 +797,7 @@ class BentoQqsBarView(
             if (isVertical) LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             else LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         )
-        holders.add(Holder(spec, isVertical, root, badge, iv, titleTv, subTv, d, badgeSize, radius, style, nativeIcon = nativeIcon))
+        holders.add(Holder(spec, isVertical, root, badge, iv, titleTv, subTv, d, badgeSize, radius, style, nativeIcon = nativeIcon, glassBg = pillGlass))
         return root
     }
 
@@ -867,6 +941,14 @@ class BentoQqsBarView(
             else h.root.alpha = targetAlpha
         }
 
+        val iosSem = if (config.isIosStyle) com.qsstudio.app.config.IosSemanticColors.activeFor(h.spec) else null
+        val iosInactiveFill = if (config.isIosStyle) com.qsstudio.app.config.IosSemanticColors.inactiveTileFill(pal.isDark, config.isGlassTinted) else effInactive
+        val iosInactiveIc = if (config.isIosStyle) com.qsstudio.app.config.IosSemanticColors.inactiveIcon(pal.isDark) else effPrimary
+        val useIosActFill = config.isIosStyle && st?.activeBgHex.isNullOrEmpty() && iosSem != null
+        val useIosActIc = config.isIosStyle && st?.activeIconHex.isNullOrEmpty() && iosSem != null
+        val useIosInactFill = config.isIosStyle && st?.inactiveBgHex.isNullOrEmpty()
+        val useIosInactIc = config.isIosStyle && st?.inactiveIconHex.isNullOrEmpty()
+
         val targetRootCol: Int
         val targetBadgeCol: Int
         val targetIconCol: Int
@@ -881,9 +963,9 @@ class BentoQqsBarView(
                 h.badgeBgDrawable = content
                 content
             }
-            targetRootCol = effInactive
-            targetBadgeCol = if (state.active) effActiveBg else pal.inactiveBadge
-            targetIconCol = if (state.active) effActiveIcon else effPrimary
+            targetRootCol = if (useIosInactFill) iosInactiveFill else effInactive
+            targetBadgeCol = if (state.active) (if (useIosActFill) iosSem!!.fill else effActiveBg) else pal.inactiveBadge
+            targetIconCol = if (state.active) (if (useIosActIc) iosSem!!.icon else effActiveIcon) else (if (useIosInactIc) iosInactiveIc else effPrimary)
             targetTitleCol = effPrimary
             h.titleView?.text = effLabel
             h.subtitleView?.setTextColor(pal.secondaryText)
@@ -895,10 +977,10 @@ class BentoQqsBarView(
             }
         } else {
             badgeBgD = null
-            targetRootCol = if (state.active) effActiveBg else effInactive
+            targetRootCol = if (state.active) (if (useIosActFill) iosSem!!.fill else effActiveBg) else (if (useIosInactFill) iosInactiveFill else effInactive)
             targetBadgeCol = targetRootCol
-            targetIconCol = if (state.active) effActiveIcon else effPrimary
-            targetTitleCol = if (state.active) effActiveIcon else effPrimary
+            targetIconCol = if (state.active) (if (useIosActIc) iosSem!!.icon else effActiveIcon) else (if (useIosInactIc) iosInactiveIc else effPrimary)
+            targetTitleCol = targetIconCol
             h.titleView?.text = effLabel
         }
 
@@ -908,6 +990,7 @@ class BentoQqsBarView(
             h.curIconColor = iC
             h.curTitleColor = tC
             if (glassBgD != null) {
+                glassBgD.isDark = pal.isDark
                 glassBgD.fillColor = rC
                 glassBgD.invalidateSelf()
             } else {
