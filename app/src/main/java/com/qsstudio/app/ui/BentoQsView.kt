@@ -1926,7 +1926,8 @@ class BentoQsView(
                 setColor(QsConfig.applyAlpha(base, alpha))
                 if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
             }
-            val blur = tryCreateBackgroundBlur(dp(tokens.backdropBlurRadiusDp))?.also { bd ->
+            val skipBlur = config.isOneUiStyle && config.oneUiSurfaceMode == 2
+            val blur = if (skipBlur) null else tryCreateBackgroundBlur(dp(tokens.backdropBlurRadiusDp))?.also { bd ->
                 if (cardRadiusPx > 0f) {
                     runCatching {
                         bd.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(bd, cardRadiusPx)
@@ -2050,6 +2051,14 @@ class BentoQsView(
             applyPanelBackground()
             outerColumn.visibility = View.GONE
             iosDots.visibility = View.GONE
+            stopIosJiggle()
+            iosRail?.let { removeView(it) }
+            iosRail = null
+            iosSubPages?.let { (it.parent as? ViewGroup)?.removeView(it) }
+            iosSubPages = null
+            iosActiveSubPage = 0
+            IosTiltLighting.removeListener(tiltRefreshCb)
+            IosTiltLighting.stop()
             val existing = oneUiPanelView
             val panel = if (existing != null && existing.parent === this) {
                 existing.also { it.updateConfig(config, force = true, skipRebuild = true) }

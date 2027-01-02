@@ -141,6 +141,13 @@ class VerticalSliderView(
             }
         }
     var showOneUiPercent: Boolean = true
+    var oneUiUseAccentFill: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
     var onProgressChange: ((Float, Boolean) -> Unit)? = null
     var onProgressCommit: ((Float) -> Unit)? = null
     var onIconTap: (() -> Unit)? = null
@@ -492,10 +499,10 @@ class VerticalSliderView(
         iosPath.addRoundRect(0f, 0f, w, h, r, r, Path.Direction.CW)
 
         val trackCol = com.qsstudio.app.config.OneUiSemanticColors.sliderTrack(oneUiDark)
-        val fillCol = com.qsstudio.app.config.OneUiSemanticColors.sliderFill(oneUiDark, oneUiAccentColor)
+        val fillCol = com.qsstudio.app.config.OneUiSemanticColors.sliderFill(oneUiDark, oneUiAccentColor, oneUiUseAccentFill)
         val fillLight = com.qsstudio.app.config.QsConfig.isLightColor(fillCol)
-        val onFillInk = if (fillLight) Color.parseColor("#1A1E24") else Color.WHITE
-        val onTrackInk = if (oneUiDark) Color.argb(232, 255, 255, 255) else Color.parseColor("#1A1E24")
+        val onFillInk = if (fillLight) Color.parseColor("#181C22") else Color.WHITE
+        val onTrackInk = if (oneUiDark) Color.argb(232, 255, 255, 255) else Color.parseColor("#181C22")
 
         canvas.save()
         canvas.clipPath(iosPath)
@@ -509,6 +516,12 @@ class VerticalSliderView(
             if (progress > 0.005f) {
                 segRect.set(0f, 0f, fillRight, h)
                 canvas.drawRoundRect(segRect, r, r, iosFillPaint)
+                if (!oneUiDark && !oneUiUseAccentFill) {
+                    iosRimPaint.shader = null
+                    iosRimPaint.strokeWidth = 1f * density
+                    iosRimPaint.color = Color.argb(30, 20, 28, 40)
+                    canvas.drawRoundRect(segRect, r, r, iosRimPaint)
+                }
             }
             val iconCx = (h * 0.5f).coerceIn(iconSize * 0.5f + 8f * density, w * 0.5f)
             val iconCy = h * 0.5f
@@ -521,7 +534,7 @@ class VerticalSliderView(
 
             if (showOneUiPercent && w >= 120f * density) {
                 val pct = "${(progress * 100f).roundToInt()}%"
-                textPaint.textSize = 11.8f * density
+                textPaint.textSize = 11.5f * density
                 textPaint.isFakeBoldText = false
                 textPaint.fontFeatureSettings = "tnum"
                 val textW = textPaint.measureText(pct)
@@ -537,13 +550,22 @@ class VerticalSliderView(
                 canvas.drawText(pct, tx, baseline, textPaint)
             }
         } else {
-            val fillTop = h * (1f - progress.coerceIn(0f, 1f))
-            if (fillTop < h) {
-                canvas.drawRect(0f, fillTop, w, h, iosFillPaint)
+            val minPillH = w.coerceAtMost(h)
+            val fillH = (minPillH + (h - minPillH) * progress.coerceIn(0f, 1f)).coerceIn(0f, h)
+            val fillTop = h - fillH
+            if (progress > 0.005f) {
+                segRect.set(0f, fillTop, w, h)
+                canvas.drawRoundRect(segRect, r, r, iosFillPaint)
+                if (!oneUiDark && !oneUiUseAccentFill) {
+                    iosRimPaint.shader = null
+                    iosRimPaint.strokeWidth = 1f * density
+                    iosRimPaint.color = Color.argb(30, 20, 28, 40)
+                    canvas.drawRoundRect(segRect, r, r, iosRimPaint)
+                }
             }
             val iconCx = w * 0.5f
-            val iconCy = (h - 18f * density - iconSize * 0.5f).coerceIn(iconSize * 0.5f, h - iconSize * 0.5f)
-            iconDrawable.iconTint = if (fillTop <= iconCy) onFillInk else onTrackInk
+            val iconCy = (h - w * 0.5f).coerceIn(iconSize * 0.5f + 6f * density, h - iconSize * 0.5f - 6f * density)
+            iconDrawable.iconTint = if (progress > 0.02f) onFillInk else onTrackInk
             iconDrawable.setBounds(
                 iconCx.roundToInt() - half, iconCy.roundToInt() - half,
                 iconCx.roundToInt() + half, iconCy.roundToInt() + half
@@ -554,6 +576,7 @@ class VerticalSliderView(
                 val pct = "${(progress * 100f).roundToInt()}%"
                 textPaint.textSize = 11f * density
                 textPaint.isFakeBoldText = false
+                textPaint.fontFeatureSettings = "tnum"
                 val ty = 22f * density
                 val baseInk = if (fillTop <= ty) onFillInk else onTrackInk
                 textPaint.color = Color.argb(185, Color.red(baseInk), Color.green(baseInk), Color.blue(baseInk))

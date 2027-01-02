@@ -822,7 +822,7 @@ class BentoQqsBarView(
             val padH = if (isLand) dp(14) else dp(16)
             val usableW = (w - padH * 2).coerceAtLeast(dp(220))
             val measured = oneUiCompact?.measuredHeight ?: 0
-            val h = if (measured > dp(80)) {
+            val h = if (measured > dp(48)) {
                 measured
             } else {
                 oneUiCompact?.estimatedContentHeightPx(usableW)

@@ -46,10 +46,24 @@ class OneUiCompactView(
     private fun sdp(v: Float): Int = (v * density * scaleFactor).roundToInt()
     private fun sdpF(v: Float): Float = v * density * scaleFactor
 
+    private fun makeOneUiCardBg(fill: Int, radiusPx: Float, dark: Boolean): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = radiusPx
+            setStroke((0.85f * density).roundToInt().coerceAtLeast(1), OneUiSemanticColors.cardStroke(dark, config.oneUiSurfaceMode))
+        }
+
+    private fun blendColor(base: Int, tint: Int, ratio: Float): Int {
+        val r = (Color.red(base) * (1f - ratio) + Color.red(tint) * ratio).roundToInt().coerceIn(0, 255)
+        val g = (Color.green(base) * (1f - ratio) + Color.green(tint) * ratio).roundToInt().coerceIn(0, 255)
+        val b = (Color.blue(base) * (1f - ratio) + Color.blue(tint) * ratio).roundToInt().coerceIn(0, 255)
+        return Color.argb(Color.alpha(base), r, g, b)
+    }
+
     private data class PillRef(
         val spec: String,
         val root: View,
-        val glass: IosGlassDrawable,
+        val cardBg: GradientDrawable,
         val badgeView: View,
         val badgeBg: GradientDrawable,
         val iconDr: BentoIconDrawable,
@@ -99,8 +113,11 @@ class OneUiCompactView(
         val effW = if (availableWidthPx > 0) availableWidthPx else dm.widthPixels
         val s = (effW / density / 390f).coerceIn(0.80f, 1.32f)
         fun px(v: Float) = (v * density * s).roundToInt()
-        // Row 1 (68dp stadium pills) + gap (10dp) + Row 2 card (14 pad + 52 circles + 12 gap + 46 slider + 14 pad = 138dp)
-        return px(68f) + px(10f) + px(138f)
+        val connH = if (config.oneUiCompactShowConn) px(64f) + px(10f) else 0
+        val circleH = if (config.oneUiCompactToggleCount >= 6) px(46f) else px(50f)
+        val brightH = if (config.oneUiCompactShowBrightness) px(12f) + px(42f) else 0
+        val mainCardH = px(14f) + circleH + brightH + px(14f)
+        return connH + mainCardH
     }
 
     fun rebuild(availableWidthPx: Int) {
@@ -122,51 +139,47 @@ class OneUiCompactView(
         scaleFactor = (screenDp / 390f).coerceIn(0.80f, 1.32f)
 
         val gap = sdp(10f)
-        val pillH = sdp(68f)
-        val pillR = pillH * 0.5f // True One UI stadium pill curve
+        val cardR = sdpF(config.oneUiCardRadius.coerceIn(18, 36).toFloat())
 
-        // ---- Row 1: Wi-Fi & Bluetooth 165 x 64 dp pills ----
-        val connRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            clipChildren = false
-            clipToPadding = false
+        // ---- Row 1: Optional Wi-Fi & Bluetooth squircle pills ----
+        if (config.oneUiCompactShowConn) {
+            val pillH = sdp(64f)
+            val pillR = minOf(pillH * 0.5f, cardR)
+            val connRow = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                clipChildren = false
+                clipToPadding = false
+            }
+            val wifiPill = makeConnectivityPill("wifi", "Wi-Fi", BentoIcon.WIFI, pillR, dark, accent, tokens)
+            val btPill = makeConnectivityPill("bt", "Bluetooth", BentoIcon.BLUETOOTH, pillR, dark, accent, tokens)
+            connRow.addView(wifiPill, LayoutParams(0, pillH, 1f).apply { marginEnd = gap / 2 })
+            connRow.addView(btPill, LayoutParams(0, pillH, 1f).apply { marginStart = gap / 2 })
+            addView(connRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
-        val wifiPill = makeConnectivityPill("wifi", "Wi-Fi", BentoIcon.WIFI, pillR, dark, accent, tokens)
-        val btPill = makeConnectivityPill("bt", "Bluetooth", BentoIcon.BLUETOOTH, pillR, dark, accent, tokens)
-        connRow.addView(wifiPill, LayoutParams(0, pillH, 1f).apply { marginEnd = gap / 2 })
-        connRow.addView(btPill, LayoutParams(0, pillH, 1f).apply { marginStart = gap / 2 })
-        addView(connRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // ---- Row 2: Unified Frosted Card (4 Circular Toggles + 44dp Brightness Slider) ----
-        val cardGlass = IosGlassDrawable(
-            fillColor = OneUiSemanticColors.cardFill(dark),
-            radiusPx = sdpF(30f),
-            smoothing = 0.6f,
-            tokens = tokens,
-            density = density
-        )
+        // ---- Row 2: Unified Frosted Card (4 or 6 Circular Toggles + Optional Brightness Slider) ----
         val mainCard = LinearLayout(context).apply {
             orientation = VERTICAL
-            background = cardGlass
-            setPadding(sdp(14f), sdp(14f), sdp(14f), sdp(14f))
-            applyIosShadow(this, 8f, 34)
+            background = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), cardR, dark)
+            setPadding(sdp(12f), sdp(14f), sdp(12f), sdp(14f))
+            applyIosShadow(this, 6f, if (dark) 30 else 16)
         }
 
-        // Resolve 4 quick toggle specs from user's QQS config or One UI default
+        val toggleCap = config.oneUiCompactToggleCount.coerceIn(4, 6)
         val qqsCustom = config.resolvedQqsLayout()
             .filter { !it.isWidget && it.id != "wifi" && it.id != "internet" && it.id != "bt" && it.id != "bluetooth" }
             .map { it.id }
-        val fourSpecs = (qqsCustom + listOf("sound", "cell", "flashlight", "location"))
+        val specs = (qqsCustom + listOf("sound", "cell", "flashlight", "location", "rotation", "dark"))
             .distinctBy { BentoItem.canonicalKey(it) }
-            .take(4)
+            .take(toggleCap)
 
         val toggleRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val circleSz = sdp(52f)
-        val iconSz = sdp(23f)
-        fourSpecs.forEach { spec ->
+        val circleSz = sdp(if (toggleCap >= 6) 44f else 50f)
+        val iconSz = sdp(if (toggleCap >= 6) 20f else 22f)
+        specs.forEach { spec ->
             val slot = FrameLayout(context)
             val cBg = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -207,68 +220,73 @@ class OneUiCompactView(
         }
         mainCard.addView(toggleRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // Brightness row: 44dp horizontal capsule slider + 32dp Auto-Brightness circle
-        val slRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val sl = VerticalSliderView(context, BentoIcon.BRIGHTNESS).apply {
-            oneUiStyle = true
-            oneUiDark = dark
-            oneUiAccentColor = accent
-            showOneUiPercent = false
-            cornerRadiusPx = sdpF(22f)
-            iconSizePx = sdpF(20f)
-            hapticsEnabled = config.sliderHaptics
-            accidentalTouchGuard = config.accidentalTouchGuard
-            progress = bridge.getBrightnessProgress()
-            onProgressChange = { p, fromUser ->
-                if (fromUser) bridge.setBrightnessProgress(p, forceWrite = false)
+        if (config.oneUiCompactShowBrightness) {
+            val slH = sdp(42f)
+            val slRow = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
             }
-            onProgressCommit = { p ->
-                bridge.setBrightnessProgress(p, forceWrite = true)
+            val sl = VerticalSliderView(context, BentoIcon.BRIGHTNESS).apply {
+                oneUiStyle = true
+                oneUiDark = dark
+                oneUiAccentColor = accent
+                oneUiUseAccentFill = config.oneUiAccentSliders
+                showOneUiPercent = config.oneUiShowSliderPercent
+                cornerRadiusPx = slH * 0.5f
+                iconSizePx = sdpF(19f)
+                hapticsEnabled = config.sliderHaptics
+                accidentalTouchGuard = config.accidentalTouchGuard
+                progress = bridge.getBrightnessProgress()
+                onProgressChange = { p, fromUser ->
+                    if (fromUser) bridge.setBrightnessProgress(p, forceWrite = false)
+                }
+                onProgressCommit = { p ->
+                    bridge.setBrightnessProgress(p, forceWrite = true)
+                }
+                onOneUiLongPress = {
+                    OneUiExpandedOverlay.showBrightnessMenu(
+                        context = context,
+                        bridge = bridge,
+                        anchorView = this,
+                        isDark = dark,
+                        accentColor = accent,
+                        hapticsEnabled = config.sliderHaptics,
+                        onChanged = { refreshAll() }
+                    )
+                }
             }
-            onOneUiLongPress = {
-                OneUiExpandedOverlay.showBrightnessMenu(
-                    context = context,
-                    bridge = bridge,
-                    anchorView = this,
-                    isDark = dark,
-                    accentColor = accent,
-                    hapticsEnabled = config.sliderHaptics,
-                    onChanged = { refreshAll() }
-                )
-            }
-        }
-        brightSlider = sl
-        slRow.addView(sl, LayoutParams(0, sdp(46f), 1f).apply { marginEnd = sdp(10f) })
+            brightSlider = sl
+            slRow.addView(sl, LayoutParams(0, slH, 1f).apply { marginEnd = sdp(10f) })
 
-        val aBg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(OneUiSemanticColors.inactiveTileFill(dark))
-        }
-        val aIcon = BentoIconDrawable.forContext(context, BentoIcon.AUTO_BRIGHTNESS, OneUiSemanticColors.primaryText(dark))
-        autoBtnBg = aBg
-        autoIconDr = aIcon
-        val autoBtn = FrameLayout(context).apply {
-            background = aBg
-            addView(ImageView(context).apply { setImageDrawable(aIcon) }, FrameLayout.LayoutParams(sdp(18f), sdp(18f), Gravity.CENTER))
-            attachOneUiPress(this)
-            setOnClickListener {
-                if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
-                bridge.toggleAutoBrightness()
-                post { refreshAutoAndSlider() }
-                postDelayed({ refreshAutoAndSlider() }, 180L)
+            val aBg = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(OneUiSemanticColors.inactiveTileFill(dark))
             }
-            setOnLongClickListener {
-                OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics) { refreshAll() }
-                true
+            val aIcon = BentoIconDrawable.forContext(context, BentoIcon.AUTO_BRIGHTNESS, OneUiSemanticColors.primaryText(dark))
+            autoBtnBg = aBg
+            autoIconDr = aIcon
+            val autoBtn = FrameLayout(context).apply {
+                background = aBg
+                addView(ImageView(context).apply { setImageDrawable(aIcon) }, FrameLayout.LayoutParams(sdp(18f), sdp(18f), Gravity.CENTER))
+                attachOneUiPress(this)
+                setOnClickListener {
+                    if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
+                    bridge.toggleAutoBrightness()
+                    post { refreshAutoAndSlider() }
+                    postDelayed({ refreshAutoAndSlider() }, 180L)
+                }
+                setOnLongClickListener {
+                    OneUiExpandedOverlay.showBrightnessMenu(context, bridge, this, dark, accent, config.sliderHaptics) { refreshAll() }
+                    true
+                }
             }
+            slRow.addView(autoBtn, LayoutParams(sdp(38f), sdp(38f)))
+            mainCard.addView(slRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = sdp(12f) })
         }
-        slRow.addView(autoBtn, LayoutParams(sdp(38f), sdp(38f)))
-        mainCard.addView(slRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = sdp(12f) })
 
-        addView(mainCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = gap })
+        addView(mainCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            if (config.oneUiCompactShowConn) topMargin = gap
+        })
         refreshAll()
     }
 
@@ -281,14 +299,8 @@ class OneUiCompactView(
         accent: Int,
         tokens: com.qsstudio.app.config.ThemeTokens
     ): View {
-        val glass = IosGlassDrawable(
-            fillColor = OneUiSemanticColors.cardFill(dark),
-            radiusPx = radiusPx,
-            smoothing = 0.6f,
-            tokens = tokens,
-            density = density
-        )
-        val badgeSz = sdp(46f)
+        val cardBg = makeOneUiCardBg(OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode), radiusPx, dark)
+        val badgeSz = sdp(42f)
         val badgeBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(OneUiSemanticColors.inactiveBadge(dark))
@@ -298,9 +310,9 @@ class OneUiCompactView(
         val pill = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = glass
+            background = cardBg
             setPadding(sdp(11f), 0, sdp(10f), 0)
-            applyIosShadow(this, 8f, 34)
+            applyIosShadow(this, 6f, if (dark) 30 else 16)
             attachOneUiPress(this)
             setOnClickListener {
                 if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
@@ -316,7 +328,7 @@ class OneUiCompactView(
 
         val badge = FrameLayout(context).apply {
             background = badgeBg
-            addView(ImageView(context).apply { setImageDrawable(iconDr) }, FrameLayout.LayoutParams(sdp(21f), sdp(21f), Gravity.CENTER))
+            addView(ImageView(context).apply { setImageDrawable(iconDr) }, FrameLayout.LayoutParams(sdp(20f), sdp(20f), Gravity.CENTER))
             attachOneUiPress(this)
             setOnClickListener {
                 if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TOGGLE_ON)
@@ -360,9 +372,9 @@ class OneUiCompactView(
         pill.addView(txtCol, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
         val chev = makeMiniChevron(OneUiSemanticColors.secondaryText(dark))
-        pill.addView(chev, LayoutParams(sdp(12f), sdp(12f)))
+        pill.addView(chev, LayoutParams(sdp(11f), sdp(11f)))
 
-        pills.add(PillRef(spec, pill, glass, badge, badgeBg, iconDr, titleTv, subTv, chev))
+        pills.add(PillRef(spec, pill, cardBg, badge, badgeBg, iconDr, titleTv, subTv, chev))
         return pill
     }
 
@@ -440,7 +452,7 @@ class OneUiCompactView(
         val accent = pal.accent
         val autoOn = bridge.isAutoBrightnessEnabled()
         autoBtnBg?.setColor(if (autoOn) accent else OneUiSemanticColors.inactiveTileFill(dark))
-        autoIconDr?.iconTint = if (autoOn) Color.WHITE else OneUiSemanticColors.primaryText(dark)
+        autoIconDr?.iconTint = if (autoOn) pal.activeIcon else OneUiSemanticColors.primaryText(dark)
         autoIconDr?.invalidateSelf()
         brightSlider?.progress = bridge.getBrightnessProgress()
     }
@@ -485,8 +497,9 @@ class OneUiCompactView(
 
     private fun applyPill(ref: PillRef, st: TileUiState, dark: Boolean, accent: Int, animate: Boolean) {
         val active = st.active
-        ref.glass.fillColor = OneUiSemanticColors.cardFill(dark)
-        ref.glass.invalidateSelf()
+        val baseCard = OneUiSemanticColors.cardFill(dark, config.oneUiSurfaceMode)
+        ref.cardBg.setColor(if (active) blendColor(baseCard, accent, if (dark) 0.14f else 0.07f) else baseCard)
+        val activeInk = if (QsConfig.isLightColor(accent)) Color.parseColor("#11161C") else Color.WHITE
         val targetBadge = if (active) accent else OneUiSemanticColors.inactiveBadge(dark)
         animateColor(
             bg = ref.badgeBg,
@@ -500,12 +513,12 @@ class OneUiCompactView(
             popTarget = ref.badgeView
         )
         ref.initialized = true
-        ref.iconDr.iconTint = if (active) Color.WHITE else if (dark) Color.argb(150, 255, 255, 255) else Color.argb(165, 24, 28, 32)
+        ref.iconDr.iconTint = if (active) activeInk else if (dark) Color.argb(175, 255, 255, 255) else Color.argb(175, 24, 28, 36)
         ref.iconDr.invalidateSelf()
         ref.titleTv.text = st.label
         ref.titleTv.setTextColor(
             if (active) OneUiSemanticColors.primaryText(dark)
-            else if (dark) Color.argb(195, 255, 255, 255) else Color.argb(195, 24, 28, 32)
+            else if (dark) Color.argb(200, 255, 255, 255) else Color.argb(200, 24, 28, 36)
         )
         ref.subTv.text = st.subtitle.ifBlank { if (active) "On" else "Off" }
         ref.chevron.visibility = if (active) View.VISIBLE else View.INVISIBLE
@@ -533,17 +546,21 @@ class OneUiCompactView(
                 popTarget = ref.circle
             )
             ref.initialized = true
-            val ink = if (active) Color.WHITE else OneUiSemanticColors.primaryText(dark)
-            if (ref.lastRingerMode != rm) {
-                ref.lastRingerMode = rm
-                ref.iconView.setImageDrawable(BentoIconDrawable.forContext(context, icon, ink))
-            }
+            ref.circle.alpha = 1f
+            val activeInk = if (QsConfig.isLightColor(accent)) Color.parseColor("#11161C") else Color.WHITE
+            val ink = if (active) activeInk else OneUiSemanticColors.primaryText(dark)
+            ref.lastRingerMode = rm
+            ref.iconView.setImageDrawable(BentoIconDrawable.forContext(context, icon, ink))
             return
         }
         val st = bridge.readTileState(ref.spec)
         val active = st.active
         val onColor = OneUiSemanticColors.activeCircleColor(ref.spec, accent)
-        val targetBg = if (active) onColor else OneUiSemanticColors.inactiveTileFill(dark)
+        val targetBg = when {
+            !st.available -> OneUiSemanticColors.disabledTileFill(dark)
+            active -> onColor
+            else -> OneUiSemanticColors.inactiveTileFill(dark)
+        }
         animateColor(
             bg = ref.circleBg,
             fromCol = ref.curBgColor,
@@ -556,7 +573,13 @@ class OneUiCompactView(
             popTarget = ref.circle
         )
         ref.initialized = true
-        val ink = if (active) Color.WHITE else OneUiSemanticColors.primaryText(dark)
+        ref.circle.alpha = if (st.available) 1f else 0.62f
+        val activeInk = if (QsConfig.isLightColor(onColor)) Color.parseColor("#11161C") else Color.WHITE
+        val ink = when {
+            !st.available -> if (dark) OneUiSemanticColors.DISABLED_FG_DARK else OneUiSemanticColors.DISABLED_FG_LIGHT
+            active -> activeInk
+            else -> OneUiSemanticColors.primaryText(dark)
+        }
         if (ref.nativeIcon != null) {
             ref.nativeIcon.setTintMode(android.graphics.PorterDuff.Mode.SRC_IN)
             ref.nativeIcon.setTint(ink)

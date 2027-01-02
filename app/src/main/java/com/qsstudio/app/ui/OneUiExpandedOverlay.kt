@@ -67,13 +67,23 @@ object OneUiExpandedOverlay {
         return Rect(loc[0], loc[1], loc[0] + anchor.width, loc[1] + anchor.height)
     }
 
+    private fun makeCardSurface(fill: Int, radiusPx: Float, isDark: Boolean, d: Float): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = radiusPx
+            setStroke((0.85f * d).roundToInt().coerceAtLeast(1), OneUiSemanticColors.cardStroke(isDark))
+        }
+
     private fun showCardDialog(
         context: Context,
         anchorRect: Rect?,
+        isDark: Boolean = true,
+        tag: String = "OneUiOverlay",
         useActivityWindow: Boolean = false,
         onDismiss: () -> Unit = {},
         cardBuilder: (dismissWithAnim: () -> Unit) -> View
     ): Dialog? {
+        val openAtMs = android.os.SystemClock.uptimeMillis()
         dismissActive()
         val d = context.resources.displayMetrics.density
         val candidates = if (useActivityWindow) {
@@ -89,21 +99,25 @@ object OneUiExpandedOverlay {
             }
             dialog.window?.apply {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setWindowAnimations(0)
                 setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                setDimAmount(0.42f)
+                setDimAmount(if (isDark) 0.42f else 0.24f)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     runCatching {
                         addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                         attributes = attributes.apply {
-                            blurBehindRadius = (48f * d).roundToInt().coerceIn(32, 96)
+                            blurBehindRadius = (52f * d).roundToInt().coerceIn(36, 96)
                         }
                     }
                 }
             }
 
             val rootOverlay = FrameLayout(context).apply {
-                setBackgroundColor(Color.argb(105, 0, 0, 0))
+                setBackgroundColor(
+                    if (isDark) Color.argb(105, 0, 0, 0)
+                    else Color.argb(72, 224, 232, 242)
+                )
                 alpha = 0f
                 isClickable = true
                 isFocusable = true
@@ -120,22 +134,28 @@ object OneUiExpandedOverlay {
                 if (!dismissing) {
                     dismissing = true
                     val mv = cardRef
+                    val dismissDur = 215L
                     if (mv != null) {
                         mv.animate().cancel()
                         mv.animate()
-                            .translationX(startTx)
-                            .translationY(startTy)
-                            .scaleX(startSx)
-                            .scaleY(startSy)
+                            .translationX(startTx * 0.72f)
+                            .translationY(startTy * 0.72f + 14f * d)
+                            .scaleX((startSx * 0.96f).coerceAtLeast(0.55f))
+                            .scaleY((startSy * 0.96f).coerceAtLeast(0.55f))
                             .alpha(0f)
-                            .setDuration(200L)
-                            .setInterpolator(DecelerateInterpolator(1.6f))
+                            .setDuration(dismissDur)
+                            .setInterpolator(BentoMotion.emphasizedAccel)
                             .withEndAction { runCatching { dialog.dismiss() } }
                             .start()
                     } else {
                         runCatching { dialog.dismiss() }
                     }
-                    rootOverlay.animate().alpha(0f).setDuration(200L).start()
+                    rootOverlay.animate().cancel()
+                    rootOverlay.animate()
+                        .alpha(0f)
+                        .setDuration(dismissDur)
+                        .setInterpolator(DecelerateInterpolator())
+                        .start()
                 }
             }
 
@@ -185,6 +205,8 @@ object OneUiExpandedOverlay {
             }
 
             dialog.setOnDismissListener {
+                val shownMs = (android.os.SystemClock.uptimeMillis() - openAtMs).coerceAtLeast(0L)
+                com.qsstudio.app.config.MicroLogger.log("POPUP", "DISMISS tag=$tag shownMs=${shownMs}ms")
                 if (activeRef?.get() === dialog) activeRef = null
                 runCatching { onDismiss() }
             }
@@ -198,6 +220,14 @@ object OneUiExpandedOverlay {
 
             if (ok) {
                 activeRef = WeakReference(dialog)
+                val dm = context.resources.displayMetrics
+                val ancStr = anchorRect?.let { "(${it.left},${it.top}-${it.right},${it.bottom} ${it.width()}x${it.height()})" } ?: "none"
+                card.post {
+                    com.qsstudio.app.config.MicroLogger.log(
+                        "POPUP",
+                        "OPEN tag=$tag winType=$winType dark=$isDark card=${card.width}x${card.height} screen=${dm.widthPixels}x${dm.heightPixels} anchor=$ancStr"
+                    )
+                }
                 card.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
                     override fun onPreDraw(): Boolean {
                         if (card.viewTreeObserver.isAlive) card.viewTreeObserver.removeOnPreDrawListener(this)
@@ -209,24 +239,29 @@ object OneUiExpandedOverlay {
                             startSx = (anchorRect.width().toFloat() / card.width.toFloat()).coerceIn(0.45f, 1.0f)
                             startSy = (anchorRect.height().toFloat() / card.height.toFloat()).coerceIn(0.45f, 1.0f)
                         } else {
-                            startTx = 0f; startTy = 18f * d; startSx = 0.84f; startSy = 0.84f
+                            startTx = 0f; startTy = 18f * d; startSx = 0.86f; startSy = 0.86f
                         }
-                        card.translationX = startTx
-                        card.translationY = startTy
+                        card.translationX = startTx * 0.85f
+                        card.translationY = startTy * 0.85f
                         card.scaleX = startSx
                         card.scaleY = startSy
-                        card.alpha = 0.55f
+                        card.alpha = 0f
 
-                        rootOverlay.animate().alpha(1f).setDuration(220L).start()
-                        // One UI Spring-Mass-Damper rebound (zeta ~ 0.65, 280ms rise + settle)
+                        rootOverlay.animate().cancel()
+                        rootOverlay.animate()
+                            .alpha(1f)
+                            .setDuration(240L)
+                            .setInterpolator(BentoMotion.emphasizedDecel)
+                            .start()
+                        card.animate().cancel()
                         card.animate()
                             .translationX(0f)
                             .translationY(0f)
                             .scaleX(1f)
                             .scaleY(1f)
                             .alpha(1f)
-                            .setDuration(300L)
-                            .setInterpolator(OvershootInterpolator(1.15f))
+                            .setDuration(290L)
+                            .setInterpolator(BentoMotion.emphasizedDecel)
                             .start()
                         return true
                     }
@@ -267,10 +302,10 @@ object OneUiExpandedOverlay {
         }
         val innerW = cardW - dp(36f)
 
-        showCardDialog(context, anchorRect) { dismissWithAnim ->
+        showCardDialog(context, anchorRect, isDark = isDark, tag = "OneUiBrightness") { dismissWithAnim ->
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = IosGlassDrawable(cardFill, dpF(32f), 0.6f, tokens, d)
+                background = makeCardSurface(cardFill, dpF(30f), isDark, d)
                 setPadding(dp(18f), dp(18f), dp(18f), dp(16f))
                 isClickable = true
                 applyIosShadow(this, 20f, 96)
@@ -448,10 +483,10 @@ object OneUiExpandedOverlay {
             StreamDef(AudioManager.STREAM_SYSTEM, "System", BentoIcon.SETTINGS)
         )
 
-        showCardDialog(context, anchorRect) { dismissWithAnim ->
+        showCardDialog(context, anchorRect, isDark = isDark, tag = "OneUiVolume") { dismissWithAnim ->
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = IosGlassDrawable(cardFill, dpF(32f), 0.6f, tokens, d)
+                background = makeCardSurface(cardFill, dpF(30f), isDark, d)
                 setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
                 isClickable = true
                 applyIosShadow(this, 20f, 96)
@@ -574,6 +609,289 @@ object OneUiExpandedOverlay {
     }
 
     /**
+     * Samsung One UI 7 / 8.5 Native Expanded Media Player Overlay:
+     * - Clean frosted 30dp card with rounded album artwork, marquee title/artist & Media Output pill
+     * - Live draggable scrubber + timestamps, transport buttons, and inline One UI volume slider
+     */
+    fun showMedia(
+        context: Context,
+        bridge: SystemUiBridge,
+        anchorView: View?,
+        isDark: Boolean,
+        accentColor: Int,
+        useAccentSliders: Boolean = false,
+        trimLetterbox: Boolean = true,
+        hapticsEnabled: Boolean = true,
+        onChanged: () -> Unit = {}
+    ) {
+        val dm = context.resources.displayMetrics
+        val d = dm.density
+        val isLand = dm.widthPixels > dm.heightPixels
+        fun dp(v: Float): Int = (v * d).roundToInt()
+        fun dpF(v: Float): Float = v * d
+
+        val anchorRect = captureScreenRect(anchorView)
+        val primaryTxt = OneUiSemanticColors.primaryText(isDark)
+        val secondaryTxt = OneUiSemanticColors.secondaryText(isDark)
+        val cardFill = if (isDark) Color.argb(236, 26, 30, 38) else Color.argb(246, 248, 250, 253)
+        val cardW = if (isLand) {
+            (dm.widthPixels * 0.66f).roundToInt().coerceAtMost(dp(460f))
+        } else {
+            (dm.widthPixels * 0.90f).roundToInt().coerceAtMost(dp(380f))
+        }
+        val innerW = cardW - dp(36f)
+
+        var alive = true
+        var lastArtGen = -1
+        var curDurationMs = 0L
+        var syncNow: (() -> Unit)? = null
+        val ticker = object : Runnable {
+            override fun run() {
+                if (!alive) return
+                runCatching { syncNow?.invoke() }
+                mainHandler.postDelayed(this, 800L)
+            }
+        }
+
+        fun fmtMs(ms: Long): String {
+            val sec = (ms.coerceAtLeast(0L) / 1000L)
+            return String.format(java.util.Locale.US, "%d:%02d", sec / 60L, sec % 60L)
+        }
+
+        showCardDialog(
+            context = context,
+            anchorRect = anchorRect,
+            isDark = isDark,
+            tag = "OneUiMedia",
+            onDismiss = {
+                alive = false
+                mainHandler.removeCallbacks(ticker)
+            }
+        ) { dismissWithAnim ->
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeCardSurface(cardFill, dpF(30f), isDark, d)
+                setPadding(dp(18f), dp(18f), dp(18f), dp(16f))
+                isClickable = true
+                applyIosShadow(this, 20f, if (isDark) 92 else 44)
+            }
+
+            val topRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val artSz = dp(if (isLand) 54f else 66f)
+            val artView = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = GradientDrawable().apply {
+                    setColor(OneUiSemanticColors.inactiveTileFill(isDark))
+                    cornerRadius = dpF(16f)
+                }
+                clipToOutline = true
+                outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+                setOnClickListener {
+                    if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+                    dismissWithAnim()
+                    mainHandler.postDelayed({ bridge.openMediaApp() }, 120L)
+                }
+            }
+            val titleTv = TextView(context).apply {
+                text = "No media playing"
+                setTextColor(primaryTxt)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.MARQUEE
+                marqueeRepeatLimit = -1
+                isSelected = true
+            }
+            val artistTv = TextView(context).apply {
+                text = "Tap to open player"
+                setTextColor(secondaryTxt)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(2f), 0, 0)
+            }
+            val metaCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12f), 0, dp(8f), 0)
+                addView(titleTv)
+                addView(artistTv)
+                setOnClickListener {
+                    if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+                    dismissWithAnim()
+                    mainHandler.postDelayed({ bridge.openMediaApp() }, 120L)
+                }
+            }
+            val outBtn = TextView(context).apply {
+                text = "Media output"
+                setTextColor(primaryTxt)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                setPadding(dp(11f), dp(6f), dp(11f), dp(6f))
+                background = GradientDrawable().apply {
+                    setColor(OneUiSemanticColors.inactiveTileFill(isDark))
+                    cornerRadius = 999f
+                }
+                setOnClickListener {
+                    if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TAP)
+                    dismissWithAnim()
+                    mainHandler.postDelayed({ bridge.openMediaOutput() }, 120L)
+                }
+            }
+            topRow.addView(artView, LinearLayout.LayoutParams(artSz, artSz))
+            topRow.addView(metaCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            topRow.addView(outBtn)
+            card.addView(topRow, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+            val elapsedTv = TextView(context).apply {
+                text = "0:00"
+                setTextColor(secondaryTxt)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                fontFeatureSettings = "tnum"
+            }
+            val totalTv = TextView(context).apply {
+                text = "0:00"
+                setTextColor(secondaryTxt)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                fontFeatureSettings = "tnum"
+                gravity = Gravity.END
+            }
+            val scrubBar = VerticalSliderView(context, BentoIcon.MUSIC).apply {
+                oneUiStyle = true
+                oneUiDark = isDark
+                oneUiAccentColor = accentColor
+                oneUiUseAccentFill = true
+                showOneUiPercent = false
+                cornerRadiusPx = dpF(8f)
+                iconSizePx = 0f
+                this.hapticsEnabled = hapticsEnabled
+                accidentalTouchGuard = false
+                onProgressChange = { frac, fromUser ->
+                    if (fromUser && curDurationMs > 0L) {
+                        elapsedTv.text = fmtMs((curDurationMs * frac).toLong())
+                    }
+                }
+                onProgressCommit = { frac ->
+                    if (curDurationMs > 0L) {
+                        bridge.seekMedia((curDurationMs * frac).toLong())
+                        mainHandler.postDelayed({ syncNow?.invoke(); onChanged() }, 160L)
+                    }
+                }
+            }
+            card.addView(scrubBar, LinearLayout.LayoutParams(innerW, dp(10f)).apply { topMargin = dp(16f) })
+            val timeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            timeRow.addView(elapsedTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            timeRow.addView(totalTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(timeRow, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4f) })
+
+            val transport = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            fun makeBtn(icon: BentoIcon, onClick: () -> Unit): ImageView =
+                ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    setImageDrawable(BentoIconDrawable.forContext(context, icon, primaryTxt))
+                    val p = dp(10f)
+                    setPadding(p, p, p, p)
+                    setOnClickListener {
+                        if (hapticsEnabled) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
+                        onClick()
+                    }
+                }
+            val prevBtn = makeBtn(BentoIcon.PREV) {
+                bridge.mediaPrev()
+                mainHandler.postDelayed({ syncNow?.invoke(); onChanged() }, 180L)
+            }
+            val playBtn = makeBtn(BentoIcon.PLAY) {
+                bridge.mediaPlayPause()
+                mainHandler.postDelayed({ syncNow?.invoke(); onChanged() }, 160L)
+            }
+            val nextBtn = makeBtn(BentoIcon.NEXT) {
+                bridge.mediaNext()
+                mainHandler.postDelayed({ syncNow?.invoke(); onChanged() }, 180L)
+            }
+            transport.addView(prevBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
+            transport.addView(playBtn, LinearLayout.LayoutParams(dp(58f), dp(52f)).apply { marginStart = dp(18f); marginEnd = dp(18f) })
+            transport.addView(nextBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
+            card.addView(transport, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(if (isLand) 6f else 12f) })
+
+            val volSlider = VerticalSliderView(context, BentoIcon.VOLUME).apply {
+                oneUiStyle = true
+                oneUiDark = isDark
+                oneUiAccentColor = accentColor
+                oneUiUseAccentFill = useAccentSliders
+                showOneUiPercent = false
+                cornerRadiusPx = dpF(21f)
+                iconSizePx = dpF(19f)
+                this.hapticsEnabled = hapticsEnabled
+                accidentalTouchGuard = false
+                progress = bridge.getVolumeProgress()
+                onProgressChange = { p, fromUser ->
+                    if (fromUser) {
+                        bridge.setVolumeProgress(p)
+                        onChanged()
+                    }
+                }
+                onProgressCommit = { p ->
+                    bridge.setVolumeProgress(p)
+                    onChanged()
+                }
+            }
+            card.addView(volSlider, LinearLayout.LayoutParams(innerW, dp(42f)).apply { topMargin = dp(if (isLand) 8f else 14f) })
+
+            var lastPlay: Boolean? = null
+            syncNow = {
+                val m = bridge.readMediaState()
+                val hasTrack = !m.title.isNullOrBlank()
+                titleTv.text = if (hasTrack) m.title else "No media playing"
+                artistTv.text = m.artist?.takeIf { it.isNotBlank() } ?: if (hasTrack) "" else "Tap to open player"
+                curDurationMs = m.durationMs
+                if (m.playing != lastPlay) {
+                    lastPlay = m.playing
+                    playBtn.setImageDrawable(BentoIconDrawable.forContext(context, if (m.playing) BentoIcon.PAUSE else BentoIcon.PLAY, primaryTxt))
+                }
+                val art = m.art
+                val gen = if (art != null && !art.isRecycled) runCatching { art.generationId }.getOrDefault(System.identityHashCode(art)) else 0
+                if (gen != lastArtGen) {
+                    lastArtGen = gen
+                    val bmp = art?.takeIf { !it.isRecycled }?.let { MediaArtUtils.process(it, trimLetterbox, cardFill).croppedThumb }
+                    if (bmp != null && !bmp.isRecycled) {
+                        artView.setPadding(0, 0, 0, 0)
+                        artView.setImageBitmap(bmp)
+                    } else {
+                        val p = dp(15f)
+                        artView.setPadding(p, p, p, p)
+                        artView.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, primaryTxt))
+                    }
+                }
+                if (!scrubBar.isUserDragging) {
+                    if (hasTrack && m.durationMs > 0L) {
+                        scrubBar.progress = (m.positionMs.toFloat() / m.durationMs.toFloat()).coerceIn(0f, 1f)
+                        elapsedTv.text = fmtMs(m.positionMs)
+                        totalTv.text = fmtMs(m.durationMs)
+                    } else {
+                        scrubBar.progress = 0f
+                        elapsedTv.text = "0:00"
+                        totalTv.text = "0:00"
+                    }
+                }
+                if (!volSlider.isUserDragging) {
+                    volSlider.progress = bridge.getVolumeProgress()
+                }
+            }
+
+            syncNow?.invoke()
+            mainHandler.postDelayed(ticker, 800L)
+            card
+        }
+    }
+
+    /**
      * Samsung One UI 7 / 8.5 Dedicated Flashlight Intensity Dialog:
      * - Borderless frosted 32dp focus card expanding from the long-pressed Torch circle
      * - Header with animated Torch badge, live "Level X of Y" status, and One UI ON/OFF switch
@@ -626,10 +944,10 @@ object OneUiExpandedOverlay {
             }
         } else emptyList()
 
-        showCardDialog(context, anchorRect, useActivityWindow = useActivityWindow, onDismiss = onDismiss) { dismissWithAnim ->
+        showCardDialog(context, anchorRect, isDark = isDark, tag = "OneUiTorch", useActivityWindow = useActivityWindow, onDismiss = onDismiss) { dismissWithAnim ->
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = IosGlassDrawable(cardFill, dpF(32f), 0.6f, tokens, d)
+                background = makeCardSurface(cardFill, dpF(30f), isDark, d)
                 setPadding(dp(18f), dp(18f), dp(18f), dp(16f))
                 isClickable = true
                 applyIosShadow(this, 20f, 96)

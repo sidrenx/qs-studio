@@ -38,6 +38,18 @@ data class QsConfig(
     val themeStyle: Int = 0,          // 0 = Classic / Material, 1 = iOS 18–26 Liquid Glass, 2 = Realme UI 7.0 Misty Glass
     val glassTintMode: Int = 0,       // 0 = Clear glass, 1 = Tinted glass
     val iosFollowSystemLight: Boolean = true, // true = luminous frosted Light glass in system Light mode
+
+    // One UI 8.5 / QuickStar customization
+    val oneUiSurfaceMode: Int = 0, // 0 = Frosted Glass, 1 = Clear Glass, 2 = Solid Matte
+    val oneUiCardRadius: Int = 28, // 18..36 dp
+    val oneUiVerticalSliders: Boolean = false, // true = One UI 8.5 side-by-side vertical capsule sliders
+    val oneUiAccentSliders: Boolean = false, // false = authentic white bar fill, true = accent color fill
+    val oneUiShowSliderPercent: Boolean = false, // QuickStar numeric % readout
+    val oneUiCompactShowConn: Boolean = true, // Show Wi-Fi & Bluetooth pills in 1-Swipe
+    val oneUiCompactShowBrightness: Boolean = true, // Show Brightness bar in 1-Swipe
+    val oneUiCompactToggleCount: Int = 4, // 4 or 6 circular quick toggles in 1-Swipe
+    val oneUiUtilLeftSpec: String = "controls",
+    val oneUiUtilRightSpec: String = "cast",
     val panelTranslucentMode: Boolean = false, // off by default (Axion OS solid); user can toggle blur on in Customize
     val transparencyIntensity: Int = 0, // 0..100% (used when panelTranslucentMode is on)
     val panelTintAlpha: Int = 225,     // 0..255 base scrim tint ceiling
@@ -157,6 +169,16 @@ data class QsConfig(
         put("themeStyle", themeStyle)
         put("glassTintMode", glassTintMode)
         put("iosFollowSystemLight", iosFollowSystemLight)
+        put("oneUiSurfaceMode", oneUiSurfaceMode)
+        put("oneUiCardRadius", oneUiCardRadius)
+        put("oneUiVerticalSliders", oneUiVerticalSliders)
+        put("oneUiAccentSliders", oneUiAccentSliders)
+        put("oneUiShowSliderPercent", oneUiShowSliderPercent)
+        put("oneUiCompactShowConn", oneUiCompactShowConn)
+        put("oneUiCompactShowBrightness", oneUiCompactShowBrightness)
+        put("oneUiCompactToggleCount", oneUiCompactToggleCount)
+        put("oneUiUtilLeftSpec", oneUiUtilLeftSpec)
+        put("oneUiUtilRightSpec", oneUiUtilRightSpec)
         put("panelTranslucentMode", panelTranslucentMode)
         put("transparencyIntensity", transparencyIntensity)
         put("panelTintAlpha", panelTintAlpha)
@@ -330,6 +352,16 @@ data class QsConfig(
                     themeStyle = j.optInt("themeStyle", d.themeStyle).coerceIn(0, 3),
                     glassTintMode = j.optInt("glassTintMode", d.glassTintMode).coerceIn(0, 1),
                     iosFollowSystemLight = j.optBoolean("iosFollowSystemLight", d.iosFollowSystemLight),
+                    oneUiSurfaceMode = j.optInt("oneUiSurfaceMode", d.oneUiSurfaceMode).coerceIn(0, 2),
+                    oneUiCardRadius = j.optInt("oneUiCardRadius", d.oneUiCardRadius).coerceIn(18, 36),
+                    oneUiVerticalSliders = j.optBoolean("oneUiVerticalSliders", d.oneUiVerticalSliders),
+                    oneUiAccentSliders = j.optBoolean("oneUiAccentSliders", d.oneUiAccentSliders),
+                    oneUiShowSliderPercent = j.optBoolean("oneUiShowSliderPercent", d.oneUiShowSliderPercent),
+                    oneUiCompactShowConn = j.optBoolean("oneUiCompactShowConn", d.oneUiCompactShowConn),
+                    oneUiCompactShowBrightness = j.optBoolean("oneUiCompactShowBrightness", d.oneUiCompactShowBrightness),
+                    oneUiCompactToggleCount = if (j.optInt("oneUiCompactToggleCount", d.oneUiCompactToggleCount) >= 6) 6 else 4,
+                    oneUiUtilLeftSpec = j.optString("oneUiUtilLeftSpec", d.oneUiUtilLeftSpec).ifBlank { d.oneUiUtilLeftSpec },
+                    oneUiUtilRightSpec = j.optString("oneUiUtilRightSpec", d.oneUiUtilRightSpec).ifBlank { d.oneUiUtilRightSpec },
                     panelTranslucentMode = j.optBoolean("panelTranslucentMode", d.panelTranslucentMode),
                     transparencyIntensity = j.optInt("transparencyIntensity", d.transparencyIntensity).coerceIn(0, 100),
                     panelTintAlpha = j.optInt("panelTintAlpha", d.panelTintAlpha).coerceIn(0, 255),
@@ -518,7 +550,7 @@ data class QsConfig(
                 pillHeight = 68, pillRadius = 999, pillBadgeSize = 46, pillIconSize = 22, pillTitleSize = 13, pillSubtitleSize = 11, pillShowSubtitle = true,
                 sliderStyle = 0, sliderWidthPercent = 100, sliderHeight = 46, sliderRadius = 999, sliderIconSize = 21, sliderTrackAlpha = 42, sliderHaptics = true,
                 tileSquareLock = true, tileHeight = 68, tileWidthPercent = 100, tileRadius = 999, tileIconSize = 23, tileBgAlpha = 38, tileShowLabel = true,
-                accentColor = "#1B76FF",
+                accentColor = "#2B7FFF",
                 useMonetAccent = false, useAxionGlassTint = false, areaPressScale = false,
                 qqsTileHeight = 52,
                 qsLayoutJson = layoutJson(
@@ -678,30 +710,32 @@ data class QsPalette(
             }
 
             if (config.isOneUiStyle) {
-                val monetAccent = if (config.useMonetAccent && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                val resolvedAccent = if (config.useMonetAccent && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                     runCatching {
                         context.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
                     }.getOrDefault(OneUiSemanticColors.ONE_UI_BLUE)
-                } else {
+                } else if (config.accentColor.equals("#B7DEFA", ignoreCase = true) || config.accentColor.equals("#1B76FF", ignoreCase = true)) {
                     OneUiSemanticColors.ONE_UI_BLUE
+                } else {
+                    QsConfig.parseColorSafe(config.accentColor, OneUiSemanticColors.ONE_UI_BLUE)
                 }
-                val activeInk = if (QsConfig.isLightColor(monetAccent)) Color.parseColor("#11161C") else Color.WHITE
-                val stroke = OneUiSemanticColors.antiBleedStroke(dark)
-                val dialogBg = if (dark) Color.argb(232, 24, 27, 32) else Color.argb(242, 246, 248, 251)
+                val activeInk = if (QsConfig.isLightColor(resolvedAccent)) Color.parseColor("#11161C") else Color.WHITE
+                val stroke = OneUiSemanticColors.cardStroke(dark, config.oneUiSurfaceMode)
+                val dialogBg = if (dark) Color.argb(236, 26, 30, 38) else Color.argb(246, 248, 250, 253)
                 return QsPalette(
                     isDark = dark,
                     panelBase = OneUiSemanticColors.panelScrimColor(dark),
-                    panelAlpha = OneUiSemanticColors.panelScrimAlpha(dark),
-                    accent = monetAccent,
+                    panelAlpha = OneUiSemanticColors.panelScrimAlpha(dark, config.oneUiSurfaceMode),
+                    accent = resolvedAccent,
                     activeIcon = activeInk,
                     inactiveSurface = OneUiSemanticColors.inactiveTileFill(dark),
-                    mediaSurface = OneUiSemanticColors.mediaSurface(dark),
+                    mediaSurface = OneUiSemanticColors.mediaSurface(dark, config.oneUiSurfaceMode),
                     sliderTrack = OneUiSemanticColors.sliderTrack(dark),
                     primaryText = OneUiSemanticColors.primaryText(dark),
                     secondaryText = OneUiSemanticColors.secondaryText(dark),
                     inactiveBadge = OneUiSemanticColors.inactiveBadge(dark),
-                    ripple = if (dark) Color.argb(56, 255, 255, 255) else Color.argb(36, 3, 129, 254),
-                    cutoutInactive = if (dark) Color.argb(60, 42, 42, 42) else Color.argb(40, 200, 208, 218),
+                    ripple = if (dark) Color.argb(56, 255, 255, 255) else Color.argb(36, 43, 127, 255),
+                    cutoutInactive = if (dark) Color.argb(60, 42, 46, 54) else Color.argb(40, 200, 208, 218),
                     glassStroke = stroke,
                     dialogBg = dialogBg,
                     dialogStroke = stroke,

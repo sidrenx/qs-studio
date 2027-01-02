@@ -706,9 +706,10 @@ class MainActivity : Activity() {
                 !item.isWidget && k != "wifi" && k != "bt"
             }
             .map { it.id }
-        val editCompactToggles = (qqsCustom + OneUiPanelView.DEFAULT_COMPACT_TOGGLES)
+        val compactCap = config.oneUiCompactToggleCount.coerceIn(4, 6)
+        val editCompactToggles = (qqsCustom + listOf("sound", "cell", "flashlight", "location", "rotation", "dark"))
             .distinctBy { BentoItem.canonicalKey(it) }
-            .take(4)
+            .take(compactCap)
             .toMutableList()
 
         var editTab = initialTab.coerceIn(0, 2)
@@ -1348,14 +1349,14 @@ class MainActivity : Activity() {
                         setPadding(dp(12), dp(14), dp(12), dp(14))
                     }
                     previewCard.addView(TextView(this).apply {
-                        text = "1-Swipe Quick Strip (${editCompactToggles.size}/4)"
+                        text = "1-Swipe Quick Strip (${editCompactToggles.size}/$compactCap)"
                         setTextColor(t.textPrimary)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         setPadding(dp(4), 0, 0, dp(12))
                     })
                     val slotRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                    for (i in 0 until 4) {
+                    for (i in 0 until compactCap) {
                         val spec = editCompactToggles.getOrNull(i)
                         val sel = i == selectedCompactIdx
                         val cell = LinearLayout(this).apply {
@@ -1411,19 +1412,19 @@ class MainActivity : Activity() {
 
                     val usedKeys = editCompactToggles.map { BentoItem.canonicalKey(it) }.toSet()
                     val poolTitle = when {
-                        editCompactToggles.size < 4 -> "Tap a toggle to add to 1-Swipe"
-                        selectedCompactIdx in editCompactToggles.indices -> "Replace Slot #${selectedCompactIdx + 1} (${friendlyName(editCompactToggles[selectedCompactIdx])})"
-                        else -> "Tap a slot above, or tap below to replace Slot #4"
+                        editCompactToggles.size < compactCap -> "Tap a toggle to add to 1-Swipe"
+                            selectedCompactIdx in editCompactToggles.indices -> "Replace Slot #${selectedCompactIdx + 1} (${friendlyName(editCompactToggles[selectedCompactIdx])})"
+                            else -> "Tap a slot above, or tap below to replace Slot #$compactCap"
                     }
                     bodyCol.addView(
                         buildPoolCard(poolTitle, usedKeys) { spec ->
                             val msg: String
-                            if (editCompactToggles.size < 4) {
+                            if (editCompactToggles.size < compactCap) {
                                 editCompactToggles.add(spec)
                                 selectedCompactIdx = editCompactToggles.lastIndex
                                 msg = "Added ${friendlyName(spec)} to Slot #${editCompactToggles.size}"
                             } else {
-                                val at = if (selectedCompactIdx in editCompactToggles.indices) selectedCompactIdx else 3
+                                val at = if (selectedCompactIdx in editCompactToggles.indices) selectedCompactIdx else (compactCap - 1)
                                 editCompactToggles[at] = spec
                                 selectedCompactIdx = at
                                 msg = "Set Slot #${at + 1} to ${friendlyName(spec)}"
@@ -1479,7 +1480,7 @@ class MainActivity : Activity() {
                 val finalToggles = editToggles.ifEmpty { OneUiPanelView.DEFAULT_TOGGLES }
                 finalToggles.forEach { spec -> fullItems.add(BentoItem(spec, 1, 1)) }
 
-                val finalCompact = editCompactToggles.take(4).ifEmpty { OneUiPanelView.DEFAULT_COMPACT_TOGGLES }
+                val finalCompact = editCompactToggles.take(compactCap).ifEmpty { OneUiPanelView.DEFAULT_COMPACT_TOGGLES }
                 val qqsItems = listOf(BentoItem("wifi", 2, 1), BentoItem("bt", 2, 1)) +
                     finalCompact.map { BentoItem(it, 1, 1) } +
                     listOf(BentoItem(BentoItem.ID_BRIGHTNESS, 4, 1))
@@ -1542,8 +1543,28 @@ class MainActivity : Activity() {
                 applyConfig(config.copy(themeMode = idx), immediateSave = true, rebuildThemeIfChanged = true, rerenderTab = true)
             }
             if (isOneUi) {
+                segmentedItem("Card surface", listOf("Frosted", "Clear", "Solid"), config.oneUiSurfaceMode) { idx ->
+                    applyConfig(config.copy(oneUiSurfaceMode = idx), immediateSave = true)
+                }
+                sliderItem("Card roundness", config.oneUiCardRadius, 18, 36, "dp") { v ->
+                    applyConfig(config.copy(oneUiCardRadius = v))
+                }
                 switchItem("Dynamic wallpaper accent", "Use Monet color instead of Samsung Blue", config.useMonetAccent) {
-                    applyConfig(config.copy(useMonetAccent = it), immediateSave = true)
+                    applyConfig(config.copy(useMonetAccent = it), immediateSave = true, rerenderTab = true)
+                }
+                if (!config.useMonetAccent) {
+                    val accentChoices = listOf(
+                        "Samsung Blue" to "#2B7FFF",
+                        "Galaxy Indigo" to "#5C6CFF",
+                        "Mint" to "#12B886",
+                        "Violet" to "#845EF7",
+                        "Coral" to "#FF5A5F",
+                        "Amber" to "#F59F00"
+                    )
+                    val curAccentIdx = accentChoices.indexOfFirst { it.second.equals(config.accentColor, true) }.let { if (it >= 0) it else 0 }
+                    scrollableChoiceItem("Accent color", accentChoices.map { it.first }, curAccentIdx) { idx ->
+                        applyConfig(config.copy(accentColor = accentChoices[idx].second), immediateSave = true)
+                    }
                 }
                 switchItem("Clock & date in panel", "Show extra clock below the status bar", config.showHeaderDate) {
                     applyConfig(config.copy(showHeaderDate = it), immediateSave = true)
@@ -1625,6 +1646,52 @@ class MainActivity : Activity() {
                     null
                 ) {
                     showCustomColorsDialog()
+                }
+            }
+        }
+
+        // 1b) ONE UI 8.5 QUICKSTAR CONTROLS (ONLY shown for One UI)
+        if (isOneUi) {
+            val utilChoices = listOf(
+                "Device Control" to "controls",
+                "Smart View" to "cast",
+                "Modes" to "dnd",
+                "Quick Share" to "quickshare",
+                "Wallet" to "wallet",
+                "QR Scanner" to "qr_code_scanner",
+                "Screen Record" to "screenrecord",
+                "Settings" to "settings"
+            )
+            val leftIdx = utilChoices.indexOfFirst { it.second.equals(config.oneUiUtilLeftSpec, true) }.let { if (it >= 0) it else 0 }
+            val rightIdx = utilChoices.indexOfFirst { it.second.equals(config.oneUiUtilRightSpec, true) }.let { if (it >= 0) it else 1 }
+
+            addSectionGroup("One UI QuickStar", t) {
+                segmentedItem("Slider layout", listOf("Horizontal", "Vertical"), if (config.oneUiVerticalSliders) 1 else 0) { idx ->
+                    applyConfig(config.copy(oneUiVerticalSliders = idx == 1), immediateSave = true)
+                }
+                segmentedItem("Slider bar style", listOf("White", "Accent"), if (config.oneUiAccentSliders) 1 else 0) { idx ->
+                    applyConfig(config.copy(oneUiAccentSliders = idx == 1), immediateSave = true)
+                }
+                switchItem("Show slider percentage", "Display numeric % level on Brightness & Volume bars", config.oneUiShowSliderPercent) {
+                    applyConfig(config.copy(oneUiShowSliderPercent = it), immediateSave = true)
+                }
+                switchItem("Show toggle labels", "Display tile names beneath the 4×3 quick circles", config.tileShowLabel) {
+                    applyConfig(config.copy(tileShowLabel = it), immediateSave = true)
+                }
+                switchItem("1-Swipe Wi-Fi & BT pills", "Show top Connectivity pills on single swipe", config.oneUiCompactShowConn) {
+                    applyConfig(config.copy(oneUiCompactShowConn = it), immediateSave = true)
+                }
+                switchItem("1-Swipe brightness bar", "Show quick brightness slider on single swipe", config.oneUiCompactShowBrightness) {
+                    applyConfig(config.copy(oneUiCompactShowBrightness = it), immediateSave = true)
+                }
+                segmentedItem("1-Swipe quick toggles", listOf("4 toggles", "6 toggles"), if (config.oneUiCompactToggleCount >= 6) 1 else 0) { idx ->
+                    applyConfig(config.copy(oneUiCompactToggleCount = if (idx == 1) 6 else 4), immediateSave = true)
+                }
+                scrollableChoiceItem("Left bottom shortcut", utilChoices.map { it.first }, leftIdx) { idx ->
+                    applyConfig(config.copy(oneUiUtilLeftSpec = utilChoices[idx].second), immediateSave = true)
+                }
+                scrollableChoiceItem("Right bottom shortcut", utilChoices.map { it.first }, rightIdx) { idx ->
+                    applyConfig(config.copy(oneUiUtilRightSpec = utilChoices[idx].second), immediateSave = true)
                 }
             }
         }

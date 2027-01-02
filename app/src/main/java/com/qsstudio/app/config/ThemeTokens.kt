@@ -278,24 +278,45 @@ object RealmeSemanticColors {
  * - Disabled / Unavailable: 0% transparent fill + 1px semi-transparent outline + low-contrast gray
  */
 object OneUiSemanticColors {
-    val ONE_UI_BLUE = Color.parseColor("#1B76FF")
-    val AMBER_AIRPLANE = Color.parseColor("#FF8C00")
-    val GREEN_POWER = Color.parseColor("#34C759")
+    val ONE_UI_BLUE = Color.parseColor("#2B7FFF")
+    val AMBER_AIRPLANE = Color.parseColor("#FF9500")
+    val GREEN_POWER = Color.parseColor("#2AC769")
     val WARM_EYE_COMFORT = Color.parseColor("#FF9500")
     val REMOVE_RED = Color.parseColor("#FF3B30")
     val ADD_GREEN = Color.parseColor("#34C759")
-    val DISABLED_FG_DARK = Color.parseColor("#8A909A")
-    val DISABLED_FG_LIGHT = Color.parseColor("#757C85")
+    val DISABLED_FG_DARK = Color.parseColor("#8A92A0")
+    val DISABLED_FG_LIGHT = Color.parseColor("#7A828F")
 
-    fun cardFill(isDark: Boolean): Int =
-        if (isDark) Color.argb(148, 34, 38, 46)       // Velvety borderless One UI frosted dark card
-        else Color.argb(214, 245, 247, 251)           // Soft frosted white card in light mode
+    fun cardFill(isDark: Boolean, surfaceMode: Int = 0): Int = when (surfaceMode) {
+        1 -> if (isDark) Color.argb(114, 34, 40, 50) else Color.argb(182, 252, 253, 255)  // Clear Glass
+        2 -> if (isDark) Color.argb(242, 28, 32, 40) else Color.argb(248, 248, 250, 253)  // Solid Matte
+        else -> if (isDark) Color.argb(170, 36, 42, 52) else Color.argb(226, 252, 253, 255) // Frosted Glass (One UI 7/8.5)
+    }
 
-    fun cardGlassTint(isDark: Boolean): Int = cardFill(isDark)
+    fun cardGlassTint(isDark: Boolean, surfaceMode: Int = 0): Int = cardFill(isDark, surfaceMode)
+
+    fun cardStroke(isDark: Boolean, surfaceMode: Int = 0): Int =
+        if (isDark) {
+            when (surfaceMode) {
+                1 -> Color.argb(36, 255, 255, 255)
+                2 -> Color.argb(16, 255, 255, 255)
+                else -> Color.argb(26, 255, 255, 255)
+            }
+        } else {
+            when (surfaceMode) {
+                1 -> Color.argb(42, 20, 28, 40)
+                2 -> Color.argb(24, 20, 28, 40)
+                else -> Color.argb(30, 20, 28, 40)
+            }
+        }
 
     fun inactiveTileFill(isDark: Boolean): Int =
-        if (isDark) Color.argb(38, 255, 255, 255)     // #FFFFFF @ 15% soft circle inside card
-        else Color.argb(28, 24, 28, 36)
+        if (isDark) Color.argb(46, 255, 255, 255)
+        else Color.argb(24, 20, 28, 40)
+
+    fun disabledTileFill(isDark: Boolean): Int =
+        if (isDark) Color.argb(22, 255, 255, 255)
+        else Color.argb(14, 20, 28, 40)
 
     fun activeCircleColor(spec: String, accent: Int): Int {
         val s = spec.lowercase()
@@ -307,35 +328,48 @@ object OneUiSemanticColors {
         }
     }
 
-    fun mediaSurface(isDark: Boolean): Int = cardFill(isDark)
+    fun mediaSurface(isDark: Boolean, surfaceMode: Int = 0): Int = cardFill(isDark, surfaceMode)
 
     fun sliderTrack(isDark: Boolean): Int =
-        if (isDark) Color.argb(42, 255, 255, 255)     // Borderless soft track (#FFFFFF @ 16%)
-        else Color.argb(32, 24, 28, 36)
+        if (isDark) Color.argb(46, 255, 255, 255)
+        else Color.argb(40, 20, 28, 40)
 
-    fun sliderFill(isDark: Boolean, accent: Int): Int =
-        if (isDark) Color.argb(245, 245, 247, 250)    // Crisp One UI frosted white active bar
-        else accent
+    fun sliderFill(isDark: Boolean, accent: Int, useAccent: Boolean = false): Int =
+        if (useAccent) accent
+        else if (isDark) Color.argb(246, 246, 248, 252)
+        else Color.argb(252, 255, 255, 255)
 
     fun inactiveBadge(isDark: Boolean): Int =
-        if (isDark) Color.argb(40, 255, 255, 255)
-        else Color.argb(26, 24, 28, 32)
+        if (isDark) Color.argb(44, 255, 255, 255)
+        else Color.argb(26, 20, 28, 40)
 
     fun antiBleedStroke(isDark: Boolean): Int =
-        if (isDark) Color.argb(24, 255, 255, 255)     // Only used for hairline dividers inside dialogs
-        else Color.argb(24, 18, 24, 32)
+        if (isDark) Color.argb(24, 255, 255, 255)
+        else Color.argb(26, 18, 24, 32)
 
     fun primaryText(isDark: Boolean): Int =
-        if (isDark) Color.WHITE else Color.parseColor("#181C20")
+        if (isDark) Color.WHITE else Color.parseColor("#181C22")
 
     fun secondaryText(isDark: Boolean): Int =
-        if (isDark) Color.argb(176, 235, 240, 246)
-        else Color.argb(166, 24, 28, 32)
+        if (isDark) Color.argb(176, 232, 238, 246)
+        else Color.argb(166, 24, 28, 36)
 
     fun panelScrimColor(isDark: Boolean): Int =
-        if (isDark) Color.parseColor("#0B0E14") else Color.parseColor("#E9EEF4")
+        if (isDark) Color.parseColor("#0B0F17") else Color.parseColor("#DCE4EE")
 
-    fun panelScrimAlpha(isDark: Boolean): Int =
-        if (isDark) 86 else 64
+    fun panelScrimAlpha(isDark: Boolean, surfaceMode: Int = 0): Int =
+        if (isDark) {
+            when (surfaceMode) {
+                1 -> 64
+                2 -> 212
+                else -> 104
+            }
+        } else {
+            when (surfaceMode) {
+                1 -> 52
+                2 -> 218
+                else -> 92
+            }
+        }
 }
 
