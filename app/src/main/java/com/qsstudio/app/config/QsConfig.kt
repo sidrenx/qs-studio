@@ -50,6 +50,10 @@ data class QsConfig(
     val oneUiCompactToggleCount: Int = 4, // 4 or 6 circular quick toggles in 1-Swipe
     val oneUiUtilLeftSpec: String = "controls",
     val oneUiUtilRightSpec: String = "cast",
+    val oneUiLayoutStyle: Int = 1, // 0 = One UI 7/8.5 Classic, 1 = One UI 9.0 Modular, 2 = One UI 9.5 Bento Hybrid
+    val oneUiActiveStyle: Int = 0, // 0 = White Glass (One UI 9), 1 = Color Fill (One UI 7/8.5), 2 = Glowing Border (QuickStar)
+    val oneUiSliderDockToggles: Boolean = true, // Dock Eye comfort shield & Dark mode inside Classic slider card
+    val oneUiCompactStyle: Int = 1, // 0 = Classic Cards (7/8.5), 1 = One UI 9 (6 toggles + brightness + Device/Output pills)
     val panelTranslucentMode: Boolean = false, // off by default (Axion OS solid); user can toggle blur on in Customize
     val transparencyIntensity: Int = 0, // 0..100% (used when panelTranslucentMode is on)
     val panelTintAlpha: Int = 225,     // 0..255 base scrim tint ceiling
@@ -179,6 +183,10 @@ data class QsConfig(
         put("oneUiCompactToggleCount", oneUiCompactToggleCount)
         put("oneUiUtilLeftSpec", oneUiUtilLeftSpec)
         put("oneUiUtilRightSpec", oneUiUtilRightSpec)
+        put("oneUiLayoutStyle", oneUiLayoutStyle)
+        put("oneUiActiveStyle", oneUiActiveStyle)
+        put("oneUiSliderDockToggles", oneUiSliderDockToggles)
+        put("oneUiCompactStyle", oneUiCompactStyle)
         put("panelTranslucentMode", panelTranslucentMode)
         put("transparencyIntensity", transparencyIntensity)
         put("panelTintAlpha", panelTintAlpha)
@@ -362,6 +370,10 @@ data class QsConfig(
                     oneUiCompactToggleCount = if (j.optInt("oneUiCompactToggleCount", d.oneUiCompactToggleCount) >= 6) 6 else 4,
                     oneUiUtilLeftSpec = j.optString("oneUiUtilLeftSpec", d.oneUiUtilLeftSpec).ifBlank { d.oneUiUtilLeftSpec },
                     oneUiUtilRightSpec = j.optString("oneUiUtilRightSpec", d.oneUiUtilRightSpec).ifBlank { d.oneUiUtilRightSpec },
+                    oneUiLayoutStyle = j.optInt("oneUiLayoutStyle", d.oneUiLayoutStyle).coerceIn(0, 2),
+                    oneUiActiveStyle = j.optInt("oneUiActiveStyle", d.oneUiActiveStyle).coerceIn(0, 2),
+                    oneUiSliderDockToggles = j.optBoolean("oneUiSliderDockToggles", d.oneUiSliderDockToggles),
+                    oneUiCompactStyle = j.optInt("oneUiCompactStyle", d.oneUiCompactStyle).coerceIn(0, 1),
                     panelTranslucentMode = j.optBoolean("panelTranslucentMode", d.panelTranslucentMode),
                     transparencyIntensity = j.optInt("transparencyIntensity", d.transparencyIntensity).coerceIn(0, 100),
                     panelTintAlpha = j.optInt("panelTintAlpha", d.panelTintAlpha).coerceIn(0, 255),
@@ -538,7 +550,8 @@ data class QsConfig(
 
         val presets: List<Pair<String, QsConfig>> = listOf(
             "One UI" to QsConfig(
-                themeStyle = 3, glassTintMode = 0,
+            themeStyle = 3, glassTintMode = 0,
+            oneUiLayoutStyle = 1, oneUiActiveStyle = 0, oneUiSurfaceMode = 0, oneUiCompactStyle = 1,
                 columns = 4, qsRowsPerPage = 8,
                 panelTranslucentMode = true, transparencyIntensity = 72, panelTintAlpha = 86,
                 panelTintColor = "#0B0E14",

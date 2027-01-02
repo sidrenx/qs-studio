@@ -589,7 +589,7 @@ class MainActivity : Activity() {
     private fun buildStyleGrid(t: M3Tokens) {
         data class StyleMeta(val desc: String, val dotColor: Int)
         fun metaFor(name: String): StyleMeta = when (name) {
-            "One UI" -> StyleMeta("5 frosted cards · In-shade editor", Color.parseColor("#1B76FF"))
+            "One UI" -> StyleMeta("One UI 7/8.5, 9.0 & 9.5 Glass · QuickStar", Color.parseColor("#2B7FFF"))
             "iOS Control" -> StyleMeta("Liquid Glass · Semantic controls", Color.parseColor("#0A84FF"))
             else -> StyleMeta("Inspired by Axion OS · Solid by default, blur optional", Color.parseColor("#67B7F7"))
         }
@@ -1543,7 +1543,13 @@ class MainActivity : Activity() {
                 applyConfig(config.copy(themeMode = idx), immediateSave = true, rebuildThemeIfChanged = true, rerenderTab = true)
             }
             if (isOneUi) {
-                segmentedItem("Card surface", listOf("Frosted", "Clear", "Solid"), config.oneUiSurfaceMode) { idx ->
+                segmentedItem("One UI layout", listOf("7 / 8.5", "One UI 9.0", "One UI 9.5"), config.oneUiLayoutStyle) { idx ->
+                    applyConfig(config.copy(oneUiLayoutStyle = idx), immediateSave = true, rerenderTab = true)
+                }
+                segmentedItem("Active tile style", listOf("White Glass", "Color Fill", "Glow Ring"), config.oneUiActiveStyle) { idx ->
+                    applyConfig(config.copy(oneUiActiveStyle = idx), immediateSave = true)
+                }
+                segmentedItem("Card surface", listOf("Airy Glass", "Frosted", "Solid"), config.oneUiSurfaceMode) { idx ->
                     applyConfig(config.copy(oneUiSurfaceMode = idx), immediateSave = true)
                 }
                 sliderItem("Card roundness", config.oneUiCardRadius, 18, 36, "dp") { v ->
@@ -1666,8 +1672,18 @@ class MainActivity : Activity() {
             val rightIdx = utilChoices.indexOfFirst { it.second.equals(config.oneUiUtilRightSpec, true) }.let { if (it >= 0) it else 1 }
 
             addSectionGroup("One UI QuickStar", t) {
-                segmentedItem("Slider layout", listOf("Horizontal", "Vertical"), if (config.oneUiVerticalSliders) 1 else 0) { idx ->
-                    applyConfig(config.copy(oneUiVerticalSliders = idx == 1), immediateSave = true)
+                if (config.oneUiLayoutStyle == 0) {
+                    segmentedItem("Slider layout", listOf("Horizontal", "Vertical"), if (config.oneUiVerticalSliders) 1 else 0) { idx ->
+                        applyConfig(config.copy(oneUiVerticalSliders = idx == 1), immediateSave = true, rerenderTab = true)
+                    }
+                    if (!config.oneUiVerticalSliders) {
+                        switchItem("Dock Eye comfort & Dark mode", "Show quick toggles inside the slider card", config.oneUiSliderDockToggles) {
+                            applyConfig(config.copy(oneUiSliderDockToggles = it), immediateSave = true)
+                        }
+                    }
+                }
+                segmentedItem("1-Swipe style", listOf("Classic Cards", "One UI 9"), config.oneUiCompactStyle) { idx ->
+                    applyConfig(config.copy(oneUiCompactStyle = idx), immediateSave = true, rerenderTab = true)
                 }
                 segmentedItem("Slider bar style", listOf("White", "Accent"), if (config.oneUiAccentSliders) 1 else 0) { idx ->
                     applyConfig(config.copy(oneUiAccentSliders = idx == 1), immediateSave = true)

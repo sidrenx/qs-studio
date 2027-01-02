@@ -287,35 +287,43 @@ object OneUiSemanticColors {
     val DISABLED_FG_DARK = Color.parseColor("#8A92A0")
     val DISABLED_FG_LIGHT = Color.parseColor("#7A828F")
 
+    data class ActiveVisual(val fill: Int, val icon: Int, val stroke: Int)
+
     fun cardFill(isDark: Boolean, surfaceMode: Int = 0): Int = when (surfaceMode) {
-        1 -> if (isDark) Color.argb(114, 34, 40, 50) else Color.argb(182, 252, 253, 255)  // Clear Glass
-        2 -> if (isDark) Color.argb(242, 28, 32, 40) else Color.argb(248, 248, 250, 253)  // Solid Matte
-        else -> if (isDark) Color.argb(170, 36, 42, 52) else Color.argb(226, 252, 253, 255) // Frosted Glass (One UI 7/8.5)
+        1 -> if (isDark) Color.argb(176, 34, 40, 50) else Color.argb(230, 252, 253, 255)  // Frosted (One UI 8.5)
+        2 -> if (isDark) Color.argb(244, 26, 30, 38) else Color.argb(250, 248, 250, 253)   // Solid Matte
+        else -> if (isDark) Color.argb(114, 24, 30, 42) else Color.argb(192, 250, 252, 255) // Airy Glass (One UI 9)
     }
 
     fun cardGlassTint(isDark: Boolean, surfaceMode: Int = 0): Int = cardFill(isDark, surfaceMode)
 
+    fun standaloneCircleFill(isDark: Boolean, surfaceMode: Int = 0): Int = when (surfaceMode) {
+        1 -> if (isDark) Color.argb(166, 34, 40, 50) else Color.argb(222, 252, 253, 255)
+        2 -> if (isDark) Color.argb(236, 28, 32, 40) else Color.argb(246, 248, 250, 253)
+        else -> if (isDark) Color.argb(108, 26, 32, 44) else Color.argb(188, 250, 252, 255)
+    }
+
     fun cardStroke(isDark: Boolean, surfaceMode: Int = 0): Int =
         if (isDark) {
             when (surfaceMode) {
-                1 -> Color.argb(36, 255, 255, 255)
-                2 -> Color.argb(16, 255, 255, 255)
-                else -> Color.argb(26, 255, 255, 255)
+                1 -> Color.argb(30, 255, 255, 255)
+                2 -> Color.argb(18, 255, 255, 255)
+                else -> Color.argb(46, 255, 255, 255)
             }
         } else {
             when (surfaceMode) {
-                1 -> Color.argb(42, 20, 28, 40)
+                1 -> Color.argb(30, 20, 28, 40)
                 2 -> Color.argb(24, 20, 28, 40)
-                else -> Color.argb(30, 20, 28, 40)
+                else -> Color.argb(42, 20, 28, 40)
             }
         }
 
     fun inactiveTileFill(isDark: Boolean): Int =
-        if (isDark) Color.argb(46, 255, 255, 255)
+        if (isDark) Color.argb(44, 255, 255, 255)
         else Color.argb(24, 20, 28, 40)
 
     fun disabledTileFill(isDark: Boolean): Int =
-        if (isDark) Color.argb(22, 255, 255, 255)
+        if (isDark) Color.argb(20, 255, 255, 255)
         else Color.argb(14, 20, 28, 40)
 
     fun activeCircleColor(spec: String, accent: Int): Int {
@@ -328,19 +336,47 @@ object OneUiSemanticColors {
         }
     }
 
+    /**
+     * Resolves One UI 9 / QuickStar active button visual:
+     * 0 = White Glass (crisp pure white fill + dark icon, authentic One UI 9)
+     * 1 = Color Fill (Samsung Blue / Monet / semantic fill, One UI 7/8.5)
+     * 2 = Glowing Border (translucent fill + crisp bright ring, Good Lock QuickStar)
+     */
+    fun resolveActiveVisual(spec: String, accent: Int, activeStyle: Int, isDark: Boolean): ActiveVisual =
+        when (activeStyle) {
+            0 -> ActiveVisual(
+                fill = if (isDark) Color.argb(248, 255, 255, 255) else Color.argb(252, 255, 255, 255),
+                icon = Color.parseColor("#141820"),
+                stroke = if (isDark) Color.TRANSPARENT else Color.argb(38, 20, 28, 40)
+            )
+            2 -> {
+                val col = activeCircleColor(spec, accent)
+                ActiveVisual(
+                    fill = Color.argb(if (isDark) 58 else 36, Color.red(col), Color.green(col), Color.blue(col)),
+                    icon = if (isDark) Color.WHITE else Color.parseColor("#141820"),
+                    stroke = if (isDark) Color.argb(232, 255, 255, 255) else col
+                )
+            }
+            else -> {
+                val col = activeCircleColor(spec, accent)
+                val ink = if (QsConfig.isLightColor(col)) Color.parseColor("#11161C") else Color.WHITE
+                ActiveVisual(fill = col, icon = ink, stroke = Color.TRANSPARENT)
+            }
+        }
+
     fun mediaSurface(isDark: Boolean, surfaceMode: Int = 0): Int = cardFill(isDark, surfaceMode)
 
     fun sliderTrack(isDark: Boolean): Int =
-        if (isDark) Color.argb(46, 255, 255, 255)
-        else Color.argb(40, 20, 28, 40)
+        if (isDark) Color.argb(50, 255, 255, 255)
+        else Color.argb(42, 20, 28, 40)
 
     fun sliderFill(isDark: Boolean, accent: Int, useAccent: Boolean = false): Int =
         if (useAccent) accent
-        else if (isDark) Color.argb(246, 246, 248, 252)
+        else if (isDark) Color.argb(248, 250, 252, 255)
         else Color.argb(252, 255, 255, 255)
 
     fun inactiveBadge(isDark: Boolean): Int =
-        if (isDark) Color.argb(44, 255, 255, 255)
+        if (isDark) Color.argb(42, 255, 255, 255)
         else Color.argb(26, 20, 28, 40)
 
     fun antiBleedStroke(isDark: Boolean): Int =
@@ -351,24 +387,24 @@ object OneUiSemanticColors {
         if (isDark) Color.WHITE else Color.parseColor("#181C22")
 
     fun secondaryText(isDark: Boolean): Int =
-        if (isDark) Color.argb(176, 232, 238, 246)
+        if (isDark) Color.argb(182, 232, 238, 246)
         else Color.argb(166, 24, 28, 36)
 
     fun panelScrimColor(isDark: Boolean): Int =
-        if (isDark) Color.parseColor("#0B0F17") else Color.parseColor("#DCE4EE")
+        if (isDark) Color.parseColor("#0A0E16") else Color.parseColor("#DCE4EE")
 
     fun panelScrimAlpha(isDark: Boolean, surfaceMode: Int = 0): Int =
         if (isDark) {
             when (surfaceMode) {
-                1 -> 64
-                2 -> 212
-                else -> 104
+                1 -> 108
+                2 -> 214
+                else -> 68
             }
         } else {
             when (surfaceMode) {
-                1 -> 52
+                1 -> 92
                 2 -> 218
-                else -> 92
+                else -> 54
             }
         }
 }
