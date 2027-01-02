@@ -1555,8 +1555,8 @@ class MainActivity : Activity() {
                 if (config.themeMode == 0) {
                     switchItem(
                         "Light glass in Light mode",
-                        if (config.iosFollowSystemLight) "Switches to contrast-boosted Light glass in system Light mode"
-                        else "Authentic iPhone look — stays smoked dark glass over white apps",
+                        if (config.iosFollowSystemLight) "Frosted white Light glass with dark icons in system Light mode"
+                        else "Keeps smoked dark glass even in system Light mode",
                         config.iosFollowSystemLight
                     ) {
                         applyConfig(config.copy(iosFollowSystemLight = it), immediateSave = true, rerenderTab = true)

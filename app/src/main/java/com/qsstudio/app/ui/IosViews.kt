@@ -109,10 +109,16 @@ fun drawGlassRim(
     isDark: Boolean = true
 ) {
     if (tokens.rimStrokeDp <= 0f || tokens.rimTopAlpha <= 0) return
-    val topA = if (isDark) tokens.rimTopAlpha else (tokens.rimTopAlpha * 1.75f).toInt().coerceAtMost(195)
-    val midA = if (isDark) tokens.rimMidAlpha else (tokens.rimMidAlpha * 2.8f).toInt().coerceAtMost(64)
-    val botA = if (isDark) tokens.rimBottomAlpha else (tokens.rimBottomAlpha * 1.9f).toInt().coerceAtMost(112)
-    sharedRimPaint.strokeWidth = tokens.rimStrokeDp * density
+    val topA = if (isDark) tokens.rimTopAlpha else 242
+    val midA = if (isDark) tokens.rimMidAlpha else 132
+    val botA = if (isDark) tokens.rimBottomAlpha else 192
+    if (!isDark) {
+        sharedRimPaint.shader = null
+        sharedRimPaint.strokeWidth = 2.0f * density
+        sharedRimPaint.color = Color.argb(24, 20, 26, 36)
+        canvas.drawPath(path, sharedRimPaint)
+    }
+    sharedRimPaint.strokeWidth = (if (isDark) tokens.rimStrokeDp else 1.25f) * density
     sharedRimPaint.shader = LinearGradient(
         left, top, right, bottom,
         intArrayOf(
@@ -307,10 +313,10 @@ class IosGlassDrawable(
                     floatArrayOf(0f, 0.52f, 1f),
                     Shader.TileMode.CLAMP
                 )
-                val rimTop = if (isDark) tokens.rimTopAlpha else (tokens.rimTopAlpha * 1.75f).toInt().coerceAtMost(195)
-                val rimMid = if (isDark) tokens.rimMidAlpha else (tokens.rimMidAlpha * 2.8f).toInt().coerceAtMost(64)
-                val rimBot = if (isDark) tokens.rimBottomAlpha else (tokens.rimBottomAlpha * 1.9f).toInt().coerceAtMost(112)
-                rimPaint.strokeWidth = tokens.rimStrokeDp * density
+                val rimTop = if (isDark) tokens.rimTopAlpha else 242
+                val rimMid = if (isDark) tokens.rimMidAlpha else 132
+                val rimBot = if (isDark) tokens.rimBottomAlpha else 192
+                rimPaint.strokeWidth = (if (isDark) tokens.rimStrokeDp else 1.25f) * density
                 rimPaint.shader = LinearGradient(
                     l, t, r, bot,
                     intArrayOf(
@@ -362,8 +368,8 @@ class IosGlassDrawable(
                 sh.setLocalMatrix(rimMatrix)
             }
             // Subtle inner Fresnel depth edge + tilt-reactive specular highlight rim
-            depthRimPaint.strokeWidth = (tokens.rimStrokeDp * density) * 1.9f
-            depthRimPaint.color = if (isDark) Color.argb(24, 0, 0, 0) else Color.argb(38, 20, 24, 32)
+            depthRimPaint.strokeWidth = (tokens.rimStrokeDp * density) * (if (isDark) 1.9f else 2.2f)
+            depthRimPaint.color = if (isDark) Color.argb(24, 0, 0, 0) else Color.argb(24, 20, 26, 36)
             canvas.drawPath(path, depthRimPaint)
             rimPaint.alpha = (255f.coerceAtMost(215f + pressHighlight * 40f)).toInt()
             canvas.drawPath(path, rimPaint)
@@ -603,10 +609,10 @@ class IosConnectivityView(
                 Shader.TileMode.CLAMP
             )
             if (hasRim) {
-                val topA = if (isDark) tokens.rimTopAlpha else (tokens.rimTopAlpha * 1.75f).toInt().coerceAtMost(195)
-                val midA = if (isDark) tokens.rimMidAlpha else (tokens.rimMidAlpha * 2.8f).toInt().coerceAtMost(64)
-                val botA = if (isDark) tokens.rimBottomAlpha else (tokens.rimBottomAlpha * 1.9f).toInt().coerceAtMost(112)
-                cardRimPaint.strokeWidth = tokens.rimStrokeDp * density
+                val topA = if (isDark) tokens.rimTopAlpha else 242
+                val midA = if (isDark) tokens.rimMidAlpha else 132
+                val botA = if (isDark) tokens.rimBottomAlpha else 192
+                cardRimPaint.strokeWidth = (if (isDark) tokens.rimStrokeDp else 1.25f) * density
                 cardRimPaint.shader = LinearGradient(
                     inset, inset, w - inset, h - inset,
                     intArrayOf(
@@ -636,6 +642,11 @@ class IosConnectivityView(
                 rimMatrix.postTranslate(IosTiltLighting.lightX * w * 0.12f, IosTiltLighting.lightY * h * 0.12f)
                 sh.setLocalMatrix(rimMatrix)
             }
+            if (!isDark) {
+                rimPaint.strokeWidth = 2.0f * density
+                rimPaint.color = Color.argb(24, 20, 26, 36)
+                canvas.drawPath(cardPath, rimPaint)
+            }
             canvas.drawPath(cardPath, cardRimPaint)
         }
         for (i in cells.indices) {
@@ -660,6 +671,8 @@ class IosConnectivityView(
             fillPaint.color = cellFillCol[i]
             canvas.drawPath(path, fillPaint)
             if (!cellActive[i]) {
+                rimPaint.strokeWidth = dpF(0.75f)
+                rimPaint.color = if (isDark) Color.argb(46, 255, 255, 255) else Color.argb(24, 28, 30, 36)
                 canvas.drawPath(path, rimPaint)
             }
             val iconColor = cellIconCol[i]
@@ -914,7 +927,7 @@ class IosCircleGlyphView(
         val inset = (tokens.rimStrokeDp * density) * 0.5f
         circlePath.reset()
         circlePath.addOval(RectF(inset, inset, w - inset, h - inset), Path.Direction.CW)
-        fillPaint.color = if (isDark) Color.argb(44, 255, 255, 255) else Color.argb(156, 255, 255, 255)
+        fillPaint.color = if (isDark) Color.argb(44, 255, 255, 255) else Color.argb(192, 255, 255, 255)
         canvas.drawPath(circlePath, fillPaint)
         sheenPaint.shader = LinearGradient(
             inset, inset, inset, h - inset,

@@ -627,7 +627,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
             6 -> {
                 val fgCol = if (iosDark) Color.WHITE else com.qsstudio.app.config.IosSemanticColors.darkInk()
                 val subCol = if (iosDark) Color.argb(168, 255, 255, 255) else Color.argb(160, 28, 28, 30)
-                val badgeBgCol = if (iosDark) Color.argb(46, 255, 255, 255) else Color.argb(28, 28, 28, 30)
+                val badgeBgCol = if (iosDark) Color.argb(46, 255, 255, 255) else Color.argb(34, 28, 30, 36)
                 applyIosShadow(this, com.qsstudio.app.config.IosControlSpec.SHADOW_IDLE_ELEV_DP)
                 BentoMotion.attachIosPress(this, 1.035f, { hapticsEnabled }, onDownHaptic = null) { pressed ->
                     iosCardPressed = pressed
@@ -689,7 +689,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 }
                 val thumbSz = dpI(48f)
                 thumbView.background = GradientDrawable().apply {
-                    setColor(badgeBgCol)
+                    setColor(if (iosDark) badgeBgCol else Color.argb(232, 255, 255, 255))
+                    if (!iosDark) setStroke(dpI(0.8f).coerceAtLeast(1), Color.argb(18, 28, 30, 36))
                     cornerRadius = dp(15f)
                 }
                 topRow.addView(thumbView, LinearLayout.LayoutParams(thumbSz, thumbSz))
@@ -989,7 +990,7 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         if (currentPackageName.isNullOrBlank()) {
             appIconBadge.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, fg))
         }
-        seekBarView.trackColor = if (isIosGlass) Color.argb(64, 255, 255, 255) else if (useWhite) Color.argb(120, 255, 255, 255) else Color.argb(72, Color.red(primaryTextColor), Color.green(primaryTextColor), Color.blue(primaryTextColor))
+        seekBarView.trackColor = if (isIosGlass) (if (iosDark) Color.argb(64, 255, 255, 255) else Color.argb(46, 28, 28, 30)) else if (useWhite) Color.argb(120, 255, 255, 255) else Color.argb(72, Color.red(primaryTextColor), Color.green(primaryTextColor), Color.blue(primaryTextColor))
     }
 
     private fun updateAppIconBadge(pkg: String?) {
@@ -1029,7 +1030,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         val proc = processedArt
         if (mediaStyle == 6) {
             thumbView.background = GradientDrawable().apply {
-                setColor(if (iosDark) Color.argb(46, 255, 255, 255) else Color.argb(28, 28, 28, 30))
+                setColor(if (iosDark) Color.argb(46, 255, 255, 255) else Color.argb(232, 255, 255, 255))
+                if (!iosDark) setStroke(dpI(0.8f).coerceAtLeast(1), Color.argb(18, 28, 30, 36))
                 cornerRadius = dp(15f)
             }
         }
@@ -1039,7 +1041,12 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         } else {
             val p = dpI(11f)
             thumbView.setPadding(p, p, p, p)
-            thumbView.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, primaryTextColor))
+            val noteTint = when {
+                mediaStyle == 6 && !iosDark -> Color.parseColor("#6E6E73")
+                mediaStyle == 6 -> Color.WHITE
+                else -> primaryTextColor
+            }
+            thumbView.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.MUSIC, noteTint))
         }
         syncStyle0Colors()
     }
@@ -1226,10 +1233,10 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                         floatArrayOf(0f, 0.52f, 1f),
                         Shader.TileMode.CLAMP
                     )
-                    val rimTop = if (iosDark) tokens.rimTopAlpha else (tokens.rimTopAlpha * 1.75f).toInt().coerceAtMost(195)
-                    val rimMid = if (iosDark) tokens.rimMidAlpha else (tokens.rimMidAlpha * 2.8f).toInt().coerceAtMost(64)
-                    val rimBot = if (iosDark) tokens.rimBottomAlpha else (tokens.rimBottomAlpha * 1.9f).toInt().coerceAtMost(112)
-                    iosRimPaint.strokeWidth = tokens.rimStrokeDp * density
+                    val rimTop = if (iosDark) tokens.rimTopAlpha else 242
+                    val rimMid = if (iosDark) tokens.rimMidAlpha else 132
+                    val rimBot = if (iosDark) tokens.rimBottomAlpha else 192
+                    iosRimPaint.strokeWidth = (if (iosDark) tokens.rimStrokeDp else 1.25f) * density
                     iosRimPaint.shader = LinearGradient(
                         inset, inset, w - inset, h - inset,
                         intArrayOf(
@@ -1276,6 +1283,16 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 iosRimMatrix.setRotate(IosTiltLighting.lightX * 28f + IosTiltLighting.lightY * 12f, w * 0.5f, h * 0.5f)
                 iosRimMatrix.postTranslate(IosTiltLighting.lightX * w * 0.12f, IosTiltLighting.lightY * h * 0.12f)
                 sh.setLocalMatrix(iosRimMatrix)
+            }
+            if (!iosDark) {
+                val prevShader = iosRimPaint.shader
+                val prevW = iosRimPaint.strokeWidth
+                iosRimPaint.shader = null
+                iosRimPaint.strokeWidth = 2.0f * density
+                iosRimPaint.color = Color.argb(24, 20, 26, 36)
+                canvas.drawPath(iosRimPath, iosRimPaint)
+                iosRimPaint.shader = prevShader
+                iosRimPaint.strokeWidth = prevW
             }
             canvas.drawPath(iosRimPath, iosRimPaint)
         }

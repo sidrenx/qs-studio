@@ -345,10 +345,10 @@ class VerticalSliderView(
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
             )
-            val rimTop = if (iosDark) 97 else 172
-            val rimMid = if (iosDark) 15 else 44
-            val rimBot = if (iosDark) 46 else 92
-            iosRimPaint.strokeWidth = strokeW
+            val rimTop = if (iosDark) 97 else 244
+            val rimMid = if (iosDark) 15 else 140
+            val rimBot = if (iosDark) 46 else 198
+            iosRimPaint.strokeWidth = if (iosDark) strokeW else 1.25f * density
             iosRimPaint.shader = LinearGradient(
                 inset, inset, w - inset, h - inset,
                 intArrayOf(
@@ -383,6 +383,16 @@ class VerticalSliderView(
             iosRimMatrix.setRotate(IosTiltLighting.lightX * 28f + IosTiltLighting.lightY * 12f, w * 0.5f, h * 0.5f)
             iosRimMatrix.postTranslate(IosTiltLighting.lightX * w * 0.12f, IosTiltLighting.lightY * h * 0.12f)
             sh.setLocalMatrix(iosRimMatrix)
+        }
+        if (!iosDark) {
+            val prevSh = iosRimPaint.shader
+            val prevW = iosRimPaint.strokeWidth
+            iosRimPaint.shader = null
+            iosRimPaint.strokeWidth = 2.0f * density
+            iosRimPaint.color = Color.argb(26, 20, 26, 36)
+            canvas.drawPath(iosPath, iosRimPaint)
+            iosRimPaint.shader = prevSh
+            iosRimPaint.strokeWidth = prevW
         }
         canvas.drawPath(iosPath, iosRimPaint)
 

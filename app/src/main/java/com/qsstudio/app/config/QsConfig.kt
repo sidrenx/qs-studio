@@ -37,7 +37,7 @@ data class QsConfig(
     val themeMode: Int = 0,           // 0 = Auto (Follow System), 1 = Dark, 2 = Light
     val themeStyle: Int = 0,          // 0 = Classic / Material, 1 = iOS 18–26 Liquid Glass, 2 = Realme UI 7.0 Misty Glass
     val glassTintMode: Int = 0,       // 0 = Clear glass, 1 = Tinted glass
-    val iosFollowSystemLight: Boolean = false, // false = authentic iPhone smoked dark glass even in system Light mode
+    val iosFollowSystemLight: Boolean = true, // true = luminous frosted Light glass in system Light mode
     val panelTranslucentMode: Boolean = false, // off by default (Axion OS solid); user can toggle blur on in Customize
     val transparencyIntensity: Int = 0, // 0..100% (used when panelTranslucentMode is on)
     val panelTintAlpha: Int = 225,     // 0..255 base scrim tint ceiling
@@ -620,7 +620,7 @@ data class QsPalette(
                 }
                 val tinted = config.isGlassTinted
                 val primary = if (iosDark) Color.WHITE else Color.parseColor("#1C1C1E")
-                val secondary = if (iosDark) Color.argb(172, 255, 255, 255) else Color.argb(178, 28, 28, 30)
+                val secondary = if (iosDark) Color.argb(172, 255, 255, 255) else Color.argb(168, 44, 44, 48)
                 val tileFill = IosSemanticColors.inactiveTileFill(iosDark, tinted)
                 val panelBase = IosSemanticColors.panelScrimColor(iosDark)
                 val panelAlphaV = IosSemanticColors.panelScrimAlpha(iosDark, tinted)
@@ -639,7 +639,7 @@ data class QsPalette(
                     inactiveBadge = IosSemanticColors.inactiveBadge(iosDark, tinted),
                     ripple = Color.TRANSPARENT,
                     cutoutInactive = if (iosDark) Color.argb(56, 255, 255, 255) else Color.argb(42, 24, 26, 32),
-                    glassStroke = if (iosDark) Color.argb(66, 255, 255, 255) else Color.argb(175, 255, 255, 255),
+                    glassStroke = if (iosDark) Color.argb(66, 255, 255, 255) else Color.argb(232, 255, 255, 255),
                     dialogBg = dialogBg,
                     dialogStroke = if (iosDark) Color.argb(60, 255, 255, 255) else Color.argb(44, 20, 24, 32),
                     dialogChipBg = if (iosDark) Color.argb(46, 255, 255, 255) else Color.argb(34, 24, 26, 32)
