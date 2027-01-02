@@ -1,12 +1,14 @@
-# Axion QS Bento — Project Handoff
+# QS Studio — Project Handoff
 
 Use this file to resume development seamlessly in a new conversation or under another Google Account.
+
+> **Vision:** **QS Studio** is a multi-style, real native Quick Settings (QS) panel LSPosed module — **not** single-theme. It is actively in development with AI assistance, adding and refining multiple QS panel styles one by one (iOS Control, One UI, Classic/Bento, OxygenOS/Realme UI, and more) with full SystemUI functionality.
 
 ## 1. Quick Start Prompt
 Paste this as the first message in the new session after connecting GitHub (`sidrenx`) and attaching `sidrenx/qs-studio`:
 
 ```text
-Continue developing Axion QS Bento from https://github.com/sidrenx/qs-studio (branch: main).
+Continue developing QS Studio from https://github.com/sidrenx/qs-studio (branch: main).
 First read HANDOFF.md in the repo root for device specs, architecture, signing/release rules, and current state.
 
 Next task:
@@ -28,8 +30,8 @@ Next task:
   - `custom(com.google.android.gms/.nearby.sharing.SharingTileService)` (Quick Share)
 
 ## 3. Current Release State
-- **Latest release:** `v0.9.0` (`versionCode = 61`) — single clean APK (beta concepts removed), separate branches per OS UI
-- **Repo:** `https://github.com/sidrenx/qs-studio` (private, branch `main`)
+- **Latest release:** `v0.10.17` (`versionCode = 110`) — multi-style QS Studio (iOS Control, One UI, Classic/Bento presets; OxygenOS spec & Oplus compat layer in progress)
+- **Repo:** `https://github.com/sidrenx/qs-studio` (public, branch `main`)
 - **Public Releases Repo (APK-only, no source code):** `https://github.com/sidrenx/qs-studio-releases`
   - Connected directly to `AppUpdater.kt` for 100% zero-setup in-app updates (no token needed on device).
   - Automatic mirroring from `.github/workflows/build.yml` runs whenever `RELEASES_REPO_TOKEN` (fine-grained PAT with `Contents: Read and write` scoped only to `qs-studio-releases`) is saved in `sidrenx/qs-studio` GitHub Actions Secrets.
@@ -65,25 +67,32 @@ Next task:
 ## 4. Key Files
 | File | Responsibility |
 | --- | --- |
-| `app/src/main/java/com/axionqs/bento/config/QsConfig.kt` | All customization fields, glass tint resolver, JSON serialization, presets |
-| `app/src/main/java/com/axionqs/bento/config/BentoLayout.kt` | `TileStyle`, `BentoItem`, built-in controls, `canonicalKey()`, `friendlyName()`, `BentoGridPacker` (`pack` + `packPaged`) |
-| `app/src/main/java/com/axionqs/bento/hook/QsBentoHook.kt` | `QSFragmentCompose` hooks, native split-shade hooks, smooth QQS↔QS cross-fade, QQS collapse |
-| `app/src/main/java/com/axionqs/bento/hook/SystemUiRegistry.kt` | Constructor/method hooks capturing live `QSTileImpl`, controllers, dialog delegates, `SplitShadeStateControllerImpl`, `MediaData` |
-| `app/src/main/java/com/axionqs/bento/hook/SystemUiBridge.kt` | Hardware toggles, Ringer/Mute/Auto-Brightness, native Internet/Torch/BT dialogs, `torchMaxLevel`, `lastDialogDebug`, media |
-| `app/src/main/java/com/axionqs/bento/ui/QsHorizontalPager.kt` | Pure-framework snapping horizontal pager with axis lock & swipe guard |
-| `app/src/main/java/com/axionqs/bento/ui/BentoQsView.kt` | Full expanded QS panel (paged portrait / scrolling landscape, `TileStyle`, touch guard) |
-| `app/src/main/java/com/axionqs/bento/ui/BentoQqsBarView.kt` | Single-swipe QQS strip (`TileStyle`, Play/Pause customization) |
-| `app/src/main/java/com/axionqs/bento/ui/RingerSliderView.kt` | Pure-Canvas Axion 2.8 3-way Ringer Mode pill slider (Silent/Vibrate/Ring, axis-locked) |
-| `app/src/main/java/com/axionqs/bento/ui/MediaCardView.kt` | 2×2 / 4×2 Media Player (6 styles incl. `Pixel Squiggly`, customizable Play/Pause button) |
-| `app/src/main/java/com/axionqs/bento/ui/CompactMediaView.kt` | 1×1, 2×1, 1×2, 4×1 compact media player |
-| `app/src/main/java/com/axionqs/bento/ui/MediaArtUtils.kt` | Auto-crop black letterbox bars, soft backdrop, `generationId`-keyed LRU cache |
-| `app/src/main/java/com/axionqs/bento/ui/SystemUiDialogs.kt` | Axion 2.9 blurred Expanded Media Popup |
-| `app/src/main/java/com/axionqs/bento/ui/BentoIcons.kt` | Pure Canvas vector icon set |
-| `app/src/main/java/com/axionqs/bento/ui/BentoMotion.kt` | Axion 2.8 area-aware press animations & `VibrationEffect` haptics |
-| `app/src/main/java/com/axionqs/bento/ui/VerticalSliderView.kt` | Adaptive Capsule & M3 Expressive sliders (axis-locked, no stray tap-to-jump) |
-| `app/src/main/java/com/axionqs/bento/ui/BentoPreviewView.kt` | Full unclipped WYSIWYG preview matching `BentoGridPacker` (`packPaged`, `TileStyle`, Play/Pause) |
-| `app/src/main/java/com/axionqs/bento/ui/MainActivity.kt` | Companion settings UI, live preview, presets, JSON backup, diagnostics, Restart SystemUI |
-| `app/src/main/java/com/axionqs/bento/ui/TileEditorActivity.kt` | Custom tile/widget editor with `Cols`/`Rows` bar, page dividers, `TileStyle` dialog, 4-way move, resize, `2×2` split helpers |
+| `app/src/main/java/com/qsstudio/app/config/QsConfig.kt` | All customization fields, glass tint resolver, JSON serialization, built-in presets (`One UI`, `iOS Control`, `Axion OS`) |
+| `app/src/main/java/com/qsstudio/app/config/ThemeTokens.kt` | `ThemePresets` (`Classic`, `Ios26`, `Realme7`, `OneUi85`) & semantic color palettes |
+| `app/src/main/java/com/qsstudio/app/config/PresetStore.kt` | Portable user preset store & JSON import/export (`qs_studio_preset`) |
+| `app/src/main/java/com/qsstudio/app/config/BentoLayout.kt` | `TileStyle`, `BentoItem`, built-in controls, `canonicalKey()`, `friendlyName()`, `BentoGridPacker` (`pack` + `packPaged`) |
+| `app/src/main/java/com/qsstudio/app/config/IosControlSpec.kt` | iOS Control Center layout & control spec |
+| `app/src/main/java/com/qsstudio/app/config/MicroLogger.kt` / `MicroTelemetry.kt` | Uncut `.txt` log export & hook performance micro-telemetry |
+| `app/src/main/java/com/qsstudio/app/hook/QsBentoHook.kt` | `QSFragmentCompose` hooks, native split-shade hooks, smooth QQS↔QS cross-fade, QQS collapse |
+| `app/src/main/java/com/qsstudio/app/hook/SystemUiRegistry.kt` | Constructor/method hooks capturing live `QSTileImpl`, controllers, dialog delegates, `SplitShadeStateControllerImpl`, `MediaData` |
+| `app/src/main/java/com/qsstudio/app/hook/SystemUiBridge.kt` | Hardware toggles, Ringer/Mute/Auto-Brightness, native Internet/Torch/BT dialogs, `torchMaxLevel`, `lastDialogDebug`, media |
+| `app/src/main/java/com/qsstudio/app/hook/OplusHookCompat.kt` | Oplus / OxygenOS / ColorOS compatibility hooks |
+| `app/src/main/java/com/qsstudio/app/ui/QsHorizontalPager.kt` | Pure-framework snapping horizontal pager with axis lock & swipe guard |
+| `app/src/main/java/com/qsstudio/app/ui/BentoQsView.kt` | Full expanded QS panel host (paged portrait / scrolling landscape, `TileStyle`, touch guard) |
+| `app/src/main/java/com/qsstudio/app/ui/BentoQqsBarView.kt` | Single-swipe QQS strip (`TileStyle`, Play/Pause customization) |
+| `app/src/main/java/com/qsstudio/app/ui/Ios*.kt` | iOS Control Center views, liquid glass optics, Controls Gallery, page rail, torch overlay & expanded overlays |
+| `app/src/main/java/com/qsstudio/app/ui/OneUi*.kt` | One UI panel view, compact view & expanded overlay |
+| `app/src/main/java/com/qsstudio/app/ui/RingerSliderView.kt` | Pure-Canvas 3-way Ringer Mode pill slider (Silent/Vibrate/Ring, axis-locked) |
+| `app/src/main/java/com/qsstudio/app/ui/MediaCardView.kt` | 2×2 / 4×2 Media Player (6 styles incl. `Pixel Squiggly`, customizable Play/Pause button) |
+| `app/src/main/java/com/qsstudio/app/ui/CompactMediaView.kt` | 1×1, 2×1, 1×2, 4×1 compact media player |
+| `app/src/main/java/com/qsstudio/app/ui/MediaArtUtils.kt` | Auto-crop black letterbox bars, soft backdrop, `generationId`-keyed LRU cache |
+| `app/src/main/java/com/qsstudio/app/ui/SystemUiDialogs.kt` | Blurred Expanded Media Popup & custom Torch Intensity dialog |
+| `app/src/main/java/com/qsstudio/app/ui/BentoIcons.kt` | Pure Canvas vector icon set |
+| `app/src/main/java/com/qsstudio/app/ui/BentoMotion.kt` | Area-aware press animations & `VibrationEffect` haptics |
+| `app/src/main/java/com/qsstudio/app/ui/VerticalSliderView.kt` | Adaptive Capsule & M3 Expressive sliders (axis-locked, no stray tap-to-jump) |
+| `app/src/main/java/com/qsstudio/app/ui/BentoPreviewView.kt` | Full unclipped WYSIWYG preview matching `BentoGridPacker` (`packPaged`, `TileStyle`, Play/Pause) |
+| `app/src/main/java/com/qsstudio/app/ui/MainActivity.kt` | Companion settings UI, live preview, presets, JSON backup, diagnostics, Restart SystemUI |
+| `app/src/main/java/com/qsstudio/app/ui/TileEditorActivity.kt` | Custom tile/widget editor with `Cols`/`Rows` bar, page dividers, `TileStyle` dialog, 4-way move, resize, `2×2` split helpers |
 
 ## 5. Architecture & Constraints
 - **Zero AndroidX / Compose / AppCompat dependencies** — pure Android Framework + Canvas UI so `SystemUI` never hits classloader conflicts.
@@ -103,13 +112,13 @@ Next task:
    ./gradlew --no-daemon compileReleaseKotlin
    ```
 3. Commit and push to `main`.
-4. Create a GitHub Release **without** attaching a local APK file:
+4. Create a GitHub Release **without** attaching a local APK file (or let `build.yml` auto-release on version bump):
    ```bash
-   gh release create vX.Y.Z-alpha -R sidrenx/qs-studio --target main --title "Axion QS Bento vX.Y.Z-alpha" --notes "..."
+   gh release create vX.Y.Z -R sidrenx/qs-studio --target main --title "QS Studio vX.Y.Z" --notes "..."
    ```
-   `.github/workflows/build.yml` triggers automatically on `release: [created]`, decodes the permanent keystore from GitHub Secrets, builds, and attaches `app-release.apk`.
+   `.github/workflows/build.yml` triggers automatically on `release: [created]`, decodes the permanent keystore from GitHub Secrets, builds, attaches `app-release.apk`, and mirrors it to `sidrenx/qs-studio-releases` when `RELEASES_REPO_TOKEN` is configured.
 5. Watch the run and verify the asset is attached:
    ```bash
    gh run watch <run-id> -R sidrenx/qs-studio --exit-status
-   gh release view vX.Y.Z-alpha -R sidrenx/qs-studio --json url,assets
+   gh release view vX.Y.Z -R sidrenx/qs-studio --json url,assets
    ```

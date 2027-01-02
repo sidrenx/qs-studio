@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">QS Studio</string>
-    <string name="xposed_description">Modular Quick Settings studio for PixelOS 17 (QSFragmentCompose) with customizable Bento grids, live size/radius/color editing, translucent glass, and crash-loop protection.</string>
+    <string name="xposed_description">Multi-style real native Quick Settings (QS) panel LSPosed module (iOS Control, One UI, Axion &amp; more) with live customization, portable presets, and crash-loop protection.</string>
 </resources>

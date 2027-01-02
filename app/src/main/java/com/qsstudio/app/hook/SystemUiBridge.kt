@@ -2342,7 +2342,7 @@ class SystemUiBridge(
         collapsePanelsAndLaunch(Intent(Settings.ACTION_SETTINGS))
     }
 
-    fun openCustomizerApp() = runAfterUnlock("open Axion QS Bento") {
+    fun openCustomizerApp() = runAfterUnlock("open QS Studio") {
         collapsePanelsOnly()
         runCatching {
             val pm: PackageManager = context.packageManager
