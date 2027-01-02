@@ -1539,7 +1539,7 @@ class MainActivity : Activity() {
         // 1) APPEARANCE
         addSectionGroup("Appearance", t) {
             segmentedItem("Theme", QsConfig.themeModeNames, config.themeMode) { idx ->
-                applyConfig(config.copy(themeMode = idx), immediateSave = true, rebuildThemeIfChanged = true)
+                applyConfig(config.copy(themeMode = idx), immediateSave = true, rebuildThemeIfChanged = true, rerenderTab = true)
             }
             if (isOneUi) {
                 switchItem("Dynamic wallpaper accent", "Use Monet color instead of Samsung Blue", config.useMonetAccent) {
@@ -1551,6 +1551,16 @@ class MainActivity : Activity() {
             } else if (isIos) {
                 segmentedItem("Liquid Glass finish", listOf("Clear", "Tinted"), config.glassTintMode) { idx ->
                     applyConfig(config.copy(glassTintMode = idx), immediateSave = true)
+                }
+                if (config.themeMode == 0) {
+                    switchItem(
+                        "Light glass in Light mode",
+                        if (config.iosFollowSystemLight) "Switches to contrast-boosted Light glass in system Light mode"
+                        else "Authentic iPhone look — stays smoked dark glass over white apps",
+                        config.iosFollowSystemLight
+                    ) {
+                        applyConfig(config.copy(iosFollowSystemLight = it), immediateSave = true, rerenderTab = true)
+                    }
                 }
             } else {
                 switchItem(
@@ -3000,6 +3010,8 @@ class MainActivity : Activity() {
                     onSavePreferredPercent = savePct,
                     hapticsEnabled = config.sliderHaptics,
                     useActivityWindow = true,
+                    isDark = pal.isDark,
+                    tinted = config.isGlassTinted,
                     onDismiss = cleanup
                 )
                 else -> SystemUiDialogs.showTorchIntensityDialog(

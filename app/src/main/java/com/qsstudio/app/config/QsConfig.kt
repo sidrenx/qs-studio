@@ -37,6 +37,7 @@ data class QsConfig(
     val themeMode: Int = 0,           // 0 = Auto (Follow System), 1 = Dark, 2 = Light
     val themeStyle: Int = 0,          // 0 = Classic / Material, 1 = iOS 18–26 Liquid Glass, 2 = Realme UI 7.0 Misty Glass
     val glassTintMode: Int = 0,       // 0 = Clear glass, 1 = Tinted glass
+    val iosFollowSystemLight: Boolean = false, // false = authentic iPhone smoked dark glass even in system Light mode
     val panelTranslucentMode: Boolean = false, // off by default (Axion OS solid); user can toggle blur on in Customize
     val transparencyIntensity: Int = 0, // 0..100% (used when panelTranslucentMode is on)
     val panelTintAlpha: Int = 225,     // 0..255 base scrim tint ceiling
@@ -155,6 +156,7 @@ data class QsConfig(
         put("themeMode", themeMode)
         put("themeStyle", themeStyle)
         put("glassTintMode", glassTintMode)
+        put("iosFollowSystemLight", iosFollowSystemLight)
         put("panelTranslucentMode", panelTranslucentMode)
         put("transparencyIntensity", transparencyIntensity)
         put("panelTintAlpha", panelTintAlpha)
@@ -327,6 +329,7 @@ data class QsConfig(
                     themeMode = j.optInt("themeMode", d.themeMode).coerceIn(0, 2),
                     themeStyle = j.optInt("themeStyle", d.themeStyle).coerceIn(0, 3),
                     glassTintMode = j.optInt("glassTintMode", d.glassTintMode).coerceIn(0, 1),
+                    iosFollowSystemLight = j.optBoolean("iosFollowSystemLight", d.iosFollowSystemLight),
                     panelTranslucentMode = j.optBoolean("panelTranslucentMode", d.panelTranslucentMode),
                     transparencyIntensity = j.optInt("transparencyIntensity", d.transparencyIntensity).coerceIn(0, 100),
                     panelTintAlpha = j.optInt("panelTintAlpha", d.panelTintAlpha).coerceIn(0, 255),
@@ -610,31 +613,36 @@ data class QsPalette(
             val blurOn = QsConfig.isWindowBlurEnabled(context)
 
             if (config.isIosStyle) {
+                val iosDark = when (config.themeMode) {
+                    1 -> true
+                    2 -> false
+                    else -> if (config.iosFollowSystemLight) dark else true
+                }
                 val tinted = config.isGlassTinted
-                val primary = if (dark) Color.WHITE else Color.parseColor("#1C1C1E")
-                val secondary = if (dark) Color.argb(172, 255, 255, 255) else Color.argb(166, 28, 28, 30)
-                val tileFill = IosSemanticColors.inactiveTileFill(dark, tinted)
-                val panelBase = IosSemanticColors.panelScrimColor(dark)
-                val panelAlphaV = IosSemanticColors.panelScrimAlpha(dark, tinted)
-                val dialogBg = if (dark) Color.argb(228, 28, 28, 30) else Color.argb(238, 244, 245, 249)
+                val primary = if (iosDark) Color.WHITE else Color.parseColor("#1C1C1E")
+                val secondary = if (iosDark) Color.argb(172, 255, 255, 255) else Color.argb(178, 28, 28, 30)
+                val tileFill = IosSemanticColors.inactiveTileFill(iosDark, tinted)
+                val panelBase = IosSemanticColors.panelScrimColor(iosDark)
+                val panelAlphaV = IosSemanticColors.panelScrimAlpha(iosDark, tinted)
+                val dialogBg = if (iosDark) Color.argb(228, 28, 28, 30) else Color.argb(242, 244, 246, 250)
                 return QsPalette(
-                    isDark = dark,
+                    isDark = iosDark,
                     panelBase = panelBase,
                     panelAlpha = panelAlphaV,
                     accent = Color.parseColor("#007AFF"),
                     activeIcon = Color.WHITE,
                     inactiveSurface = tileFill,
                     mediaSurface = tileFill,
-                    sliderTrack = IosSemanticColors.sliderTrackFill(dark, tinted),
+                    sliderTrack = IosSemanticColors.sliderTrackFill(iosDark, tinted),
                     primaryText = primary,
                     secondaryText = secondary,
-                    inactiveBadge = IosSemanticColors.inactiveBadge(dark, tinted),
+                    inactiveBadge = IosSemanticColors.inactiveBadge(iosDark, tinted),
                     ripple = Color.TRANSPARENT,
-                    cutoutInactive = if (dark) Color.argb(56, 255, 255, 255) else Color.argb(36, 28, 28, 30),
-                    glassStroke = if (dark) Color.argb(66, 255, 255, 255) else Color.argb(150, 255, 255, 255),
+                    cutoutInactive = if (iosDark) Color.argb(56, 255, 255, 255) else Color.argb(42, 24, 26, 32),
+                    glassStroke = if (iosDark) Color.argb(66, 255, 255, 255) else Color.argb(175, 255, 255, 255),
                     dialogBg = dialogBg,
-                    dialogStroke = if (dark) Color.argb(60, 255, 255, 255) else Color.argb(90, 255, 255, 255),
-                    dialogChipBg = if (dark) Color.argb(46, 255, 255, 255) else Color.argb(28, 28, 28, 30)
+                    dialogStroke = if (iosDark) Color.argb(60, 255, 255, 255) else Color.argb(44, 20, 24, 32),
+                    dialogChipBg = if (iosDark) Color.argb(46, 255, 255, 255) else Color.argb(34, 24, 26, 32)
                 )
             }
 

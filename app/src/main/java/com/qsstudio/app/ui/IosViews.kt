@@ -363,7 +363,7 @@ class IosGlassDrawable(
             }
             // Subtle inner Fresnel depth edge + tilt-reactive specular highlight rim
             depthRimPaint.strokeWidth = (tokens.rimStrokeDp * density) * 1.9f
-            depthRimPaint.color = if (isDark) Color.argb(24, 0, 0, 0) else Color.argb(18, 28, 28, 30)
+            depthRimPaint.color = if (isDark) Color.argb(24, 0, 0, 0) else Color.argb(38, 20, 24, 32)
             canvas.drawPath(path, depthRimPaint)
             rimPaint.alpha = (255f.coerceAtMost(215f + pressHighlight * 40f)).toInt()
             canvas.drawPath(path, rimPaint)

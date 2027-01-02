@@ -1831,7 +1831,7 @@ class BentoQsView(
                 lastUiNightMask = nextNight
                 applyPanelBackground()
                 rebuildLayoutSafe(w)
-                if (prevNight != -1 && prevNight != nextNight && visibility == View.VISIBLE) {
+                if (prevNight != -1 && prevNight != nextNight && config.themeMode == 0 && (!config.isIosStyle || config.iosFollowSystemLight) && visibility == View.VISIBLE) {
                     val content = activeContentHost()
                     content.animate().cancel()
                     content.alpha = 0.25f

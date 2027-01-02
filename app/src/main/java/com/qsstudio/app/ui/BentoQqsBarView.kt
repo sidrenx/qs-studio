@@ -236,7 +236,7 @@ class BentoQqsBarView(
                 val nextNight = currentNightMask()
                 lastUiNightMask = nextNight
                 rebuildSafe(w)
-                if (prevNight != -1 && prevNight != nextNight && isShown) {
+                if (prevNight != -1 && prevNight != nextNight && config.themeMode == 0 && (!config.isIosStyle || config.iosFollowSystemLight) && isShown) {
                     alpha = 0.25f
                     animate().cancel()
                     animate().alpha(1f).setDuration(260L).setInterpolator(BentoMotion.emphasizedDecel).start()

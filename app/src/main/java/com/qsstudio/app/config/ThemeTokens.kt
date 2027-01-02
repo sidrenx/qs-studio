@@ -177,36 +177,36 @@ object IosSemanticColors {
     fun inactiveTileFill(isDark: Boolean, tinted: Boolean): Int =
         if (tinted) {
             if (isDark) Color.argb(158, 38, 38, 42)   // Deep frosted charcoal 62%
-            else Color.argb(198, 246, 246, 250)       // Crisp frosted white 78%
+            else Color.argb(218, 246, 247, 251)        // Crisp frosted white 85%
         } else {
-            if (isDark) Color.argb(44, 255, 255, 255) // Clear dark glass 17%
-            else Color.argb(148, 255, 255, 255)       // Clear airy light glass 58%
+            if (isDark) Color.argb(44, 255, 255, 255)  // Clear dark glass 17%
+            else Color.argb(184, 248, 250, 254)        // High-contrast light glass 72%
         }
 
     fun sliderTrackFill(isDark: Boolean, tinted: Boolean): Int =
         if (tinted) {
             if (isDark) Color.argb(152, 34, 34, 38)
-            else Color.argb(176, 224, 226, 232)
+            else Color.argb(118, 28, 30, 36)           // Frosted charcoal track so white fill pops over white apps
         } else {
             if (isDark) Color.argb(46, 255, 255, 255)
-            else Color.argb(115, 235, 238, 244)
+            else Color.argb(94, 28, 30, 36)            // Translucent slate track for clear light glass
         }
 
     fun sliderActiveFill(isDark: Boolean): Int =
-        if (isDark) Color.argb(242, 255, 255, 255) else Color.argb(248, 255, 255, 255)
+        if (isDark) Color.argb(242, 255, 255, 255) else Color.argb(250, 255, 255, 255)
 
     fun panelScrimColor(isDark: Boolean): Int =
-        if (isDark) Color.BLACK else Color.parseColor("#EEF2F7")
+        if (isDark) Color.BLACK else Color.parseColor("#1C222B") // Cool dark smoke scrim prevents white-on-white washout
 
     fun panelScrimAlpha(isDark: Boolean, tinted: Boolean, brightWallpaper: Boolean = false): Int =
         if (isDark) {
             if (tinted) 118 else if (brightWallpaper) 96 else 68
         } else {
-            if (tinted) 108 else 54
+            if (tinted) 118 else 88
         }
 
     fun expandedCardFill(isDark: Boolean): Int =
-        if (isDark) Color.argb(156, 36, 36, 40) else Color.argb(214, 245, 246, 250)
+        if (isDark) Color.argb(156, 36, 36, 40) else Color.argb(234, 245, 247, 251)
 
     fun hairlineDivider(): Int = Color.argb(30, 255, 255, 255)
 
@@ -215,13 +215,13 @@ object IosSemanticColors {
     fun darkInk(): Int = IOS_BLACK
 
     fun inactiveIcon(isDark: Boolean): Int =
-        if (isDark) Color.argb(242, 255, 255, 255) else Color.argb(232, 24, 24, 28)
+        if (isDark) Color.argb(242, 255, 255, 255) else Color.argb(238, 22, 24, 28)
 
     fun inactiveBadge(isDark: Boolean, tinted: Boolean): Int =
         if (isDark) {
             if (tinted) Color.argb(54, 255, 255, 255) else Color.argb(48, 255, 255, 255)
         } else {
-            if (tinted) Color.argb(28, 28, 28, 30) else Color.argb(36, 28, 28, 30)
+            if (tinted) Color.argb(34, 24, 26, 32) else Color.argb(42, 24, 26, 32)
         }
 
     fun secondaryTextAlpha(): Int = 166 // 65%
