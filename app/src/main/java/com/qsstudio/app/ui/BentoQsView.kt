@@ -555,6 +555,10 @@ class BentoQsView(
             editQqsItems.addAll(config.resolvedQqsLayout())
         }
         isEditing = true
+        com.qsstudio.app.config.MicroLogger.log(
+            "EDIT",
+            "ENTER style=${config.themeStyle} target=${if (editShort) "SHORT" else "FULL"} fullCnt=${editFullItems.size} shortCnt=${editQqsItems.size} w=$width h=$height"
+        )
         onEditModeChanged?.invoke(true)
         editTargetQqs = editShort
         editSelectedIndex = -1
@@ -602,6 +606,10 @@ class BentoQsView(
             onSaveConfig(nextCfg, openStyleAfter)
         }
         isEditing = false
+        com.qsstudio.app.config.MicroLogger.log(
+            "EDIT",
+            "EXIT save=$save openStyle=$openStyleAfter fullCnt=${editFullItems.size} shortCnt=${editQqsItems.size}"
+        )
         onEditModeChanged?.invoke(false)
         editSelectedIndex = -1
         editInspectorBar.visibility = View.GONE
@@ -628,6 +636,10 @@ class BentoQsView(
         if (target.index !in list.indices) return
         dragActive = true
         dragItemIndex = target.index
+        com.qsstudio.app.config.MicroLogger.log(
+            "EDIT",
+            "DRAG_START idx=${target.index} key=${target.itemKey} size=${target.view.width}x${target.view.height} raw=(${dragDownRawX.toInt()},${dragDownRawY.toInt()})"
+        )
         editSelectedIndex = target.index
         lastSwapMs = 0L
         edgeFlipDir = 0
@@ -831,6 +843,7 @@ class BentoQsView(
         val oldPositions = captureEditPositions(curPage)
         val moved = list.removeAt(dragItemIndex)
         list.add(hit.index, moved)
+        com.qsstudio.app.config.MicroLogger.log("EDIT", "REORDER spec=${moved.id} $dragItemIndex->${hit.index} page=$curPage")
         dragItemIndex = hit.index
         editSelectedIndex = hit.index
         lastSwapMs = now
@@ -860,6 +873,10 @@ class BentoQsView(
             val curPage = if (usingPagedMode) pager.currentPage else -1
             val oldPositions = captureEditPositions(curPage)
             list[resizeTargetIndex] = item.copy(colSpan = newCs, rowSpan = newRs)
+            com.qsstudio.app.config.MicroLogger.log(
+                "EDIT",
+                "RESIZE spec=${item.id} ${item.colSpan}x${item.rowSpan}->${newCs}x${newRs} axis=$resizeAxis step=${lastCellStepX.toInt()}x${lastCellStepY.toInt()}"
+            )
             editSelectedIndex = resizeTargetIndex
             if (config.sliderHaptics) BentoMotion.performHaptic(this, BentoMotion.HapticKind.TICK)
             rebuildWithReflow(oldPositions, curPage)
@@ -1641,6 +1658,9 @@ class BentoQsView(
 
     private fun switchIosSubPage(pageIndex: Int, animate: Boolean = true) {
         val target = pageIndex.coerceIn(0, 2)
+        if (target != iosActiveSubPage) {
+            com.qsstudio.app.config.MicroLogger.log("TOUCH", "IOS_RAIL page=$iosActiveSubPage->$target anim=$animate")
+        }
         iosActiveSubPage = target
         iosRail?.activePage = target
         val sub = iosSubPages
@@ -1648,6 +1668,9 @@ class BentoQsView(
         if (target == 0) {
             sub?.visibility = View.GONE
             mainGridHost.visibility = View.VISIBLE
+            val showBottomDots = usingPagedMode && pageDotViews.size > 1
+            dotsRow.visibility = if (showBottomDots) View.VISIBLE else View.GONE
+            if (showBottomDots && pager.paddingBottom != 0) pager.setPadding(0, 0, 0, 0)
             if (animate) {
                 mainGridHost.animate().cancel()
                 mainGridHost.alpha = 0f
@@ -1660,6 +1683,7 @@ class BentoQsView(
             }
         } else {
             mainGridHost.visibility = View.GONE
+            dotsRow.visibility = View.GONE
             sub?.visibility = View.VISIBLE
             sub?.showSubPage(target - 1, animate = animate)
         }
@@ -1680,7 +1704,9 @@ class BentoQsView(
             onAddControl = { item ->
                 val list = activeEditList()
                 val cols = config.effectiveColumns(isLandscapeView())
-                list.add(item.normalized(cols))
+                val norm = item.normalized(cols)
+                list.add(norm)
+                com.qsstudio.app.config.MicroLogger.log("EDIT", "GALLERY_ADD spec=${norm.id} span=${norm.colSpan}x${norm.rowSpan} total=${list.size}")
                 val w = if (width > 0) width else resources.displayMetrics.widthPixels
                 if (w > 0) rebuildLayoutSafe(w)
             }
@@ -1891,10 +1917,19 @@ class BentoQsView(
     }
 
     private fun rebuildLayoutSafe(totalWidthPx: Int) {
+        val t0 = android.os.SystemClock.elapsedRealtimeNanos()
         try {
             rebuildLayout(totalWidthPx)
             lastBuildError = null
+            if (com.qsstudio.app.config.MicroLogger.enabled) {
+                val ms = (android.os.SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000f
+                com.qsstudio.app.config.MicroLogger.log(
+                    "PERF",
+                    "REBUILD dur=${String.format(Locale.US, "%.2f", ms)}ms w=$totalWidthPx h=$height style=${config.themeStyle} edit=$isEditing items=${contentItemCount()} paged=$usingPagedMode"
+                )
+            }
         } catch (t: Throwable) {
+            com.qsstudio.app.config.MicroLogger.logError("FULL", "rebuildLayout", t)
             lastBuildError = "${t.javaClass.simpleName}: ${t.message}"
             android.util.Log.e("QsStudio", "rebuildLayout failed", t)
         }
@@ -3057,24 +3092,7 @@ class BentoQsView(
             val prevPg = pager.currentPage.coerceIn(0, (pageViews.size - 1).coerceAtLeast(0))
             pager.setPages(pageViews, prevPg)
 
-            if (showDots && config.isIosStyle) {
-                dotsRow.visibility = View.GONE
-                iosDots.visibility = View.VISIBLE
-                iosDots.removeAllViews()
-                iosPageDotViews.clear()
-                pages.indices.forEach { idx ->
-                    val dot = View(context).apply {
-                        setOnClickListener { pager.setCurrentPage(idx, smooth = true) }
-                    }
-                    iosPageDotViews.add(dot)
-                    iosDots.addView(dot, LinearLayout.LayoutParams(dp(6), dp(6)).apply {
-                        if (idx > 0) topMargin = dp(6)
-                    })
-                }
-                updatePageDots(prevPg)
-                pager.setPadding(0, 0, 0, botReserve)
-                dotsRow.setPadding(0, 0, 0, 0)
-            } else if (showDots) {
+            if (showDots) {
                 iosDots.visibility = View.GONE
                 dotsRow.visibility = View.VISIBLE
                 dotsRow.setPadding(padL, dp(6), padR, botReserve)

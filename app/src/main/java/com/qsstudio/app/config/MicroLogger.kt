@@ -27,10 +27,10 @@ import java.util.concurrent.ConcurrentHashMap
 object MicroLogger {
     private const val LOG_FILE = "axion_micro_trace.log"
     private const val PREV_LOG_FILE = "axion_micro_trace.prev.log"
-    private const val MAX_FILE_BYTES = 1_500_000L
-    private const val MAX_BATCH_SIZE = 120
-    private const val FLUSH_DELAY_MS = 350L
-    private const val MAX_QUEUE_SIZE = 2500
+    private const val MAX_FILE_BYTES = 2_500_000L
+    private const val MAX_BATCH_SIZE = 140
+    private const val FLUSH_DELAY_MS = 320L
+    private const val MAX_QUEUE_SIZE = 4000
 
     @Volatile
     var enabled: Boolean = true
@@ -112,8 +112,10 @@ object MicroLogger {
     }
 
     fun logError(cat: String, where: String, t: Throwable) {
-        val top = t.stackTrace.take(3).joinToString(" <- ") { "${it.fileName}:${it.lineNumber}" }
-        log("ERR", "$cat/$where: ${t.javaClass.simpleName}: ${t.message} @ $top", mirrorToXposed = true)
+        val root = generateSequence(t) { it.cause }.last()
+        val top = root.stackTrace.take(6).joinToString(" <- ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+        val causeNote = if (root !== t) " cause=${root.javaClass.simpleName}:${root.message}" else ""
+        log("ERR", "$cat/$where: ${t.javaClass.simpleName}: ${t.message}$causeNote @ $top", mirrorToXposed = true)
     }
 
     private fun enqueue(line: String) {

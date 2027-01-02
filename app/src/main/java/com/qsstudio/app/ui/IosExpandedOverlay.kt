@@ -82,9 +82,11 @@ object IosExpandedOverlay {
         context: Context,
         anchorRect: Rect?,
         isDark: Boolean = true,
+        tag: String = "IosOverlay",
         onCleanup: () -> Unit = {},
         contentBuilder: (dismissWithAnim: () -> Unit) -> View
     ): Dialog? {
+        val openAtMs = android.os.SystemClock.uptimeMillis()
         dismissActive()
         val d = context.resources.displayMetrics.density
         val candidates = intArrayOf(
@@ -135,6 +137,8 @@ object IosExpandedOverlay {
             val runCleanupOnce = {
                 if (!cleaned) {
                     cleaned = true
+                    val shownMs = (android.os.SystemClock.uptimeMillis() - openAtMs).coerceAtLeast(0L)
+                    com.qsstudio.app.config.MicroLogger.log("POPUP", "DISMISS tag=$tag shownMs=${shownMs}ms")
                     runCatching { onCleanup() }
                     if (activeRef?.get() === dialog) {
                         activeRef = null
@@ -234,6 +238,14 @@ object IosExpandedOverlay {
                 activeRootRef = WeakReference(rootOverlay)
                 activeMorphRef = WeakReference(content)
                 activeCleanup = runCleanupOnce
+                val dm = context.resources.displayMetrics
+                val ancStr = anchorRect?.let { "(${it.left},${it.top}-${it.right},${it.bottom} ${it.width()}x${it.height()})" } ?: "none"
+                content.post {
+                    com.qsstudio.app.config.MicroLogger.log(
+                        "POPUP",
+                        "OPEN tag=$tag winType=$winType dark=$isDark card=${content.width}x${content.height} screen=${dm.widthPixels}x${dm.heightPixels} anchor=$ancStr"
+                    )
+                }
                 content.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
                     override fun onPreDraw(): Boolean {
                         if (content.viewTreeObserver.isAlive) {
@@ -323,7 +335,7 @@ object IosExpandedOverlay {
             ConnRowDef("hotspot", "Personal Hotspot", BentoIcon.HOTSPOT)
         )
 
-        showMorphDialog(context, anchorRect, isDark = isDark) { dismissWithAnim ->
+        showMorphDialog(context, anchorRect, isDark = isDark, tag = "Focus") { dismissWithAnim ->
             val maxCardW = if (isLandscape) {
                 (dm.widthPixels * 0.84f).roundToInt().coerceAtMost((620f * d).roundToInt())
             } else {

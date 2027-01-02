@@ -111,6 +111,7 @@ class SystemUiBridge(
         initTorch()
     }
 
+    private val bridgeHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val nativeIconCache = java.util.concurrent.ConcurrentHashMap<String, android.graphics.drawable.Drawable>()
 
     fun readCustomTileIcon(spec: String): android.graphics.drawable.Drawable? {
@@ -877,6 +878,34 @@ class SystemUiBridge(
      * Never opens a popup dialog for Wi-Fi, Bluetooth, Mobile Data, Modes/DND, Auto-Brightness, or Torch.
      */
     fun toggleTileDirect(spec: String) {
+        val logOn = com.qsstudio.app.config.MicroLogger.enabled
+        val before = if (logOn) readTileState(spec, allowCache = false) else null
+        val t0 = if (logOn) SystemClock.elapsedRealtimeNanos() else 0L
+        val locked = isDeviceLocked()
+        toggleTileDirectInternal(spec)
+        if (logOn && before != null) {
+            val durMs = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000f
+            com.qsstudio.app.config.MicroLogger.log(
+                "TILE",
+                "TOGGLE_PRESS spec=$spec locked=$locked before=(on=${before.active},avail=${before.available},sub=\"${before.subtitle}\") execMs=${String.format(java.util.Locale.US, "%.2f", durMs)}ms"
+            )
+            if (!locked || !isActionRestrictedOnLockscreen(spec)) {
+                bridgeHandler.postDelayed({
+                    runCatching {
+                        invalidateTileCache(spec)
+                        val after = readTileState(spec, allowCache = false)
+                        val responded = (after.active != before.active) || (after.subtitle != before.subtitle)
+                        com.qsstudio.app.config.MicroLogger.log(
+                            "TILE",
+                            "TOGGLE_VERIFY spec=$spec responded=${if (responded) "YES" else "NO_CHANGE"} active=${before.active}->${after.active} sub=\"${before.subtitle}\"->\"${after.subtitle}\""
+                        )
+                    }
+                }, 320L)
+            }
+        }
+    }
+
+    private fun toggleTileDirectInternal(spec: String) {
         if (isDeviceLocked() && isActionRestrictedOnLockscreen(spec)) {
             runAfterUnlock("toggle ${com.qsstudio.app.config.BentoItem.friendlyName(spec)}") {
                 toggleTileDirect(spec)
@@ -1227,6 +1256,21 @@ class SystemUiBridge(
      * - Opens direct Settings for all other tiles (Alarm, Hotspot, Rotation, Dark Mode, etc.)
      */
     fun openTileDialog(spec: String) {
+        val logOn = com.qsstudio.app.config.MicroLogger.enabled
+        val t0 = if (logOn) SystemClock.elapsedRealtimeNanos() else 0L
+        val locked = isDeviceLocked()
+        lastDialogDebug = "pending"
+        openTileDialogInternal(spec)
+        if (logOn) {
+            val durMs = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000f
+            com.qsstudio.app.config.MicroLogger.log(
+                "POPUP",
+                "TILE_DIALOG spec=$spec locked=$locked route=$lastDialogDebug execMs=${String.format(java.util.Locale.US, "%.2f", durMs)}ms"
+            )
+        }
+    }
+
+    private fun openTileDialogInternal(spec: String) {
         val s = spec.lowercase()
         if (isDeviceLocked() && s != "flashlight" && s != "torch") {
             runAfterUnlock("open ${com.qsstudio.app.config.BentoItem.friendlyName(spec)}") {
@@ -1597,6 +1641,20 @@ class SystemUiBridge(
      * Exception: Torch/Flashlight opens the intensity slider popup on long-press.
      */
     fun openTileSettings(spec: String) {
+        val logOn = com.qsstudio.app.config.MicroLogger.enabled
+        val t0 = if (logOn) SystemClock.elapsedRealtimeNanos() else 0L
+        val locked = isDeviceLocked()
+        openTileSettingsInternal(spec)
+        if (logOn) {
+            val durMs = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000f
+            com.qsstudio.app.config.MicroLogger.log(
+                "TILE",
+                "LONG_PRESS_SETTINGS spec=$spec locked=$locked dlg=$lastDialogDebug execMs=${String.format(java.util.Locale.US, "%.2f", durMs)}ms"
+            )
+        }
+    }
+
+    private fun openTileSettingsInternal(spec: String) {
         val s = spec.lowercase()
         if (s == "flashlight" || s == "torch" || s.contains("flashlight") || s.contains("torch")) {
             if (config.isIosStyle || config.isOneUiStyle || config.customTorchDialog || !openSystemFlashlightDialog(spec)) {
@@ -2265,6 +2323,19 @@ class SystemUiBridge(
     }
 
     fun openPowerMenu() {
+        val logOn = com.qsstudio.app.config.MicroLogger.enabled
+        val t0 = if (logOn) SystemClock.elapsedRealtimeNanos() else 0L
+        val ok = openPowerMenuInternal()
+        if (logOn) {
+            val durMs = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000f
+            com.qsstudio.app.config.MicroLogger.log(
+                "POPUP",
+                "POWER_MENU ok=$ok execMs=${String.format(java.util.Locale.US, "%.2f", durMs)}ms"
+            )
+        }
+    }
+
+    private fun openPowerMenuInternal(): Boolean {
         // Keep the QS panel open behind GlobalActions so the power menu floats directly over QS
         // 1) Primary: IWindowManager.showGlobalActions() (native Android power menu)
         val wmOk = runCatching {
@@ -2277,7 +2348,7 @@ class SystemUiBridge(
             wm.javaClass.getMethod("showGlobalActions").invoke(wm)
             true
         }.getOrDefault(false)
-        if (wmOk) return
+        if (wmOk) return true
 
         // 2) Fallback: WindowManagerGlobal.getWindowManagerService().showGlobalActions()
         val wmgOk = runCatching {
@@ -2286,16 +2357,17 @@ class SystemUiBridge(
             wm.javaClass.getMethod("showGlobalActions").invoke(wm)
             true
         }.getOrDefault(false)
-        if (wmgOk) return
+        if (wmgOk) return true
 
         // 3) Fallback: IStatusBarService.showGlobalActions() / showPowerMenu()
-        runCatching {
-            val svc = statusBarService() ?: return
+        return runCatching {
+            val svc = statusBarService() ?: return@runCatching false
             val m = svc.javaClass.methods.firstOrNull {
                 (it.name == "showGlobalActions" || it.name == "showPowerMenu") && it.parameterCount == 0
-            } ?: return
+            } ?: return@runCatching false
             m.invoke(svc)
-        }
+            true
+        }.getOrDefault(false)
     }
 
     private fun collapsePanelsAndLaunch(intent: Intent) {

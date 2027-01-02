@@ -265,6 +265,12 @@ object IosTorchOverlay {
 
             if (ok) {
                 activeRef = WeakReference(dialog)
+                contentCol.post {
+                    com.qsstudio.app.config.MicroLogger.log(
+                        "POPUP",
+                        "OPEN tag=IosTorch winType=$winType dark=$isDark maxLvl=$safeMax curLvl=$curLevel content=${contentCol.width}x${contentCol.height} screen=${dm.widthPixels}x${dm.heightPixels}"
+                    )
+                }
                 contentCol.animate()
                     .alpha(1f)
                     .scaleX(1f)

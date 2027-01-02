@@ -781,6 +781,8 @@ object QsBentoHook {
         lastRootRef = WeakReference(root)
         config = ConfigStore.loadInSystemUi(ctx)
         com.qsstudio.app.config.MicroLogger.init(ctx.applicationContext, systemUi = true, enabledFlag = config.microLogEnabled)
+        com.qsstudio.app.config.MicroTelemetry.installCrashInterceptor(ctx.applicationContext, "systemui")
+        com.qsstudio.app.config.MicroTelemetry.logDeviceSnapshotOnce(ctx.applicationContext)
         sessionBypass = config.forceBypass
         com.qsstudio.app.config.MicroLogger.log("HOOK", "handleViewCreated orient=${ctx.resources.configuration.orientation} en=${config.enabled} bypass=${config.forceBypass} split=${config.landscapeSplitShade} qqs=${config.showBentoQqs} qqsCollapse=${config.qqsCollapseEmptySpace}")
         // Always register observers before Safe Mode check so ACTION_RESET_SAFE_MODE
@@ -1284,6 +1286,18 @@ object QsBentoHook {
         val anyCustomVisible = active && (bentoAlpha > 0.01f || qqsAlpha > 0.01f)
 
         if (anyCustomVisible) {
+            com.qsstudio.app.config.MicroTelemetry.startFrameSession(
+                bento.context,
+                tag = if (isSplitLand) "land" else if (bentoAlpha > 0.01f) "full" else "qqs"
+            )
+            com.qsstudio.app.config.MicroTelemetry.updateFrameState(
+                qsExp = qsExp,
+                panelExp = panelExp,
+                velocity = qsVelocityPerSec,
+                closing = isClosingQs,
+                editing = bento.isEditing,
+                themeStyle = config.themeStyle
+            )
             // 1) Full QS (Bento)
             if (bentoAlpha > 0.01f) {
                 if (bento.visibility != View.VISIBLE) {
@@ -1425,6 +1439,7 @@ object QsBentoHook {
             }
             setStockMediaHidden(bento.rootView, false)
             stopMediaTicker()
+            com.qsstudio.app.config.MicroTelemetry.endFrameSession(bento.context, reason = "shade_close")
         }
     }
 
@@ -1604,6 +1619,8 @@ object QsBentoHook {
             append("QsExp: $lastQsExpansion PanelExp: $lastPanelExpansion\n")
             append("TorchMaxLvl: ${bridgeRef?.torchMaxLevel ?: -1} LastDlg: ${bridgeRef?.lastDialogDebug ?: "none"}\n")
             append("Bento: mounted=${bento != null} size=${bento?.width ?: -1}x${bento?.height ?: -1} vis=${bento?.visibility ?: -1} items=${bento?.contentItemCount() ?: -1} err=${bento?.lastBuildError ?: "none"}\n")
+            append("Perf: ${com.qsstudio.app.config.MicroTelemetry.lastPerfSummary}\n")
+            append("SystemUI RAM: ${com.qsstudio.app.config.MicroTelemetry.compactRamLine(ctx)}\n")
             append("Qqs: mounted=${qqs != null} size=${qqs?.width ?: -1}x${qqs?.height ?: -1} vis=${qqs?.visibility ?: -1}\n")
             bridgeRef?.diagnosticSummary?.let { append("\n").append(it) }
         }

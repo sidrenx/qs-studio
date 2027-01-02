@@ -44,6 +44,7 @@ import com.qsstudio.app.BuildConfig
 import com.qsstudio.app.config.ConfigStore
 import com.qsstudio.app.config.CustomPreset
 import com.qsstudio.app.config.MicroLogger
+import com.qsstudio.app.config.MicroTelemetry
 import com.qsstudio.app.config.PresetStore
 import com.qsstudio.app.config.QsConfig
 import com.qsstudio.app.update.AppUpdater
@@ -100,6 +101,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         config = ConfigStore.loadConfig(this)
+        MicroLogger.init(this, systemUi = false, enabledFlag = config.microLogEnabled)
+        MicroTelemetry.installCrashInterceptor(this, "app")
         activePresetName = appPrefs.getString("active_preset_name", inferStyleName(config)).orEmpty().ifBlank { "Custom" }
         if (activePresetName != "Custom" &&
             QsConfig.presets.none { it.first == activePresetName } &&
@@ -1804,20 +1807,60 @@ class MainActivity : Activity() {
     private fun showDeveloperToolsDialog() {
         val t = tokens()
         val kb = MicroLogger.fileSizeBytes(this) / 1024L
+        val recentTail = MicroLogger.readRecent(this, 120_000)
+        val errCount = if (recentTail.isBlank()) 0 else recentTail.lines().count { it.contains("[ERR]") }
+        val jankCount = if (recentTail.isBlank()) 0 else recentTail.lines().count { it.contains("JANK_SPIKE") }
+        val hz = MicroTelemetry.readCurrentRefreshRate(this).roundToInt()
         val tokenSet = AppUpdater.getToken(this).isNotEmpty()
         showSheetDialog("Developer & diagnostics") {
+            customItem {
+                val box = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(16), dp(13), dp(16), dp(13))
+                }
+                box.addView(TextView(this@MainActivity).apply {
+                    text = "Live telemetry · ${hz}Hz display"
+                    setTextColor(t.accent)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                })
+                box.addView(TextView(this@MainActivity).apply {
+                    text = "Logs: ${kb} KB · Errors: $errCount · Jank spikes: $jankCount\n${MicroTelemetry.compactRamLine(this@MainActivity)}"
+                    setTextColor(t.textSecondary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    typeface = Typeface.MONOSPACE
+                    setPadding(0, dp(4), 0, 0)
+                })
+                box
+            }
             switchItem("Crash-loop watchdog", "Auto-pause module after 3 crashes in 30s", config.crashGuardEnabled) {
                 applyConfig(config.copy(crashGuardEnabled = it), immediateSave = true)
             }
-            switchItem("Micro-trace logging", "Record layout, expansion & touch events", config.microLogEnabled) {
+            switchItem("Micro-trace logging", "Record FPS, jank, RAM, tile response, popups & edit actions", config.microLogEnabled) {
                 MicroLogger.setEnabled(it)
                 applyConfig(config.copy(microLogEnabled = it), immediateSave = true)
             }
-            actionItem("Hook diagnostics", "View SystemUI hook health & dimensions", null) {
+            actionItem("Hook diagnostics & device specs", "SystemUI hook health, FPS/smoothness, RAM & hardware specs", null) {
                 showDiagnosticsDialog()
             }
-            actionItem("Micro-trace logs", "Filter, inspect or copy recorded events", "${kb} KB") {
+            actionItem("Micro-trace logs", "Search, filter by category (PERF, TILE, POPUP, EDIT, ERR...)", "${kb} KB") {
                 showMicroLogsDialog()
+            }
+            actionItem("Copy full bug report bundle", "Device specs + live RAM + hook health + micro-logs", null, titleColor = t.accent) {
+                val bundle = MicroTelemetry.buildFullDiagnosticBundle(this@MainActivity, config, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("QS Studio Full Bug Report", bundle))
+                toast("Full diagnostic bundle copied (${bundle.length / 1024} KB)")
+            }
+            actionItem("Share full bug report", "Send complete diagnostics & micro-trace via share sheet", null) {
+                val bundle = MicroTelemetry.buildFullDiagnosticBundle(this@MainActivity, config, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+                shareText("QS Studio Bug Report v${BuildConfig.VERSION_NAME}", bundle)
+            }
+            actionItem("Capture device & RAM snapshot now", "Write a fresh hardware, display & memory snapshot into logs", null) {
+                MicroLogger.log("DEV", "MANUAL_SNAPSHOT ${MicroTelemetry.buildDeviceSpecBlock(this@MainActivity).replace("\n", " | ")}")
+                MicroTelemetry.logRamSnapshot(this@MainActivity, "MANUAL")
+                MicroLogger.flushNow()
+                toast("Snapshot written to micro-trace logs")
             }
             actionItem("Reset Safe Mode", "Clear CrashGuard lock and re-enable QS", null) {
                 resetSafeMode()
@@ -2613,7 +2656,14 @@ class MainActivity : Activity() {
     private fun showDiagnosticsDialog() {
         val t = tokens()
         val (status, diag, _) = ConfigStore.getLastStatus(this)
-        val fullReport = "$status\n\n$diag"
+        val fullReport = buildString {
+            append("=== DEVICE & DISPLAY ===\n")
+            append(MicroTelemetry.buildDeviceSpecBlock(this@MainActivity)).append("\n")
+            append("App RAM: ").append(MicroTelemetry.compactRamLine(this@MainActivity)).append("\n\n")
+            append("=== SYSTEMUI HOOK & PERF ===\n")
+            append("Status: ").append(status).append("\n\n")
+            append(diag)
+        }
         val scroll = ScrollView(this).apply {
             background = m3Rounded(t.bgRoot, dpF(14))
             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -2621,23 +2671,27 @@ class MainActivity : Activity() {
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(4))
-            addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(420)))
         }
         scroll.addView(TextView(this).apply {
             text = fullReport
             typeface = Typeface.MONOSPACE
             setTextColor(t.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
             setTextIsSelectable(true)
         })
         styleAndShow(
             AlertDialog.Builder(this)
-                .setTitle("Hook diagnostics")
+                .setTitle("Hook diagnostics & specs")
                 .setView(wrap)
                 .setPositiveButton("Copy") { _, _ ->
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("QS Studio Diagnostics", fullReport))
                     toast("Diagnostics copied")
+                }
+                .setNeutralButton("Full bundle") { _, _ ->
+                    val bundle = MicroTelemetry.buildFullDiagnosticBundle(this, config, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+                    shareText("QS Studio Diagnostics v${BuildConfig.VERSION_NAME}", bundle)
                 }
                 .setNegativeButton("Close", null),
             t
@@ -2646,22 +2700,57 @@ class MainActivity : Activity() {
 
     private fun showMicroLogsDialog() {
         val t = tokens()
-        val categories = listOf("ALL", "QQS", "FULL", "EXP", "LAND", "TOUCH", "CFG", "HOOK", "ERR")
+        val categories = listOf("ALL", "ERR", "PERF", "RAM", "TILE", "POPUP", "EDIT", "TOUCH", "EXP", "FULL", "QQS", "LAND", "HOOK", "CFG", "DEV")
         var activeCat = "ALL"
-        val raw = MicroLogger.readRecent(this, 260_000)
-        val totalBytes = MicroLogger.fileSizeBytes(this)
-        val allLines = if (raw.isBlank()) emptyList() else raw.trimEnd().lines()
+        var searchQuery = ""
+        var allLines = emptyList<String>()
+        var totalBytes = 0L
+
+        fun reloadDisk() {
+            val raw = MicroLogger.readRecent(this, 320_000)
+            totalBytes = MicroLogger.fileSizeBytes(this)
+            allLines = if (raw.isBlank()) emptyList() else raw.trimEnd().lines()
+        }
+        reloadDisk()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(4))
         }
+        val topMetaRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(2), dp(6))
+        }
         val metaTv = TextView(this).apply {
             setTextColor(t.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(2), 0, dp(2), dp(8))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
         }
-        root.addView(metaTv)
+        val refreshBtn = Button(this).apply {
+            text = "Refresh"
+            isAllCaps = false
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
+            setTextColor(t.accent)
+            background = m3Ripple(t.bgHigh, t.ripple, 999f)
+            setPadding(dp(10), 0, dp(10), 0)
+            minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0; stateListAnimator = null
+        }
+        topMetaRow.addView(metaTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        topMetaRow.addView(refreshBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)))
+        root.addView(topMetaRow)
+
+        val searchInput = EditText(this).apply {
+            hint = "Search logs (e.g. wifi, JANK, NO_CHANGE, RESIZE)..."
+            setTextColor(t.textPrimary)
+            setHintTextColor(t.textTertiary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+            setSingleLine(true)
+            background = m3Rounded(t.bgRoot, dpF(12))
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+        }
+        root.addView(searchInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8)
+        })
 
         val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val chipScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chipRow) }
@@ -2670,7 +2759,7 @@ class MainActivity : Activity() {
         val logTv = TextView(this).apply {
             typeface = Typeface.MONOSPACE
             setTextColor(t.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.0f)
             setTextIsSelectable(true)
         }
         val scroll = ScrollView(this).apply {
@@ -2678,11 +2767,17 @@ class MainActivity : Activity() {
             setPadding(dp(10), dp(8), dp(10), dp(8))
             addView(logTv)
         }
-        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(360)))
+        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(340)))
+
+        fun filteredLines(): List<String> {
+            val catFiltered = if (activeCat == "ALL") allLines else allLines.filter { it.contains("[$activeCat]") }
+            val q = searchQuery.trim()
+            return if (q.isEmpty()) catFiltered else catFiltered.filter { it.contains(q, ignoreCase = true) }
+        }
 
         fun filteredText(): String {
-            val shown = if (activeCat == "ALL") allLines else allLines.filter { it.contains("[$activeCat]") }
-            return if (shown.isEmpty()) "(No $activeCat events recorded yet)" else shown.joinToString("\n")
+            val shown = filteredLines()
+            return if (shown.isEmpty()) "(No matching $activeCat events recorded yet)" else shown.joinToString("\n")
         }
 
         val chipBtns = mutableListOf<Pair<String, Button>>()
@@ -2693,20 +2788,36 @@ class MainActivity : Activity() {
                 b.setTextColor(if (sel) t.onAccentContainer else t.textSecondary)
                 b.typeface = Typeface.create(if (sel) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
             }
-            val shownCount = if (activeCat == "ALL") allLines.size else allLines.count { it.contains("[$activeCat]") }
-            metaTv.text = "$shownCount / ${allLines.size} lines · ${totalBytes / 1024L} KB"
-            logTv.text = filteredText()
+            val shown = filteredLines()
+            val errCnt = allLines.count { it.contains("[ERR]") }
+            metaTv.text = "${shown.size}/${allLines.size} lines · ${totalBytes / 1024L} KB · ERR:$errCnt"
+            logTv.text = if (shown.isEmpty()) "(No matching $activeCat events recorded yet)" else shown.joinToString("\n")
             scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         }
 
+        refreshBtn.setOnClickListener {
+            reloadDisk()
+            renderFilter()
+            toast("Refreshed logs")
+        }
+
+        searchInput.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                searchQuery = s?.toString().orEmpty()
+                renderFilter()
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+
         categories.forEach { cat ->
             val b = Button(this).apply {
-                text = cat; isAllCaps = false; setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                setPadding(dp(12), 0, dp(12), 0); minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0; stateListAnimator = null
+                text = cat; isAllCaps = false; setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
+                setPadding(dp(11), 0, dp(11), 0); minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0; stateListAnimator = null
                 setOnClickListener { activeCat = cat; renderFilter() }
             }
             chipBtns.add(cat to b)
-            chipRow.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply { marginEnd = dp(6) })
+            chipRow.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(29)).apply { marginEnd = dp(5) })
         }
         renderFilter()
 

@@ -413,6 +413,12 @@ object IosControlsGallerySheet {
 
             if (ok) {
                 activeRef = WeakReference(dialog)
+                sheet.post {
+                    com.qsstudio.app.config.MicroLogger.log(
+                        "POPUP",
+                        "OPEN tag=ControlsGallery winType=$winType dark=$isDark sheet=${sheet.width}x${sheet.height} screen=${dm.widthPixels}x${dm.heightPixels} catalog=${catalog.size}"
+                    )
+                }
                 rootOverlay.animate().alpha(1f).setDuration(200L).start()
                 sheet.animate()
                     .translationY(0f)
