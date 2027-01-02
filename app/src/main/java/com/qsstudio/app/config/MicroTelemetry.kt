@@ -320,10 +320,15 @@ object MicroTelemetry {
         config: QsConfig,
         versionName: String,
         versionCode: Int,
-        maxLogBytes: Int = 90_000
+        maxLogBytes: Int = 90_000,
+        includeAllUncut: Boolean = false
     ): String {
         val (status, hookDiag, ts) = ConfigStore.getLastStatus(context)
-        val logs = MicroLogger.readRecent(context, maxLogBytes)
+        val logs = if (includeAllUncut) {
+            MicroLogger.readAllUncut(context)
+        } else {
+            MicroLogger.readRecent(context, maxLogBytes)
+        }
         val allLines = if (logs.isBlank()) emptyList() else logs.trimEnd().lines()
         val errLines = allLines.filter { it.contains("[ERR]") }
         val perfLines = allLines.filter { it.contains("[PERF]") }
@@ -335,11 +340,19 @@ object MicroTelemetry {
             config.isIosStyle -> "iOS Control"
             else -> "Axion OS"
         }
-        return buildString {
+        val capErr = if (includeAllUncut) errLines else errLines.takeLast(20)
+        val capPerf = if (includeAllUncut) perfLines else perfLines.takeLast(15)
+        val capTile = if (includeAllUncut) tileLines else tileLines.takeLast(16)
+        val capPopup = if (includeAllUncut) popupLines else popupLines.takeLast(12)
+        val capEdit = if (includeAllUncut) editLines else editLines.takeLast(15)
+        return buildString(logs.length + 16_384) {
             append("==================================================\n")
-            append("QS STUDIO FULL MICRO-DIAGNOSTIC BUNDLE\n")
+            append("QS STUDIO FULL MICRO-DIAGNOSTIC BUNDLE")
+            if (includeAllUncut) append(" (100% UNCUT)")
+            append("\n")
             append("App: v$versionName (build $versionCode)\n")
             append("Style: $styleName | ThemeMode=${config.themeMode} | GlassTint=${config.glassTintMode} | Enabled=${config.enabled} | Bypass=${config.forceBypass}\n")
+            append("Log Bytes On Disk: ${MicroLogger.fileSizeBytes(context)} B | Exported Lines: ${allLines.size}\n")
             append("==================================================\n\n")
             append("--- DEVICE & DISPLAY SPECS ---\n")
             append(buildDeviceSpecBlock(context)).append("\n")
@@ -347,22 +360,26 @@ object MicroTelemetry {
             append("--- SYSTEMUI HOOK DIAGNOSTICS (ts=$ts) ---\n")
             append("Status: ").append(status).append("\n")
             append(hookDiag).append("\n\n")
-            append("--- ERROR SUMMARY (${errLines.size} errors) ---\n")
-            if (errLines.isEmpty()) append("(none)\n\n")
-            else { errLines.takeLast(20).forEach { append(it).append("\n") }; append("\n") }
-            append("--- PERF & FPS SESSIONS (last ${minOf(perfLines.size, 15)} of ${perfLines.size}) ---\n")
-            if (perfLines.isEmpty()) append("(none yet — pull & close QS shade first)\n\n")
-            else { perfLines.takeLast(15).forEach { append(it).append("\n") }; append("\n") }
-            append("--- TILE PRESS & RESPONSE (last ${minOf(tileLines.size, 16)} of ${tileLines.size}) ---\n")
-            if (tileLines.isEmpty()) append("(none)\n\n")
-            else { tileLines.takeLast(16).forEach { append(it).append("\n") }; append("\n") }
-            append("--- POPUPS & OVERLAYS (last ${minOf(popupLines.size, 12)} of ${popupLines.size}) ---\n")
-            if (popupLines.isEmpty()) append("(none)\n\n")
-            else { popupLines.takeLast(12).forEach { append(it).append("\n") }; append("\n") }
-            append("--- EDIT MODE EVENTS (last ${minOf(editLines.size, 15)} of ${editLines.size}) ---\n")
-            if (editLines.isEmpty()) append("(none)\n\n")
-            else { editLines.takeLast(15).forEach { append(it).append("\n") }; append("\n") }
-            append("--- CHRONOLOGICAL MICRO-TRACE TAIL (${allLines.size} lines) ---\n")
+            if (includeAllUncut) {
+                append("--- ACTIVE CONFIG JSON ---\n")
+                append(config.toJson()).append("\n\n")
+            }
+            append("--- ERROR SUMMARY (${capErr.size} of ${errLines.size}) ---\n")
+            if (capErr.isEmpty()) append("(none)\n\n")
+            else { capErr.forEach { append(it).append("\n") }; append("\n") }
+            append("--- PERF & FPS SESSIONS (${capPerf.size} of ${perfLines.size}) ---\n")
+            if (capPerf.isEmpty()) append("(none yet — pull & close QS shade first)\n\n")
+            else { capPerf.forEach { append(it).append("\n") }; append("\n") }
+            append("--- TILE PRESS & RESPONSE (${capTile.size} of ${tileLines.size}) ---\n")
+            if (capTile.isEmpty()) append("(none)\n\n")
+            else { capTile.forEach { append(it).append("\n") }; append("\n") }
+            append("--- POPUPS & OVERLAYS (${capPopup.size} of ${popupLines.size}) ---\n")
+            if (capPopup.isEmpty()) append("(none)\n\n")
+            else { capPopup.forEach { append(it).append("\n") }; append("\n") }
+            append("--- EDIT MODE EVENTS (${capEdit.size} of ${editLines.size}) ---\n")
+            if (capEdit.isEmpty()) append("(none)\n\n")
+            else { capEdit.forEach { append(it).append("\n") }; append("\n") }
+            append("--- FULL CHRONOLOGICAL MICRO-TRACE (${allLines.size} lines, ${if (includeAllUncut) "UNCUT" else "TAIL"}) ---\n")
             append(if (logs.isBlank()) "(No micro-trace logs recorded yet)\n" else logs)
         }
     }

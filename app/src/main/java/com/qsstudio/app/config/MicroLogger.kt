@@ -184,6 +184,28 @@ object MicroLogger {
         }
     }
 
+    /** Reads 100% of both rotated and active micro-trace log files with zero truncation. */
+    fun readAllUncut(context: Context): String {
+        flushNow()
+        synchronized(MicroLogger::class.java) {
+            return runCatching {
+                val dir = context.filesDir ?: return@runCatching ""
+                val prev = File(dir, PREV_LOG_FILE)
+                val cur = File(dir, LOG_FILE)
+                val totalCap = ((if (prev.exists()) prev.length() else 0L) +
+                    (if (cur.exists()) cur.length() else 0L)).coerceIn(0L, 12_000_000L).toInt()
+                val sb = StringBuilder(totalCap)
+                if (prev.exists() && prev.length() > 0L) {
+                    sb.append(prev.readText(Charsets.UTF_8))
+                }
+                if (cur.exists() && cur.length() > 0L) {
+                    sb.append(cur.readText(Charsets.UTF_8))
+                }
+                sb.toString()
+            }.getOrDefault("")
+        }
+    }
+
     fun readRecent(context: Context, maxBytes: Int = 260_000): String {
         flushNow()
         synchronized(MicroLogger::class.java) {

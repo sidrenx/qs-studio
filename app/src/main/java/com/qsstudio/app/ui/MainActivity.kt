@@ -1846,21 +1846,17 @@ class MainActivity : Activity() {
             actionItem("Micro-trace logs", "Search, filter by category (PERF, TILE, POPUP, EDIT, ERR...)", "${kb} KB") {
                 showMicroLogsDialog()
             }
-            actionItem("Save full report (.txt) to Downloads", "Exports complete uncut logs & specs (no clipboard cutoff)", null, titleColor = t.accent) {
-                val bundle = MicroTelemetry.buildFullDiagnosticBundle(this@MainActivity, config, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, maxLogBytes = 1_500_000)
-                val savedPath = MicroTelemetry.saveBundleToDownloads(this@MainActivity, bundle, BuildConfig.VERSION_NAME)
-                if (savedPath != null) toast("Saved to $savedPath (${bundle.length / 1024} KB)")
-                else toast("Save failed — use Copy or Share instead")
+            actionItem("Save full report (.txt) to Downloads", "Exports 100% uncut logs, config & specs (zero cuts)", null, titleColor = t.accent) {
+                saveUncutReportToDownloads()
             }
-            actionItem("Copy full bug report bundle", "Compact rollups + recent logs for quick paste", null) {
+            actionItem("Share full report (.txt file)", "Share complete uncut .txt attachment via share sheet", null) {
+                shareDiagnosticTxtFile()
+            }
+            actionItem("Copy compact bug report", "Rollups + recent tail for quick clipboard paste", null) {
                 val bundle = MicroTelemetry.buildFullDiagnosticBundle(this@MainActivity, config, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("QS Studio Full Bug Report", bundle))
-                toast("Full diagnostic bundle copied (${bundle.length / 1024} KB)")
-            }
-            actionItem("Share full bug report", "Send complete diagnostics & micro-trace via share sheet", null) {
-                val bundle = MicroTelemetry.buildFullDiagnosticBundle(this@MainActivity, config, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
-                shareText("QS Studio Bug Report v${BuildConfig.VERSION_NAME}", bundle)
+                toast("Compact diagnostic bundle copied (${bundle.length / 1024} KB)")
             }
             actionItem("Capture device & RAM snapshot now", "Write a fresh hardware, display & memory snapshot into logs", null) {
                 MicroLogger.log("DEV", "MANUAL_SNAPSHOT ${MicroTelemetry.buildDeviceSpecBlock(this@MainActivity).replace("\n", " | ")}")
@@ -2695,9 +2691,8 @@ class MainActivity : Activity() {
                     cm.setPrimaryClip(ClipData.newPlainText("QS Studio Diagnostics", fullReport))
                     toast("Diagnostics copied")
                 }
-                .setNeutralButton("Full bundle") { _, _ ->
-                    val bundle = MicroTelemetry.buildFullDiagnosticBundle(this, config, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
-                    shareText("QS Studio Diagnostics v${BuildConfig.VERSION_NAME}", bundle)
+                .setNeutralButton("Save .txt") { _, _ ->
+                    saveUncutReportToDownloads()
                 }
                 .setNegativeButton("Close", null),
             t
@@ -3210,6 +3205,56 @@ class MainActivity : Activity() {
     private fun openReleasesInBrowser(url: String) {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
             .onFailure { toast("Unable to open browser: ${it.message}") }
+    }
+
+    private fun saveUncutReportToDownloads() {
+        toast("Exporting 100% uncut logs to Downloads...")
+        Thread {
+            val bundle = MicroTelemetry.buildFullDiagnosticBundle(
+                this, config, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, includeAllUncut = true
+            )
+            val savedPath = MicroTelemetry.saveBundleToDownloads(this, bundle, BuildConfig.VERSION_NAME)
+            val lines = if (bundle.isEmpty()) 0 else bundle.count { it == '\n' } + 1
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (savedPath != null) {
+                    toast("Saved uncut ($lines lines · ${bundle.length / 1024} KB) -> $savedPath")
+                } else {
+                    toast("Save failed — use Share .txt file instead")
+                }
+            }
+        }.start()
+    }
+
+    private fun shareDiagnosticTxtFile() {
+        toast("Preparing full uncut .txt report...")
+        Thread {
+            val bundle = MicroTelemetry.buildFullDiagnosticBundle(
+                this, config, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, includeAllUncut = true
+            )
+            val outFile = com.qsstudio.app.update.ApkFileProvider.reportFile(this)
+            val ok = runCatching { outFile.writeText(bundle, Charsets.UTF_8); true }.getOrDefault(false)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (!ok) {
+                    toast("Failed to prepare .txt report")
+                    return@runOnUiThread
+                }
+                val uri = com.qsstudio.app.update.ApkFileProvider.uriForReportTxt()
+                runCatching {
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "QS Studio Full Uncut Logs v${BuildConfig.VERSION_NAME}")
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        clipData = ClipData.newRawUri("QS Studio Full Uncut Logs", uri)
+                    }
+                    startActivity(Intent.createChooser(intent, "Share uncut logs (.txt)"))
+                }.onFailure {
+                    toast("Share failed: ${it.message}")
+                }
+            }
+        }.start()
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
