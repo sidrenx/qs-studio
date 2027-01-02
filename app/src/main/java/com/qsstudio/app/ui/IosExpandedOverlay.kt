@@ -103,6 +103,7 @@ object IosExpandedOverlay {
             }
             dialog.window?.apply {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setWindowAnimations(0)
                 setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 setDimAmount(if (isDark) 0.45f else 0.24f)
@@ -151,24 +152,27 @@ object IosExpandedOverlay {
                 if (!dismissing) {
                     dismissing = true
                     val mv = morphView
-                    if (mv != null) {
+                    val dismissDur = (IosControlSpec.MORPH_DISMISS_MS + 40L).coerceAtMost(240L)
+                if (mv != null) {
                         mv.animate().cancel()
                         mv.animate()
-                            .translationX(startTx)
-                            .translationY(startTy)
-                            .scaleX(startSx)
-                            .scaleY(startSy)
+                            .translationX(startTx * 0.72f)
+                            .translationY(startTy * 0.72f + 16f * d)
+                            .scaleX((startSx * 0.96f).coerceAtLeast(0.5f))
+                            .scaleY((startSy * 0.96f).coerceAtLeast(0.5f))
                             .alpha(0f)
-                            .setDuration(IosControlSpec.MORPH_DISMISS_MS)
-                            .setInterpolator(DecelerateInterpolator(1.6f))
+                            .setDuration(dismissDur)
+                            .setInterpolator(BentoMotion.emphasizedAccel)
                             .withEndAction { runCatching { dialog.dismiss() } }
                             .start()
                     } else {
                         runCatching { dialog.dismiss() }
                     }
+                    rootOverlay.animate().cancel()
                     rootOverlay.animate()
                         .alpha(0f)
-                        .setDuration(IosControlSpec.MORPH_DISMISS_MS)
+                        .setDuration(dismissDur)
+                        .setInterpolator(DecelerateInterpolator())
                         .start()
                 }
             }
@@ -266,25 +270,27 @@ object IosExpandedOverlay {
                             startSx = 0.82f
                             startSy = 0.82f
                         }
-                        content.translationX = startTx
-                        content.translationY = startTy
+                        content.translationX = startTx * 0.85f
+                        content.translationY = startTy * 0.85f
                         content.scaleX = startSx
                         content.scaleY = startSy
-                        content.alpha = 0.6f
+                        content.alpha = 0f
 
+                        rootOverlay.animate().cancel()
                         rootOverlay.animate()
                             .alpha(1f)
-                            .setDuration(220L)
-                            .setInterpolator(DecelerateInterpolator())
+                            .setDuration(260L)
+                            .setInterpolator(BentoMotion.emphasizedDecel)
                             .start()
+                        content.animate().cancel()
                         content.animate()
                             .translationX(0f)
                             .translationY(0f)
                             .scaleX(1f)
                             .scaleY(1f)
                             .alpha(1f)
-                            .setDuration(IosControlSpec.MORPH_DURATION_MS)
-                            .setInterpolator(OvershootInterpolator(0.75f))
+                            .setDuration((IosControlSpec.MORPH_DURATION_MS + 40L).coerceAtMost(340L))
+                            .setInterpolator(BentoMotion.emphasizedDecel)
                             .start()
                         return true
                     }

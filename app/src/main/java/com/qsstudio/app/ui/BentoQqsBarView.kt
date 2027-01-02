@@ -224,6 +224,7 @@ class BentoQqsBarView(
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration?) {
         super.onConfigurationChanged(newConfig)
+        val prevNight = lastUiNightMask
         lastWidthPx = -1
         cachedGridHeightPx = -1
         com.qsstudio.app.config.MicroLogger.log("QQS", "onConfigChanged orient=${newConfig?.orientation} uiMode=${newConfig?.uiMode} w=$width h=$height")
@@ -232,8 +233,14 @@ class BentoQqsBarView(
             if (w > 0) {
                 lastWidthPx = w
                 lastOrientation = resources.configuration.orientation
-                lastUiNightMask = currentNightMask()
+                val nextNight = currentNightMask()
+                lastUiNightMask = nextNight
                 rebuildSafe(w)
+                if (prevNight != -1 && prevNight != nextNight && isShown) {
+                    alpha = 0.25f
+                    animate().cancel()
+                    animate().alpha(1f).setDuration(260L).setInterpolator(BentoMotion.emphasizedDecel).start()
+                }
             }
         }
     }
@@ -244,6 +251,24 @@ class BentoQqsBarView(
     }
 
     private fun openExpandedMediaPopup(accent: Int, activeIcon: Int) {
+        if (config.isIosStyle) {
+            val pal = currentPalette()
+            IosExpandedOverlay.showMedia(
+                context = context,
+                bridge = bridge,
+                anchorView = mediaCards.firstOrNull() ?: compactMedias.firstOrNull(),
+                isDark = pal.isDark,
+                tinted = config.isGlassTinted,
+                trimLetterbox = config.mediaTrimLetterbox,
+                hapticsEnabled = config.sliderHaptics,
+                onChanged = {
+                    refreshMedia()
+                    val vp = bridge.getVolumeProgress()
+                    volumeSliders.forEach { it.progress = vp }
+                }
+            )
+            return
+        }
         SystemUiDialogs.showExpandedMediaDialog(
             context = context,
             readMedia = { bridge.readMediaState() },
@@ -408,7 +433,9 @@ class BentoQqsBarView(
                             cardPaddingPx = dp(config.mediaPadding)
                             accentColor = if (st?.activeBgHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeBgHex, accent) else accent
                             activeIconColor = if (st?.activeIconHex?.isNotEmpty() == true) QsConfig.parseColorSafe(st.activeIconHex, activeIcon) else activeIcon
-                            mediaStyle = config.mediaStyle
+                            mediaStyle = if (config.isIosStyle) 6 else config.mediaStyle
+                    iosDark = pal.isDark
+                    iosTinted = config.isGlassTinted
                             artDimPercent = config.mediaArtDim
                             showSeekBar = config.mediaShowSeekBar
                             trimLetterbox = config.mediaTrimLetterbox

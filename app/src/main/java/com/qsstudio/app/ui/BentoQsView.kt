@@ -1818,6 +1818,7 @@ class BentoQsView(
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
+        val prevNight = lastUiNightMask
         lastBuiltWidthPx = -1
         lastResolvedTopClearance = -1
         com.qsstudio.app.config.MicroLogger.log("FULL", "onConfigChanged orient=${newConfig?.orientation} uiMode=${newConfig?.uiMode} w=$width h=$height")
@@ -1826,9 +1827,24 @@ class BentoQsView(
             if (w > 0) {
                 lastBuiltWidthPx = w
                 lastBuiltOrientation = resources.configuration.orientation
-                lastUiNightMask = currentNightMask()
+                val nextNight = currentNightMask()
+                lastUiNightMask = nextNight
                 applyPanelBackground()
                 rebuildLayoutSafe(w)
+                if (prevNight != -1 && prevNight != nextNight && visibility == View.VISIBLE) {
+                    val content = activeContentHost()
+                    content.animate().cancel()
+                    content.alpha = 0.25f
+                    content.scaleX = 0.985f
+                    content.scaleY = 0.985f
+                    content.animate()
+                        .alpha(1f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(260L)
+                        .setInterpolator(BentoMotion.emphasizedDecel)
+                        .start()
+                }
             }
         }
     }
