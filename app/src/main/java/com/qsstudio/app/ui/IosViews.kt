@@ -145,6 +145,8 @@ object IosTiltLighting : SensorEventListener {
     private var sensorManager: SensorManager? = null
     private var active = false
     private var lastEmitMs = 0L
+    private var lastMotionMs = 0L
+    private var isSleeping = false
     private var lastEmittedX = 0f
     private var lastEmittedY = 0f
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
@@ -184,10 +186,18 @@ object IosTiltLighting : SensorEventListener {
         lightY = lightY * 0.80f + targetY * 0.20f
 
         val now = android.os.SystemClock.uptimeMillis()
+        val dx = kotlin.math.abs(lightX - lastEmittedX)
+        val dy = kotlin.math.abs(lightY - lastEmittedY)
+        val wakeThresh = if (isSleeping) 0.055f else 0.028f
+        if (dx < wakeThresh && dy < wakeThresh) {
+            if (!isSleeping && lastMotionMs > 0L && (now - lastMotionMs) > 2200L) {
+                isSleeping = true
+            }
+            return
+        }
+        isSleeping = false
+        lastMotionMs = now
         if (now - lastEmitMs < 34L) return
-        if (kotlin.math.abs(lightX - lastEmittedX) < 0.025f &&
-            kotlin.math.abs(lightY - lastEmittedY) < 0.025f
-        ) return
         lastEmitMs = now
         lastEmittedX = lightX
         lastEmittedY = lightY

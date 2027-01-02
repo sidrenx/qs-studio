@@ -99,6 +99,17 @@ class BentoQsView(
     private var panelTintDrawable: android.graphics.drawable.Drawable? = null
     private var lastBgAlpha255: Int = 255
     private var lastResolvedTopClearance: Int = -1
+    private var isWallpaperBright: Boolean = false
+
+    private fun refreshWallpaperBrightness() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O_MR1) return
+        runCatching {
+            val wm = android.app.WallpaperManager.getInstance(context)
+            val wc = wm.getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM) ?: return@runCatching
+            val primary = wc.primaryColor.toArgb()
+            isWallpaperBright = Color.luminance(primary) > 0.62
+        }
+    }
     private var lastExpProgress: Float = 0f
     private var lastExpVel: Float = 0f
     private var lastExpClosing: Boolean = false
@@ -359,6 +370,10 @@ class BentoQsView(
         content.scaleY = 1f
         if (iosDots.visibility == View.VISIBLE) iosDots.alpha = 0f
         iosRail?.alpha = 0f
+        if (config.isIosStyle) {
+            IosTiltLighting.removeListener(tiltRefreshCb)
+            IosTiltLighting.stop()
+        }
         if (config.isOneUiStyle) {
             oneUiPanelView?.setElasticExpansion(0f, 0f, 0f, false)
         } else {
@@ -1176,6 +1191,10 @@ class BentoQsView(
     private val autoBrightControls = mutableListOf<ControlHolder>()
     private val volMuteControls = mutableListOf<ControlHolder>()
     private var dateTextView: TextView? = null
+    private var iosPrivacyPill: LinearLayout? = null
+    private var iosPrivacyDotCam: View? = null
+    private var iosPrivacyDotMic: View? = null
+    private var iosPrivacyLabel: TextView? = null
     private val tileHolders = mutableListOf<TileHolder>()
 
     private data class TileHolder(
@@ -1597,6 +1616,7 @@ class BentoQsView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        refreshWallpaperBrightness()
         requestApplyInsets()
         ensureLayoutBuilt()
         post {
@@ -1775,7 +1795,7 @@ class BentoQsView(
         if (config.isIosStyle) {
             val tokens = config.tokens()
             val scrimColor = com.qsstudio.app.config.IosSemanticColors.panelScrimColor(pal.isDark)
-            val dimA = com.qsstudio.app.config.IosSemanticColors.panelScrimAlpha(pal.isDark, config.isGlassTinted)
+            val dimA = com.qsstudio.app.config.IosSemanticColors.panelScrimAlpha(pal.isDark, config.isGlassTinted, isWallpaperBright)
             val tint = GradientDrawable().apply {
                 setColor(QsConfig.applyAlpha(scrimColor, dimA))
                 if (cardRadiusPx > 0f) cornerRadius = cardRadiusPx
@@ -1957,6 +1977,10 @@ class BentoQsView(
         volMuteControls.forEach { it.stateAnim?.cancel(); it.stateAnim = null }
         volMuteControls.clear()
         dateTextView = null
+        iosPrivacyPill = null
+        iosPrivacyDotCam = null
+        iosPrivacyDotMic = null
+        iosPrivacyLabel = null
 
         val pal = currentPalette()
         val isLand = isLandscapeView()
@@ -2012,7 +2036,7 @@ class BentoQsView(
         val effectiveCellSize = if (isLand) cellW.coerceAtMost(maxLandCell) else cellW
         val rawTileW = (effectiveCellSize * (config.tileWidthPercent / 100f)).roundToInt().coerceAtLeast(dp(40))
         val baseRowUnitH = if (config.isIosStyle) {
-            if (isLand) minOf(cellW, dp(if (isSplitLand) 74 else 60)) else cellW
+            if (isLand) minOf(cellW, dp(if (isSplitLand) 70 else 64)) else cellW
         } else if (isLand) {
             minOf(if (config.tileSquareLock) rawTileW else dp(config.tileHeight), dp(if (isSplitLand) 86 else 62))
         } else {
@@ -2257,7 +2281,58 @@ class BentoQsView(
                         if (!isTouchGuarded()) bridge.openPowerMenu()
                     }
                 }
+                val privGlass = IosGlassDrawable(
+                    fillColor = IosSemanticColors.inactiveTileFill(pal.isDark, config.isGlassTinted),
+                    radiusPx = dpF(14),
+                    smoothing = 0.6f,
+                    tokens = config.tokens(),
+                    density = density,
+                    isDark = pal.isDark
+                )
+                val dotCam = View(context).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(com.qsstudio.app.config.IosControlSpec.COLOR_GREEN)
+                    }
+                    visibility = View.GONE
+                }
+                val dotMic = View(context).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(com.qsstudio.app.config.IosControlSpec.COLOR_ORANGE)
+                    }
+                    visibility = View.GONE
+                }
+                val privLbl = TextView(context).apply {
+                    setTextColor(if (pal.isDark) Color.WHITE else IosSemanticColors.darkInk())
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+                    maxLines = 1
+                }
+                val privPill = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = privGlass
+                    setPadding(dp(10), dp(5), dp(11), dp(5))
+                    visibility = View.GONE
+                    addView(dotCam, LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(5) })
+                    addView(dotMic, LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(5) })
+                    addView(privLbl)
+                    setOnClickListener {
+                        if (!isTouchGuarded()) {
+                            if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                            bridge.openTileSettings("cameratoggle")
+                        }
+                    }
+                }
+                iosPrivacyPill = privPill
+                iosPrivacyDotCam = dotCam
+                iosPrivacyDotMic = dotMic
+                iosPrivacyLabel = privLbl
+
                 header.addView(addBtn, LinearLayout.LayoutParams(btnSize, btnSize))
+                header.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+                header.addView(privPill, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
                 header.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
                 header.addView(powerBtn, LinearLayout.LayoutParams(btnSize, btnSize))
             } else {
@@ -3171,7 +3246,7 @@ class BentoQsView(
                 setOnLongClickListener {
                     if (isTouchGuarded()) return@setOnLongClickListener true
                     if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
-                    bridge.longClickTile(spec)
+                    if (isIosFocusSpec(spec)) showIosFocusOverlay(this) else bridge.longClickTile(spec)
                     true
                 }
             }
@@ -3211,7 +3286,7 @@ class BentoQsView(
                 setOnLongClickListener {
                     if (isTouchGuarded()) return@setOnLongClickListener true
                     if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
-                    bridge.openTileDialog(spec)
+                    if (isIosFocusSpec(spec)) showIosFocusOverlay(this) else bridge.openTileDialog(spec)
                     true
                 }
             }
@@ -3231,7 +3306,7 @@ class BentoQsView(
                 setOnLongClickListener {
                     if (isTouchGuarded()) return@setOnLongClickListener true
                     if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
-                    bridge.openTileDialog(spec)
+                    if (isIosFocusSpec(spec)) showIosFocusOverlay(this) else bridge.openTileDialog(spec)
                     true
                 }
             }
@@ -3469,6 +3544,28 @@ class BentoQsView(
             }
         } else {
             applyColors(targetRoot, targetBadge, targetIcon, targetTitle)
+        }
+        if (animate && holder.animInitialized && active != holder.curActive) {
+            val s = holder.spec.lowercase()
+            holder.iconView.animate().cancel()
+            if (s.contains("rotat")) {
+                val startRot = holder.iconView.rotation % 360f
+                holder.iconView.rotation = startRot
+                holder.iconView.animate()
+                    .rotation(startRot + if (active) 360f else -360f)
+                    .setDuration(380L)
+                    .setInterpolator(BentoMotion.emphasizedDecel)
+                    .start()
+            } else {
+                holder.iconView.scaleX = 0.84f
+                holder.iconView.scaleY = 0.84f
+                holder.iconView.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(230L)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(1.8f))
+                    .start()
+            }
         }
         holder.animInitialized = true
         holder.curActive = active
@@ -3929,6 +4026,7 @@ class BentoQsView(
         updateTopClearance()
         val isLand = isLandscapeView()
         dateTextView?.text = if (config.showHeaderDate || isLand) formatToday() else ""
+        refreshIosPrivacyPill()
         tileHolders.forEach { applyTileState(it, bridge.readTileState(it.spec)) }
         refreshControls()
         refreshSliders()
@@ -4391,6 +4489,50 @@ class BentoQsView(
             hapticsEnabled = config.sliderHaptics,
             onChanged = {
                 connectivityViews.forEach { it.refresh() }
+                refreshAllStates()
+            }
+        )
+    }
+
+    private fun isIosFocusSpec(spec: String): Boolean {
+        val s = spec.lowercase()
+        return s == "dnd" || s == "modes" || s == "zen" || s.contains("focus")
+    }
+
+    private fun refreshIosPrivacyPill() {
+        val pill = iosPrivacyPill ?: return
+        if (!config.isIosStyle || isEditing) {
+            pill.visibility = View.GONE
+            return
+        }
+        val camOn = bridge.isCameraActiveNow()
+        val micOn = bridge.isMicActiveNow()
+        if (!camOn && !micOn) {
+            pill.visibility = View.GONE
+            return
+        }
+        iosPrivacyDotCam?.visibility = if (camOn) View.VISIBLE else View.GONE
+        iosPrivacyDotMic?.visibility = if (micOn) View.VISIBLE else View.GONE
+        iosPrivacyLabel?.text = when {
+            camOn && micOn -> "Camera & Mic"
+            camOn -> "Camera"
+            else -> "Mic"
+        }
+        pill.visibility = View.VISIBLE
+    }
+
+    private fun showIosFocusOverlay(anchor: View? = null) {
+        val pal = currentPalette()
+        IosExpandedOverlay.showFocus(
+            context = context,
+            bridge = bridge,
+            anchorView = anchor,
+            isDark = pal.isDark,
+            tinted = config.isGlassTinted,
+            hapticsEnabled = config.sliderHaptics,
+            onChanged = {
+                refreshTile("dnd")
+                refreshTile("modes")
                 refreshAllStates()
             }
         )

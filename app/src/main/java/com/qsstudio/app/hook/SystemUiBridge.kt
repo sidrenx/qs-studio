@@ -78,6 +78,8 @@ class SystemUiBridge(
     @Volatile private var torchOverrideUntilMs: Long = 0L
     private var torchCameraId: String? = null
     private var torchCallback: CameraManager.TorchCallback? = null
+    private var cameraAvailCallback: CameraManager.AvailabilityCallback? = null
+    private val busyCameras = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile var torchMaxLevel: Int = 1
         private set
     @Volatile private var torchCurrentLevel: Int = 0
@@ -138,6 +140,11 @@ class SystemUiBridge(
             runCatching { cameraManager?.unregisterTorchCallback(cb) }
         }
         torchCallback = null
+        cameraAvailCallback?.let { cb ->
+            runCatching { cameraManager?.unregisterAvailabilityCallback(cb) }
+        }
+        cameraAvailCallback = null
+        busyCameras.clear()
         torchCallbackRegistered = false
         cachedMediaController = null
         cachedMediaToken = null
@@ -251,6 +258,16 @@ class SystemUiBridge(
             torchCallback = cb
             cm.registerTorchCallback(cb, mainHandler)
             torchCallbackRegistered = true
+            val availCb = object : CameraManager.AvailabilityCallback() {
+                override fun onCameraAvailable(cameraId: String) {
+                    busyCameras.remove(cameraId)
+                }
+                override fun onCameraUnavailable(cameraId: String) {
+                    busyCameras.add(cameraId)
+                }
+            }
+            cameraAvailCallback = availCb
+            runCatching { cm.registerAvailabilityCallback(availCb, mainHandler) }
         }
     }
 
@@ -1928,6 +1945,25 @@ class SystemUiBridge(
                 filter == NotificationManager.INTERRUPTION_FILTER_ALARMS
         }.getOrDefault(false)
     }
+
+    fun getDndFilter(): Int = runCatching {
+        notificationManager?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
+    }.getOrDefault(NotificationManager.INTERRUPTION_FILTER_ALL)
+
+    fun setDndFilter(filter: Int) {
+        val nm = notificationManager ?: return
+        runCatching { nm.setInterruptionFilter(filter) }
+        invalidateTileCache("dnd")
+        invalidateTileCache("modes")
+        onTileStateChanged?.invoke("dnd")
+        onTileStateChanged?.invoke("modes")
+    }
+
+    fun isMicActiveNow(): Boolean = runCatching {
+        audioManager?.activeRecordingConfigurations?.isNotEmpty() == true
+    }.getOrDefault(false)
+
+    fun isCameraActiveNow(): Boolean = busyCameras.isNotEmpty()
 
     fun setRingerModeIndex(index: Int) {
         val am = audioManager ?: return

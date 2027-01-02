@@ -55,10 +55,16 @@ import kotlin.math.roundToInt
 object IosExpandedOverlay {
 
     private var activeRef: WeakReference<Dialog>? = null
+    private var activeRootRef: WeakReference<View>? = null
+    private var activeMorphRef: WeakReference<View>? = null
     private var activeCleanup: (() -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun dismissActive() {
+        runCatching { activeMorphRef?.get()?.animate()?.cancel() }
+        runCatching { activeRootRef?.get()?.animate()?.cancel() }
+        activeMorphRef = null
+        activeRootRef = null
         runCatching { activeCleanup?.invoke() }
         activeCleanup = null
         runCatching { activeRef?.get()?.dismiss() }
@@ -225,6 +231,8 @@ object IosExpandedOverlay {
 
             if (ok) {
                 activeRef = WeakReference(dialog)
+                activeRootRef = WeakReference(rootOverlay)
+                activeMorphRef = WeakReference(content)
                 activeCleanup = runCleanupOnce
                 content.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
                     override fun onPreDraw(): Boolean {
@@ -1058,6 +1066,199 @@ object IosExpandedOverlay {
 
             syncNow?.invoke()
             mainHandler.postDelayed(ticker, 800L)
+            card
+        }
+    }
+
+    /**
+     * 4) Focus / Do Not Disturb Liquid Glass Picker (morphs smoothly from Focus pill).
+     */
+    fun showFocus(
+        context: Context,
+        bridge: SystemUiBridge,
+        anchorView: View?,
+        isDark: Boolean = true,
+        tinted: Boolean = false,
+        hapticsEnabled: Boolean = true,
+        onChanged: () -> Unit = {}
+    ) {
+        val dm = context.resources.displayMetrics
+        val d = dm.density
+        val isLandscape = dm.widthPixels > dm.heightPixels
+        val shortDp = minOf(dm.widthPixels, dm.heightPixels) / d
+        val scale = IosControlSpec.scaleForWidth(shortDp)
+        fun dp(v: Float): Int = (v * d * scale).roundToInt()
+        fun dpF(v: Float): Float = v * d * scale
+
+        val tokens = ThemePresets.Ios26
+        val anchorRect = captureScreenRect(anchorView)
+        val primaryCol = if (isDark) Color.WHITE else IosSemanticColors.darkInk()
+        val secondaryCol = if (isDark) Color.argb(172, 235, 235, 245) else Color.argb(166, 28, 28, 30)
+        val dividerCol = if (isDark) IosSemanticColors.hairlineDivider() else Color.argb(24, 28, 28, 30)
+        val inactiveBadge = IosSemanticColors.inactiveBadge(isDark, tinted)
+        val inactiveIcon = IosSemanticColors.inactiveIcon(isDark)
+
+        data class FocusModeDef(
+            val filter: Int,
+            val title: String,
+            val subtitle: String,
+            val icon: BentoIcon,
+            val activeFill: Int
+        )
+        val modes = listOf(
+            FocusModeDef(
+                android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY,
+                "Do Not Disturb",
+                "Silence notifications, allow priority",
+                BentoIcon.DND,
+                IosControlSpec.COLOR_INDIGO
+            ),
+            FocusModeDef(
+                android.app.NotificationManager.INTERRUPTION_FILTER_ALARMS,
+                "Alarms Only",
+                "Only alarms will sound",
+                BentoIcon.ALARM,
+                IosControlSpec.COLOR_ORANGE
+            ),
+            FocusModeDef(
+                android.app.NotificationManager.INTERRUPTION_FILTER_NONE,
+                "Total Silence",
+                "Mute all sounds & alerts",
+                BentoIcon.SILENT,
+                IosControlSpec.COLOR_RED
+            ),
+            FocusModeDef(
+                android.app.NotificationManager.INTERRUPTION_FILTER_ALL,
+                "Focus Off",
+                "Allow all notifications",
+                BentoIcon.SOUND,
+                IosControlSpec.COLOR_BLUE
+            )
+        )
+
+        showMorphDialog(context, anchorRect, isDark = isDark) { dismissWithAnim ->
+            val cardW = if (isLandscape) {
+                (dm.widthPixels * 0.62f).roundToInt().coerceAtMost((420f * d).roundToInt())
+            } else {
+                dp(320f).coerceAtMost((dm.widthPixels * 0.88f).roundToInt())
+            }
+            val innerW = cardW - dp(32f)
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = IosGlassDrawable(
+                    fillColor = IosSemanticColors.expandedCardFill(isDark),
+                    radiusPx = dpF(IosControlSpec.RADIUS_EXPANDED_CARD_DP),
+                    smoothing = IosControlSpec.SQUIRCLE_SMOOTHING,
+                    tokens = tokens,
+                    density = d,
+                    isDark = isDark
+                )
+                setPadding(dp(16f), dp(16f), dp(16f), dp(14f))
+                isClickable = true
+                applyIosShadow(this, IosControlSpec.SHADOW_EXPANDED_ELEV_DP, if (isDark) 102 else 54)
+            }
+
+            card.addView(TextView(context).apply {
+                text = "Focus"
+                setTextColor(primaryCol)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, dp(10f))
+            }, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+            val curFilter = bridge.getDndFilter()
+            modes.forEachIndexed { idx, m ->
+                if (idx > 0) {
+                    val div = View(context).apply { setBackgroundColor(dividerCol) }
+                    card.addView(div, LinearLayout.LayoutParams(
+                        innerW, (0.5f * d).roundToInt().coerceAtLeast(1)
+                    ).apply { marginStart = dp(54f) })
+                }
+                val isSelected = curFilter == m.filter
+                val badgeSz = dp(42f)
+                val badgeBg = IosGlassDrawable(
+                    if (isSelected) m.activeFill else inactiveBadge,
+                    badgeSz * 0.5f, 0f, tokens, d, isDark = isDark
+                )
+                val iconDr = BentoIconDrawable.forContext(
+                    context, m.icon, if (isSelected) Color.WHITE else inactiveIcon, iosStyle = true
+                )
+                val badge = FrameLayout(context).apply {
+                    background = badgeBg
+                    addView(ImageView(context).apply { setImageDrawable(iconDr) },
+                        FrameLayout.LayoutParams(dp(20f), dp(20f), Gravity.CENTER))
+                }
+                val txtCol = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12f), 0, dp(8f), 0)
+                    addView(TextView(context).apply {
+                        text = m.title
+                        setTextColor(primaryCol)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                        typeface = Typeface.create("sans-serif-medium", if (isSelected) Typeface.BOLD else Typeface.NORMAL)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    addView(TextView(context).apply {
+                        text = m.subtitle
+                        setTextColor(secondaryCol)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                }
+                val checkTv = TextView(context).apply {
+                    text = if (isSelected) "✓" else ""
+                    setTextColor(m.activeFill)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                }
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4f), dp(8f), dp(6f), dp(8f))
+                    addView(badge, LinearLayout.LayoutParams(badgeSz, badgeSz))
+                    addView(txtCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(checkTv, LinearLayout.LayoutParams(dp(24f), dp(24f)))
+                    BentoMotion.attachIosPress(this, 1.03f, { hapticsEnabled }, onDownHaptic = null)
+                    setOnClickListener {
+                        if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                        bridge.setDndFilter(m.filter)
+                        onChanged()
+                        mainHandler.postDelayed({ dismissWithAnim() }, 120L)
+                    }
+                }
+                card.addView(row, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT))
+            }
+
+            // Bottom Settings button
+            val settingsGlass = IosGlassDrawable(
+                IosSemanticColors.inactiveTileFill(isDark, tinted),
+                dpF(20f), 0.6f, tokens, d, isDark = isDark
+            )
+            val settingsBtn = TextView(context).apply {
+                text = "Focus Settings"
+                setTextColor(primaryCol)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = settingsGlass
+                setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+                BentoMotion.attachIosPress(this, 1.04f, { hapticsEnabled }, onDownHaptic = null) { p ->
+                    settingsGlass.setPressedHighlight(p)
+                }
+                setOnClickListener {
+                    if (hapticsEnabled) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.light)
+                    dismissWithAnim()
+                    mainHandler.postDelayed({ bridge.openTileSettings("dnd") }, 140L)
+                }
+            }
+            card.addView(settingsBtn, LinearLayout.LayoutParams(innerW, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10f)
+            })
+
             card
         }
     }

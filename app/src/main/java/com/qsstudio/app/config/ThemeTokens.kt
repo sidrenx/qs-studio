@@ -142,7 +142,7 @@ object ThemePresets {
 object IosSemanticColors {
     data class Active(val fill: Int, val icon: Int)
 
-    private val WHITE92 = Color.argb(235, 255, 255, 255)
+    private val WHITE92 = Color.argb(242, 255, 255, 255) // iOS 26 #F2FFFFFF frosted active tile
     private val IOS_BLUE = Color.parseColor("#007AFF")
     private val IOS_GREEN = Color.parseColor("#34C759")
     private val IOS_ORANGE = Color.parseColor("#FF9500")
@@ -156,14 +156,15 @@ object IosSemanticColors {
         return when {
             s.contains("wifi") || s.contains("internet") -> Active(IOS_BLUE, Color.WHITE)
             s.contains("bt") || s.contains("bluetooth") -> Active(IOS_BLUE, Color.WHITE)
-            s.contains("cast") || s.contains("airdrop") -> Active(IOS_BLUE, Color.WHITE)
+            s.contains("airdrop") || s.contains("quickshare") || s.contains("sharing") -> Active(IOS_BLUE, Color.WHITE)
+            s.contains("cast") -> Active(WHITE92, IOS_BLUE)
             s.contains("cell") || s.contains("mobile") -> Active(IOS_GREEN, Color.WHITE)
             s.contains("hotspot") || s.contains("tether") || s.contains("connectivity") -> Active(IOS_GREEN, Color.WHITE)
             s.contains("airplane") || s.contains("aeroplane") -> Active(IOS_ORANGE, Color.WHITE)
             s.contains("flashlight") || s.contains("torch") -> Active(WHITE92, IOS_BLUE)
             s.contains("saver") || s.contains("battery") -> Active(WHITE92, IOS_YELLOW)
             s.contains("dnd") || s.contains("mode") || s.contains("zen") || s.contains("focus") -> Active(WHITE92, IOS_INDIGO)
-            s.contains("rotation") || s.contains("silent") -> Active(WHITE92, IOS_RED)
+            s.contains("rotation") || s.contains("silent") || s.contains("sound") || s.contains("ringer") -> Active(WHITE92, IOS_RED)
             s.contains("alarm") || s.contains("timer") -> Active(WHITE92, IOS_ORANGE)
             s.contains("dark") || s.contains("night") -> Active(WHITE92, if (s.contains("night")) IOS_ORANGE else IOS_BLACK)
             s.contains("screenrecord") || s.contains("screen_record") -> Active(WHITE92, IOS_RED)
@@ -197,9 +198,9 @@ object IosSemanticColors {
     fun panelScrimColor(isDark: Boolean): Int =
         if (isDark) Color.BLACK else Color.parseColor("#EEF2F7")
 
-    fun panelScrimAlpha(isDark: Boolean, tinted: Boolean): Int =
+    fun panelScrimAlpha(isDark: Boolean, tinted: Boolean, brightWallpaper: Boolean = false): Int =
         if (isDark) {
-            if (tinted) 118 else 68
+            if (tinted) 118 else if (brightWallpaper) 96 else 68
         } else {
             if (tinted) 108 else 54
         }
