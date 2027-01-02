@@ -141,6 +141,7 @@ object IosTiltLighting : SensorEventListener {
         private set
     @Volatile var lightY: Float = 0f
         private set
+    @Volatile var wallpaperTintColor: Int = Color.TRANSPARENT
 
     private var sensorManager: SensorManager? = null
     private var active = false
@@ -229,7 +230,13 @@ class IosGlassDrawable(
     var isDark: Boolean = true
 ) : Drawable() {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tintBleedPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val depthRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
     private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -322,6 +329,12 @@ class IosGlassDrawable(
         fillPaint.color = fillColor
         canvas.drawPath(path, fillPaint)
         if (hasRim) {
+            val wp = IosTiltLighting.wallpaperTintColor
+            if (wp != Color.TRANSPARENT && Color.alpha(fillColor) < 215) {
+                val bleedA = if (isDark) 22 else 14
+                tintBleedPaint.color = Color.argb(bleedA, Color.red(wp), Color.green(wp), Color.blue(wp))
+                canvas.drawPath(path, tintBleedPaint)
+            }
             canvas.drawPath(path, sheenPaint)
             if (pressHighlight > 0.01f) {
                 val maxA = if (isDark) 62f else 84f
@@ -348,7 +361,13 @@ class IosGlassDrawable(
                 rimMatrix.postTranslate(IosTiltLighting.lightX * w * 0.14f, IosTiltLighting.lightY * h * 0.14f)
                 sh.setLocalMatrix(rimMatrix)
             }
+            // Subtle inner Fresnel depth edge + tilt-reactive specular highlight rim
+            depthRimPaint.strokeWidth = (tokens.rimStrokeDp * density) * 1.9f
+            depthRimPaint.color = if (isDark) Color.argb(24, 0, 0, 0) else Color.argb(18, 28, 28, 30)
+            canvas.drawPath(path, depthRimPaint)
+            rimPaint.alpha = (255f.coerceAtMost(215f + pressHighlight * 40f)).toInt()
             canvas.drawPath(path, rimPaint)
+            rimPaint.alpha = 255
         }
     }
 

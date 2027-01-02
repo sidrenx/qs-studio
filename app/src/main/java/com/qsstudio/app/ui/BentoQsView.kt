@@ -84,6 +84,19 @@ class BentoQsView(
         if (config.isIosStyle && visibility == View.VISIBLE && !isEditing && !elasticSpring.isRunning) {
             tileHolders.forEach { it.glassBg?.invalidateSelf() }
             connectivityViews.forEach { it.invalidate() }
+            mediaCards.forEach { it.invalidate() }
+            volumeSliders.forEach { it.invalidate() }
+            brightnessSliders.forEach { it.invalidate() }
+        }
+    }
+    private var emptyHoldDownX = 0f
+    private var emptyHoldDownY = 0f
+    private var emptyHoldArmed = false
+    private val emptyHoldEditRunnable = Runnable {
+        if (emptyHoldArmed && config.isIosStyle && !isEditing && iosActiveSubPage == 0 && visibility == View.VISIBLE) {
+            emptyHoldArmed = false
+            if (config.sliderHaptics) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.medium)
+            enterEditMode(editShort = false)
         }
     }
     private var iosRevealPlayed = false
@@ -108,6 +121,7 @@ class BentoQsView(
             val wc = wm.getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM) ?: return@runCatching
             val primary = wc.primaryColor.toArgb()
             isWallpaperBright = Color.luminance(primary) > 0.62
+            IosTiltLighting.wallpaperTintColor = primary
         }
     }
     private var lastExpProgress: Float = 0f
@@ -883,6 +897,22 @@ class BentoQsView(
         }
     }
 
+    private fun hitsAnyInteractiveControl(rawX: Float, rawY: Float): Boolean {
+        if (headerSlot.visibility == View.VISIBLE && isRawPointInView(headerSlot, rawX, rawY)) return true
+        if (iosRail?.let { isRawPointInView(it, rawX, rawY, dpF(8)) } == true) return true
+        if (dotsRow.visibility == View.VISIBLE && isRawPointInView(dotsRow, rawX, rawY, dpF(6))) return true
+        if (connectivityViews.any { isRawPointInView(it, rawX, rawY) }) return true
+        if (mediaCards.any { isRawPointInView(it, rawX, rawY) }) return true
+        if (compactMedias.any { isRawPointInView(it, rawX, rawY) }) return true
+        if (volumeSliders.any { isRawPointInView(it, rawX, rawY) }) return true
+        if (brightnessSliders.any { isRawPointInView(it, rawX, rawY) }) return true
+        if (ringerSliders.any { isRawPointInView(it, rawX, rawY) }) return true
+        if (tileHolders.any { isRawPointInView(it.root, rawX, rawY) }) return true
+        if (autoBrightControls.any { isRawPointInView(it.view, rawX, rawY) }) return true
+        if (volMuteControls.any { isRawPointInView(it.view, rawX, rawY) }) return true
+        return false
+    }
+
     private fun isRawPointInView(v: View, rawX: Float, rawY: Float, padPx: Float = 0f): Boolean {
         if (v.visibility != View.VISIBLE || v.width <= 0 || v.height <= 0) return false
         v.getLocationOnScreen(dragLoc)
@@ -911,7 +941,40 @@ class BentoQsView(
             if (isEditing) parent?.requestDisallowInterceptTouchEvent(true)
             return super.dispatchTouchEvent(ev)
         }
-        if (!isEditing) return super.dispatchTouchEvent(ev)
+        if (!isEditing) {
+            if (config.isIosStyle && iosActiveSubPage == 0) {
+                when (ev.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        removeCallbacks(emptyHoldEditRunnable)
+                        emptyHoldArmed = false
+                        val rx = ev.rawX
+                        val ry = ev.rawY
+                        if (!hitsAnyInteractiveControl(rx, ry)) {
+                            emptyHoldDownX = rx
+                            emptyHoldDownY = ry
+                            emptyHoldArmed = true
+                            postDelayed(emptyHoldEditRunnable, com.qsstudio.app.config.IosControlSpec.EDIT_EMPTY_HOLD_MS)
+                        }
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        if (emptyHoldArmed) {
+                            val dMax = maxOf(kotlin.math.abs(ev.rawX - emptyHoldDownX), kotlin.math.abs(ev.rawY - emptyHoldDownY))
+                            if (dMax > editTouchSlop) {
+                                emptyHoldArmed = false
+                                removeCallbacks(emptyHoldEditRunnable)
+                            }
+                        }
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        if (emptyHoldArmed) {
+                            emptyHoldArmed = false
+                            removeCallbacks(emptyHoldEditRunnable)
+                        }
+                    }
+                }
+            }
+            return super.dispatchTouchEvent(ev)
+        }
         parent?.requestDisallowInterceptTouchEvent(true)
 
         val rawX = ev.rawX
@@ -1647,6 +1710,8 @@ class BentoQsView(
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(emptyHoldEditRunnable)
+        emptyHoldArmed = false
         elasticSpring.cancel()
         stopIosJiggle()
         IosTiltLighting.removeListener(tiltRefreshCb)

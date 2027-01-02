@@ -147,7 +147,7 @@ object IosTorchOverlay {
             contentCol.addView(iconWrap, LinearLayout.LayoutParams(dpI(52f), dpI(52f)))
 
             val titleTv = TextView(context).apply {
-                text = "Flashlight"
+                text = "Torch"
                 setTextColor(primaryCol)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f * scale)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)

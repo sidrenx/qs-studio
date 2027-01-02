@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -179,7 +180,24 @@ class VerticalSliderView(
     private val iosHandler = Handler(Looper.getMainLooper())
     private var iosLongFired = false
     private var overStretchPx = 0f
-    private var stretchAnim: ValueAnimator? = null
+    private var stretchStartSx = 1f
+    private var stretchStartSy = 1f
+    private var stretchStartTy = 0f
+    private val stretchSpring = BentoMotion.SpringRunner(
+        stiffness = 380f,
+        dampingRatio = 0.72f,
+        valueThreshold = 0.002f,
+        velocityThreshold = 0.02f,
+        onUpdate = { f ->
+            scaleX = stretchStartSx + (1f - stretchStartSx) * f
+            scaleY = stretchStartSy + (1f - stretchStartSy) * f
+            translationY = stretchStartTy * (1f - f)
+        }
+    )
+    private val iosRimMatrix = Matrix()
+    private val iosSpeakerPath = Path()
+    private val iosWaveRect = RectF()
+    private val iosSpeakerFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val iosPath = Path()
     private val iosFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iosTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -360,6 +378,12 @@ class VerticalSliderView(
         }
         canvas.restore()
 
+        iosRimPaint.shader?.let { sh ->
+            iosRimMatrix.reset()
+            iosRimMatrix.setRotate(IosTiltLighting.lightX * 28f + IosTiltLighting.lightY * 12f, w * 0.5f, h * 0.5f)
+            iosRimMatrix.postTranslate(IosTiltLighting.lightX * w * 0.12f, IosTiltLighting.lightY * h * 0.12f)
+            sh.setLocalMatrix(iosRimMatrix)
+        }
         canvas.drawPath(iosPath, iosRimPaint)
 
         val cx = if (isHorizontal) (h / 2f).coerceIn(iconSize / 2f, w / 2f) else w / 2f
@@ -371,7 +395,15 @@ class VerticalSliderView(
             if (iosDark) Color.argb(232, 255, 255, 255) else IosControlSpec.COLOR_DARK_INK
         }
 
-        val activeDr = if (iosIsVolume && p <= 0.02f) muteIconDrawable else iconDrawable
+        if (iosIsVolume) {
+            canvas.save()
+            if (iconBounceScale != 1f) canvas.scale(iconBounceScale, iconBounceScale, cx, cy)
+            drawIosDynamicVolumeGlyph(canvas, cx, cy, iconSize, p, iconCol)
+            canvas.restore()
+            return
+        }
+
+        val activeDr = iconDrawable
         activeDr.iconTint = iconCol
         activeDr.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
 
@@ -392,6 +424,49 @@ class VerticalSliderView(
         } else {
             activeDr.draw(canvas)
         }
+    }
+
+    /** Authentic iOS Control Center volume icon: progressive 0 -> 1 -> 2 -> 3 curved sound waves. */
+    private fun drawIosDynamicVolumeGlyph(canvas: Canvas, cx: Float, cy: Float, size: Float, p: Float, tint: Int) {
+        val u = size / 24f
+        canvas.save()
+        canvas.translate(cx - 12f * u, cy - 12f * u)
+        canvas.scale(u, u)
+
+        iosSpeakerFillPaint.color = tint
+        iosSpeakerPath.reset()
+        iosSpeakerPath.moveTo(3.2f, 9.2f)
+        iosSpeakerPath.lineTo(6.8f, 9.2f)
+        iosSpeakerPath.lineTo(11.0f, 5.4f)
+        iosSpeakerPath.lineTo(11.0f, 18.6f)
+        iosSpeakerPath.lineTo(6.8f, 14.8f)
+        iosSpeakerPath.lineTo(3.2f, 14.8f)
+        iosSpeakerPath.close()
+        canvas.drawPath(iosSpeakerPath, iosSpeakerFillPaint)
+
+        val baseA = Color.alpha(tint)
+        iosWavePaint.strokeWidth = 1.85f
+        if (p <= 0.02f) {
+            iosWavePaint.color = tint
+            canvas.drawLine(14.5f, 9.2f, 19.8f, 14.5f, iosWavePaint)
+            canvas.drawLine(19.8f, 9.2f, 14.5f, 14.5f, iosWavePaint)
+        } else {
+            val w1 = ((p - 0.02f) / 0.16f).coerceIn(0f, 1f)
+            val w2 = ((p - 0.32f) / 0.20f).coerceIn(0f, 1f)
+            val w3 = ((p - 0.64f) / 0.22f).coerceIn(0f, 1f)
+            val waves = floatArrayOf(w1, w2, w3)
+            val radii = floatArrayOf(3.2f, 6.0f, 8.8f)
+            for (i in 0..2) {
+                val f = waves[i]
+                if (f > 0.02f) {
+                    iosWavePaint.color = Color.argb((baseA * f).roundToInt().coerceIn(0, 255), Color.red(tint), Color.green(tint), Color.blue(tint))
+                    val r = radii[i]
+                    iosWaveRect.set(11.6f - r, 12f - r, 11.6f + r, 12f + r)
+                    canvas.drawArc(iosWaveRect, -48f, 96f, false, iosWavePaint)
+                }
+            }
+        }
+        canvas.restore()
     }
 
     /**
@@ -577,7 +652,7 @@ class VerticalSliderView(
         if (!isEnabled) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                stretchAnim?.cancel()
+                stretchSpring.cancel()
                 downX = event.x
                 downY = event.y
                 dragStartProg = progress
@@ -778,32 +853,23 @@ class VerticalSliderView(
     }
 
     private fun settleOverStretch() {
-        stretchAnim?.cancel()
+        stretchSpring.cancel()
         if (abs(overStretchPx) < 0.2f && scaleX == 1f && scaleY == 1f && translationY == 0f) {
             overStretchPx = 0f
             return
         }
-        val startSx = scaleX
-        val startSy = scaleY
-        val startTy = translationY
-        stretchAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 280L
-            interpolator = OvershootInterpolator(1.5f)
-            addUpdateListener { va ->
-                val f = va.animatedValue as Float
-                scaleX = startSx + (1f - startSx) * f
-                scaleY = startSy + (1f - startSy) * f
-                translationY = startTy * (1f - f)
-            }
-            start()
-        }
+        stretchStartSx = scaleX
+        stretchStartSy = scaleY
+        stretchStartTy = translationY
         overStretchPx = 0f
+        stretchSpring.snapTo(0f)
+        stretchSpring.setTarget(1f)
     }
 
     override fun onDetachedFromWindow() {
         iosHandler.removeCallbacks(iosPreSwellRunnable)
         iosHandler.removeCallbacks(iosLongRunnable)
-        stretchAnim?.cancel()
+        stretchSpring.cancel()
         bounceAnim?.cancel()
         super.onDetachedFromWindow()
     }

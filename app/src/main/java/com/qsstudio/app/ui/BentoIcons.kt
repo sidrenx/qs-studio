@@ -769,6 +769,53 @@ class BentoIconDrawable(
                 canvas.drawArc(rect, 90f, 180f, true, fillPaint)
                 return true
             }
+            BentoIcon.PREV -> {
+                // SF Symbols backward.fill: twin rounded left triangles
+                val oldJoin = strokePaint.strokeJoin
+                strokePaint.strokeWidth = 1.6f
+                strokePaint.strokeJoin = Paint.Join.ROUND
+                path.reset()
+                path.moveTo(11.6f, 7.0f); path.lineTo(4.2f, 12.0f); path.lineTo(11.6f, 17.0f); path.close()
+                canvas.drawPath(path, fillPaint); canvas.drawPath(path, strokePaint)
+                path.reset()
+                path.moveTo(19.8f, 7.0f); path.lineTo(12.4f, 12.0f); path.lineTo(19.8f, 17.0f); path.close()
+                canvas.drawPath(path, fillPaint); canvas.drawPath(path, strokePaint)
+                strokePaint.strokeJoin = oldJoin
+                return true
+            }
+            BentoIcon.NEXT -> {
+                // SF Symbols forward.fill: twin rounded right triangles
+                val oldJoin = strokePaint.strokeJoin
+                strokePaint.strokeWidth = 1.6f
+                strokePaint.strokeJoin = Paint.Join.ROUND
+                path.reset()
+                path.moveTo(4.2f, 7.0f); path.lineTo(11.6f, 12.0f); path.lineTo(4.2f, 17.0f); path.close()
+                canvas.drawPath(path, fillPaint); canvas.drawPath(path, strokePaint)
+                path.reset()
+                path.moveTo(12.4f, 7.0f); path.lineTo(19.8f, 12.0f); path.lineTo(12.4f, 17.0f); path.close()
+                canvas.drawPath(path, fillPaint); canvas.drawPath(path, strokePaint)
+                strokePaint.strokeJoin = oldJoin
+                return true
+            }
+            BentoIcon.PLAY -> {
+                // SF Symbols play.fill: soft rounded triangle
+                val oldJoin = strokePaint.strokeJoin
+                strokePaint.strokeWidth = 2.0f
+                strokePaint.strokeJoin = Paint.Join.ROUND
+                path.reset()
+                path.moveTo(7.4f, 5.6f); path.lineTo(18.6f, 12.0f); path.lineTo(7.4f, 18.4f); path.close()
+                canvas.drawPath(path, fillPaint); canvas.drawPath(path, strokePaint)
+                strokePaint.strokeJoin = oldJoin
+                return true
+            }
+            BentoIcon.PAUSE -> {
+                // SF Symbols pause.fill: rounded twin capsules
+                rect.set(6.2f, 5.0f, 10.4f, 19.0f)
+                canvas.drawRoundRect(rect, 2.0f, 2.0f, fillPaint)
+                rect.set(13.6f, 5.0f, 17.8f, 19.0f)
+                canvas.drawRoundRect(rect, 2.0f, 2.0f, fillPaint)
+                return true
+            }
             else -> return false
         }
     }

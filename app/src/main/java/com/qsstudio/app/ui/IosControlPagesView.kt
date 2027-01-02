@@ -1,12 +1,17 @@
 package com.qsstudio.app.ui
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
@@ -23,8 +28,9 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * iOS 26 Dedicated Control Center Sub-Pages (driven by the right-edge IosPageIndicatorRail):
- * - Sub-page 0 (Rail index 1): Full-screen Liquid Glass Now Playing
+ * iOS 26 Dedicated Control Center Sub-Pages (driven by the right-edge IosPageIndicatorRail)
+ * using real iOS Liquid Glass design/behavior with native Android tile names:
+ * - Sub-page 0 (Rail index 1): Full-screen Liquid Glass Media Player (interactive scrubber + volume bar)
  * - Sub-page 1 (Rail index 2): Full-screen Live Connectivity Grid (8 real hardware toggles)
  */
 class IosControlPagesView(
@@ -49,14 +55,15 @@ class IosControlPagesView(
     private val pages = ArrayList<View>(2)
     private var activeSubIndex = 0
 
+    // Media page refs
     private val mediaArt = ImageView(context)
     private val mediaTitle = TextView(context)
     private val mediaArtist = TextView(context)
     private val mediaPlayBtn = ImageView(context)
     private val mediaElapsed = TextView(context)
     private val mediaRemaining = TextView(context)
-    private val mediaProgressTrack = FrameLayout(context)
-    private val mediaProgressFill = View(context)
+    private lateinit var mediaScrubber: SubPageGlassBar
+    private lateinit var mediaVolumeBar: SubPageGlassBar
     private var mediaDurationMs = 0L
     private var lastArtId = -1
     private var lastArtGen = -1
@@ -115,6 +122,9 @@ class IosControlPagesView(
 
     fun refreshLive() {
         applyMediaState(bridge.readMediaState())
+        if (::mediaVolumeBar.isInitialized && !mediaVolumeBar.isDragging) {
+            mediaVolumeBar.setExternalProgress(bridge.getVolumeProgress())
+        }
         refreshConnectivity()
     }
 
@@ -127,7 +137,7 @@ class IosControlPagesView(
             ref.badgeGlass.invalidateSelf()
             ref.iconDr.iconTint = if (active) sem.icon else IosSemanticColors.inactiveIcon(isDark)
             ref.iconDr.invalidateSelf()
-            ref.titleTv.text = ref.fallbackTitle
+            ref.titleTv.text = st?.label?.takeIf { it.isNotBlank() } ?: ref.fallbackTitle
             ref.subTv.text = st?.subtitle?.takeIf { it.isNotBlank() } ?: if (active) "On" else "Off"
         }
     }
@@ -145,19 +155,17 @@ class IosControlPagesView(
             )
         )
         mediaDurationMs = state.durationMs
-        mediaElapsed.text = formatTime(state.positionMs)
-        val rem = (state.durationMs - state.positionMs).coerceAtLeast(0L)
-        mediaRemaining.text = "-${formatTime(rem)}"
-        val ratio = if (state.durationMs > 0L) {
-            (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
-        } else 0f
-        mediaProgressTrack.post {
-            val lp = mediaProgressFill.layoutParams
-            val targetW = (mediaProgressTrack.width * ratio).roundToInt()
-            if (lp.width != targetW) {
-                lp.width = targetW
-                mediaProgressFill.layoutParams = lp
-            }
+        if (::mediaScrubber.isInitialized && !mediaScrubber.isDragging) {
+            mediaElapsed.text = formatTime(state.positionMs)
+            val rem = (state.durationMs - state.positionMs).coerceAtLeast(0L)
+            mediaRemaining.text = "-${formatTime(rem)}"
+            val ratio = if (state.durationMs > 0L) {
+                (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+            mediaScrubber.setExternalProgress(ratio)
+        }
+        if (::mediaVolumeBar.isInitialized && !mediaVolumeBar.isDragging) {
+            mediaVolumeBar.setExternalProgress(bridge.getVolumeProgress())
         }
         val aId = if (state.art != null) System.identityHashCode(state.art) else 0
         val aGen = if (state.art != null && !state.art.isRecycled) runCatching { state.art.generationId }.getOrDefault(aId) else 0
@@ -188,7 +196,7 @@ class IosControlPagesView(
             }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
             val backPill = TextView(context).apply {
-                text = "Favorites"
+                text = "Controls"
                 setTextColor(primaryCol)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -212,7 +220,7 @@ class IosControlPagesView(
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(26f), dp(10f), dp(34f), dp(28f))
         }
-        root.addView(makePageHeader("Now Playing"), LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+        root.addView(makePageHeader("Media"), LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(16f)
         })
 
@@ -238,7 +246,7 @@ class IosControlPagesView(
                 bridge.openMediaApp()
             }
         }
-        card.addView(mediaArt, LinearLayout.LayoutParams(dp(176f), dp(176f)))
+        card.addView(mediaArt, LinearLayout.LayoutParams(dp(168f), dp(168f)))
 
         mediaTitle.apply {
             text = "Not Playing"
@@ -250,7 +258,7 @@ class IosControlPagesView(
             marqueeRepeatLimit = -1
             isSelected = true
             gravity = Gravity.CENTER
-            setPadding(0, dp(16f), 0, 0)
+            setPadding(0, dp(15f), 0, 0)
         }
         card.addView(mediaTitle, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
@@ -265,24 +273,31 @@ class IosControlPagesView(
         }
         card.addView(mediaArtist, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        mediaProgressTrack.apply {
-            background = GradientDrawable().apply {
-                setColor(if (isDark) Color.argb(56, 255, 255, 255) else Color.argb(42, 28, 28, 30))
-                cornerRadius = dpF(3f)
+        // Interactive Liquid Glass scrubber (thickens on drag + seeks media)
+        mediaScrubber = SubPageGlassBar(
+            context = context,
+            isDark = isDark,
+            thinScrubber = true,
+            hapticsEnabled = hapticsEnabled,
+            onScrub = { frac, commit ->
+                if (mediaDurationMs > 0L) {
+                    val target = (mediaDurationMs * frac).toLong()
+                    mediaElapsed.text = formatTime(target)
+                    mediaRemaining.text = "-${formatTime((mediaDurationMs - target).coerceAtLeast(0L))}"
+                    if (commit) {
+                        bridge.seekMedia(target)
+                        postDelayed({ applyMediaState(bridge.readMediaState()) }, 160L)
+                    }
+                }
             }
-            mediaProgressFill.background = GradientDrawable().apply {
-                setColor(primaryCol)
-                cornerRadius = dpF(3f)
-            }
-            addView(mediaProgressFill, LayoutParams(0, LayoutParams.MATCH_PARENT))
-        }
-        card.addView(mediaProgressTrack, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(5f)).apply {
-            topMargin = dp(16f)
+        )
+        card.addView(mediaScrubber, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(22f)).apply {
+            topMargin = dp(12f)
         })
 
         val timesRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(5f), 0, dp(10f))
+            setPadding(0, dp(2f), 0, dp(8f))
         }
         mediaElapsed.apply {
             text = "0:00"
@@ -343,6 +358,36 @@ class IosControlPagesView(
         })
         transport.addView(nextBtn, LinearLayout.LayoutParams(dp(50f), dp(50f)))
         card.addView(transport)
+
+        // Inline Liquid Glass Volume Slider
+        val volRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        volRow.addView(
+            ImageView(context).apply {
+                setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.VOLUME_MUTE, secondaryCol, iosStyle = true))
+            },
+            LinearLayout.LayoutParams(dp(16f), dp(16f)).apply { marginEnd = dp(10f) }
+        )
+        mediaVolumeBar = SubPageGlassBar(
+            context = context,
+            isDark = isDark,
+            thinScrubber = false,
+            hapticsEnabled = hapticsEnabled,
+            onScrub = { frac, _ -> bridge.setVolumeProgress(frac) }
+        ).apply { setExternalProgress(bridge.getVolumeProgress()) }
+        volRow.addView(mediaVolumeBar, LinearLayout.LayoutParams(0, dp(24f), 1f))
+        volRow.addView(
+            ImageView(context).apply {
+                setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.VOLUME, secondaryCol, iosStyle = true))
+            },
+            LinearLayout.LayoutParams(dp(18f), dp(18f)).apply { marginStart = dp(10f) }
+        )
+        card.addView(volRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(12f)
+        })
+
         root.addView(card, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         val outGlass = IosGlassDrawable(cardFill, dpF(28f), 0.6f, tokens, density, isDark = isDark)
@@ -366,7 +411,7 @@ class IosControlPagesView(
                 LinearLayout.LayoutParams(dp(22f), dp(22f)).apply { marginEnd = dp(12f) }
             )
             addView(TextView(context).apply {
-                text = "Audio Output & AirPlay"
+                text = "Media output"
                 setTextColor(primaryCol)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -391,13 +436,13 @@ class IosControlPagesView(
         })
 
         val defs = listOf(
-            Triple("airplane", "Airplane Mode", BentoIcon.AIRPLANE),
-            Triple("quickshare", "AirDrop / Share", BentoIcon.QUICK_SHARE),
+            Triple("airplane", "Airplane mode", BentoIcon.AIRPLANE),
+            Triple("quickshare", "Quick Share", BentoIcon.QUICK_SHARE),
             Triple("wifi", "Wi-Fi", BentoIcon.WIFI),
-            Triple("cell", "Cellular Data", BentoIcon.CELL),
+            Triple("cell", "Mobile data", BentoIcon.CELL),
             Triple("bt", "Bluetooth", BentoIcon.BLUETOOTH),
             Triple("hotspot", "Hotspot", BentoIcon.HOTSPOT),
-            Triple("saver", "Data Saver", BentoIcon.DATA_SAVER),
+            Triple("saver", "Data saver", BentoIcon.DATA_SAVER),
             Triple("location", "Location", BentoIcon.LOCATION)
         )
 
@@ -479,5 +524,85 @@ class IosControlPagesView(
     private fun formatTime(ms: Long): String {
         val totalSec = (ms / 1000L).coerceAtLeast(0L)
         return String.format(Locale.US, "%d:%02d", totalSec / 60L, totalSec % 60L)
+    }
+
+    private class SubPageGlassBar(
+        context: Context,
+        private val isDark: Boolean,
+        private val thinScrubber: Boolean,
+        private val hapticsEnabled: () -> Boolean,
+        private val onScrub: (Float, Boolean) -> Unit
+    ) : View(context) {
+        private val d = context.resources.displayMetrics.density
+        private var progress = 0f
+        var isDragging = false
+            private set
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rect = RectF()
+        private val clipPath = Path()
+        private var lastStep = -1
+
+        fun setExternalProgress(p: Float) {
+            progress = p.coerceIn(0f, 1f)
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val barH = ((if (thinScrubber) 5.5f else 7.5f) + (if (isDragging) 3.5f else 0f)) * d
+            val top = (h - barH) * 0.5f
+            val r = barH * 0.5f
+            rect.set(0f, top, w, top + barH)
+            clipPath.reset()
+            clipPath.addRoundRect(rect, r, r, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(clipPath)
+            trackPaint.color = if (isDark) Color.argb(56, 255, 255, 255) else Color.argb(42, 28, 28, 30)
+            fillPaint.color = if (isDark) Color.argb(238, 255, 255, 255) else IosSemanticColors.darkInk()
+            canvas.drawRect(rect, trackPaint)
+            val fillR = w * progress
+            if (fillR > 0f) canvas.drawRect(0f, top, fillR, top + barH, fillPaint)
+            canvas.restore()
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    isDragging = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    val next = (event.x / width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    progress = next
+                    onScrub(next, false)
+                    if (hapticsEnabled()) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.selection)
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val next = (event.x / width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    progress = next
+                    onScrub(next, false)
+                    val step = (next * 14f).roundToInt()
+                    if (hapticsEnabled() && step != lastStep) {
+                        lastStep = step
+                        if (step == 0 || step == 14) BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.rigid)
+                        else BentoMotion.performIosHaptic(this, BentoMotion.IosHapticKind.selection)
+                    }
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    isDragging = false
+                    lastStep = -1
+                    onScrub(progress, true)
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    invalidate()
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
     }
 }

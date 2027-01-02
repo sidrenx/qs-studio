@@ -327,15 +327,15 @@ object IosExpandedOverlay {
 
         data class ConnRowDef(val spec: String, val fallbackTitle: String, val icon: BentoIcon)
         val rowDefs = listOf(
-            ConnRowDef("airplane", "Airplane Mode", BentoIcon.AIRPLANE),
+            ConnRowDef("airplane", "Airplane mode", BentoIcon.AIRPLANE),
             ConnRowDef("quickshare", "Quick Share", BentoIcon.QUICK_SHARE),
             ConnRowDef("wifi", "Wi-Fi", BentoIcon.WIFI),
             ConnRowDef("bt", "Bluetooth", BentoIcon.BLUETOOTH),
-            ConnRowDef("cell", "Cellular Data", BentoIcon.CELL),
-            ConnRowDef("hotspot", "Personal Hotspot", BentoIcon.HOTSPOT)
+            ConnRowDef("cell", "Mobile data", BentoIcon.CELL),
+            ConnRowDef("hotspot", "Hotspot", BentoIcon.HOTSPOT)
         )
 
-        showMorphDialog(context, anchorRect, isDark = isDark, tag = "Focus") { dismissWithAnim ->
+        showMorphDialog(context, anchorRect, isDark = isDark, tag = "Connectivity") { dismissWithAnim ->
             val maxCardW = if (isLandscape) {
                 (dm.widthPixels * 0.84f).roundToInt().coerceAtMost((620f * d).roundToInt())
             } else {
@@ -535,7 +535,7 @@ object IosExpandedOverlay {
         val offFill = IosSemanticColors.inactiveTileFill(isDark, tinted)
         val offInk = IosSemanticColors.inactiveIcon(isDark)
 
-        showMorphDialog(context, anchorRect, isDark = isDark) { dismissWithAnim ->
+        showMorphDialog(context, anchorRect, isDark = isDark, tag = if (isVolume) "Volume" else "Brightness") { dismissWithAnim ->
             val initProg = if (isVolume) bridge.getVolumeProgress() else bridge.getBrightnessProgress()
 
             val iconView = ImageView(context).apply {
@@ -615,7 +615,7 @@ object IosExpandedOverlay {
                         }
                     ),
                     ToggleButton(
-                        BentoIcon.PHONE_DEVICE, "Output", IosControlSpec.COLOR_BLUE, Color.WHITE,
+                    BentoIcon.PHONE_DEVICE, "Media output", IosControlSpec.COLOR_BLUE, Color.WHITE,
                         { false },
                         {
                             dismissWithAnim()
@@ -626,17 +626,17 @@ object IosExpandedOverlay {
             } else {
                 listOf(
                     ToggleButton(
-                        BentoIcon.DARK_MODE, "Dark Mode", Color.argb(238, 255, 255, 255), IosControlSpec.COLOR_DARK_INK,
-                        { bridge.readTileState("dark").active },
-                        { bridge.toggleTileDirect("dark"); onChanged() }
-                    ),
-                    ToggleButton(
-                        BentoIcon.NIGHT_LIGHT, "Night Shift", IosControlSpec.COLOR_ORANGE, Color.WHITE,
-                        { bridge.readTileState("night").active },
-                        { bridge.toggleTileDirect("night"); onChanged() }
-                    ),
-                    ToggleButton(
-                        BentoIcon.AUTO_BRIGHTNESS, "Auto", IosControlSpec.COLOR_BLUE, Color.WHITE,
+                    BentoIcon.DARK_MODE, "Dark theme", Color.argb(238, 255, 255, 255), IosControlSpec.COLOR_DARK_INK,
+                    { bridge.readTileState("dark").active },
+                    { bridge.toggleTileDirect("dark"); onChanged() }
+                ),
+                ToggleButton(
+                    BentoIcon.NIGHT_LIGHT, "Night light", IosControlSpec.COLOR_ORANGE, Color.WHITE,
+                    { bridge.readTileState("night").active },
+                    { bridge.toggleTileDirect("night"); onChanged() }
+                ),
+                ToggleButton(
+                    BentoIcon.AUTO_BRIGHTNESS, "Auto brightness", IosControlSpec.COLOR_BLUE, Color.WHITE,
                         { bridge.isAutoBrightnessEnabled() },
                         { bridge.toggleAutoBrightness(); onChanged() }
                     )
@@ -792,6 +792,7 @@ object IosExpandedOverlay {
             context = context,
             anchorRect = anchorRect,
             isDark = isDark,
+            tag = "Media",
             onCleanup = {
                 alive = false
                 mainHandler.removeCallbacks(ticker)
@@ -936,7 +937,7 @@ object IosExpandedOverlay {
             fun makeTransportBtn(icon: BentoIcon, iconDp: Float, onClick: () -> Unit): ImageView =
                 ImageView(context).apply {
                     scaleType = ImageView.ScaleType.CENTER_INSIDE
-                    setImageDrawable(BentoIconDrawable.forContext(context, icon, primaryCol))
+                    setImageDrawable(BentoIconDrawable.forContext(context, icon, primaryCol, iosStyle = true))
                     val p = dp(((48f - iconDp) * 0.5f).coerceAtLeast(6f))
                     setPadding(p, p, p, p)
                     BentoMotion.attachIosPress(this, 1.15f, { hapticsEnabled }, onDownHaptic = null)
@@ -945,7 +946,7 @@ object IosExpandedOverlay {
                         onClick()
                     }
                 }
-            val playIconDr = BentoIconDrawable.forContext(context, BentoIcon.PLAY, primaryCol)
+            val playIconDr = BentoIconDrawable.forContext(context, BentoIcon.PLAY, primaryCol, iosStyle = true)
             val prevBtn = makeTransportBtn(BentoIcon.PREV, 24f) {
                 bridge.mediaPrev()
                 mainHandler.postDelayed({ syncNow?.invoke(); onChanged() }, 180L)
@@ -1023,7 +1024,8 @@ object IosExpandedOverlay {
                         BentoIconDrawable.forContext(
                             context,
                             if (m.playing) BentoIcon.PAUSE else BentoIcon.PLAY,
-                            primaryCol
+                            primaryCol,
+                            iosStyle = true
                         )
                     )
                     val artSc = if (m.playing) 1f else 0.88f
@@ -1141,14 +1143,14 @@ object IosExpandedOverlay {
             ),
             FocusModeDef(
                 android.app.NotificationManager.INTERRUPTION_FILTER_ALL,
-                "Focus Off",
+                "Modes off",
                 "Allow all notifications",
                 BentoIcon.SOUND,
                 IosControlSpec.COLOR_BLUE
             )
         )
 
-        showMorphDialog(context, anchorRect, isDark = isDark) { dismissWithAnim ->
+        showMorphDialog(context, anchorRect, isDark = isDark, tag = "Modes") { dismissWithAnim ->
             val cardW = if (isLandscape) {
                 (dm.widthPixels * 0.62f).roundToInt().coerceAtMost((420f * d).roundToInt())
             } else {
@@ -1171,7 +1173,7 @@ object IosExpandedOverlay {
             }
 
             card.addView(TextView(context).apply {
-                text = "Focus"
+                text = "Modes"
                 setTextColor(primaryCol)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -1251,7 +1253,7 @@ object IosExpandedOverlay {
                 dpF(20f), 0.6f, tokens, d, isDark = isDark
             )
             val settingsBtn = TextView(context).apply {
-                text = "Focus Settings"
+                text = "Modes settings"
                 setTextColor(primaryCol)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -1380,7 +1382,23 @@ object IosExpandedOverlay {
         private val maxStretchY = dp(10f)
         private val maxShrinkX = dp(2f)
         private var stretchY = 0f
-        private var stretchAnim: ValueAnimator? = null
+        private val stretchSpring = BentoMotion.SpringRunner(
+            stiffness = 380f,
+            dampingRatio = 0.72f,
+            valueThreshold = 0.15f,
+            velocityThreshold = 2f,
+            onUpdate = { v ->
+                stretchY = v
+                invalidate()
+            }
+        )
+        private val speakerFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val speakerPath = Path()
+        private val waveRect = RectF()
         private var iconBounceScale = 1f
         private var bounceAnim: ValueAnimator? = null
         private var lastEdgeBounce = 0
@@ -1500,52 +1518,73 @@ object IosExpandedOverlay {
             } else {
                 if (isDark) Color.argb(232, 255, 255, 255) else IosControlSpec.COLOR_DARK_INK
             }
-            val activeDr = if (isVolume && progress <= 0.02f) muteDrawable else iconDrawable
+            if (isVolume) {
+                canvas.save()
+                if (iconBounceScale != 1f) canvas.scale(iconBounceScale, iconBounceScale, cx, cy)
+                drawDynamicVolumeIcon(canvas, cx, cy, iconSz, progress, iconCol)
+                canvas.restore()
+                return
+            }
+            val activeDr = iconDrawable
             activeDr.iconTint = iconCol
             activeDr.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
+            canvas.save()
+            val sunScale = (0.88f + 0.16f * progress) * iconBounceScale
+            canvas.translate(cx, cy)
+            canvas.rotate(progress * 65f)
+            canvas.scale(sunScale, sunScale)
+            canvas.translate(-cx, -cy)
+            activeDr.draw(canvas)
+            canvas.restore()
+        }
 
-            if (!isVolume) {
-                canvas.save()
-                val sunScale = (0.88f + 0.16f * progress) * iconBounceScale
-                canvas.translate(cx, cy)
-                canvas.rotate(progress * 65f)
-                canvas.scale(sunScale, sunScale)
-                canvas.translate(-cx, -cy)
-                activeDr.draw(canvas)
-                canvas.restore()
-            } else if (iconBounceScale != 1f) {
-                canvas.save()
-                canvas.scale(iconBounceScale, iconBounceScale, cx, cy)
-                activeDr.draw(canvas)
-                canvas.restore()
+        private fun drawDynamicVolumeIcon(canvas: Canvas, cx: Float, cy: Float, size: Float, p: Float, tint: Int) {
+            val u = size / 24f
+            canvas.save()
+            canvas.translate(cx - 12f * u, cy - 12f * u)
+            canvas.scale(u, u)
+            speakerFillPaint.color = tint
+            speakerPath.reset()
+            speakerPath.moveTo(3.2f, 9.2f); speakerPath.lineTo(6.8f, 9.2f)
+            speakerPath.lineTo(11.0f, 5.4f); speakerPath.lineTo(11.0f, 18.6f)
+            speakerPath.lineTo(6.8f, 14.8f); speakerPath.lineTo(3.2f, 14.8f)
+            speakerPath.close()
+            canvas.drawPath(speakerPath, speakerFillPaint)
+            val baseA = Color.alpha(tint)
+            wavePaint.strokeWidth = 1.85f
+            if (p <= 0.02f) {
+                wavePaint.color = tint
+                canvas.drawLine(14.5f, 9.2f, 19.8f, 14.5f, wavePaint)
+                canvas.drawLine(19.8f, 9.2f, 14.5f, 14.5f, wavePaint)
             } else {
-                activeDr.draw(canvas)
+                val waves = floatArrayOf(
+                    ((p - 0.02f) / 0.16f).coerceIn(0f, 1f),
+                    ((p - 0.32f) / 0.20f).coerceIn(0f, 1f),
+                    ((p - 0.64f) / 0.22f).coerceIn(0f, 1f)
+                )
+                val radii = floatArrayOf(3.2f, 6.0f, 8.8f)
+                for (i in 0..2) {
+                    val f = waves[i]
+                    if (f > 0.02f) {
+                        wavePaint.color = Color.argb((baseA * f).roundToInt().coerceIn(0, 255), Color.red(tint), Color.green(tint), Color.blue(tint))
+                        val r = radii[i]
+                        waveRect.set(11.6f - r, 12f - r, 11.6f + r, 12f + r)
+                        canvas.drawArc(waveRect, -48f, 96f, false, wavePaint)
+                    }
+                }
             }
+            canvas.restore()
         }
 
         private fun settleStretch() {
-            stretchAnim?.cancel()
-            if (abs(stretchY) < 0.2f) {
-                stretchY = 0f
-                invalidate()
-                return
-            }
-            val start = stretchY
-            stretchAnim = ValueAnimator.ofFloat(start, 0f).apply {
-                duration = 260L
-                interpolator = OvershootInterpolator(1.3f)
-                addUpdateListener { va ->
-                    stretchY = va.animatedValue as Float
-                    invalidate()
-                }
-                start()
-            }
+            stretchSpring.snapTo(stretchY)
+            stretchSpring.setTarget(0f)
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    stretchAnim?.cancel()
+                    stretchSpring.cancel()
                     downY = event.y
                     startProg = progress
                     lastEdgeBounce = 0
@@ -1599,7 +1638,7 @@ object IosExpandedOverlay {
         }
 
         override fun onDetachedFromWindow() {
-            stretchAnim?.cancel()
+            stretchSpring.cancel()
             bounceAnim?.cancel()
             super.onDetachedFromWindow()
         }

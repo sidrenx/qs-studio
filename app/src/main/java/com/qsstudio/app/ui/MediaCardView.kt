@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -175,6 +176,17 @@ class MediaCardView(context: Context) : FrameLayout(context) {
 
     private var iosCardPressed: Boolean = false
     private val iosSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val iosRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val iosRimPath = Path()
+    private val iosRimMatrix = Matrix()
+    private var lastIosCacheW = -1f
+    private var lastIosCacheH = -1f
+    private var lastIosCacheDark = true
+    private var waveLoopScheduled = false
     private val iosAirPlayWaveDrawable by lazy { IosAirPlayWaveDrawable(density) }
 
     fun applyPlayBtnConfig(cfg: com.qsstudio.app.config.QsConfig) {
@@ -808,9 +820,15 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 playBtn.background = null
                 playBtn.elevation = 0f
                 playBtn.setPadding(dpI(5f), dpI(5f), dpI(5f), dpI(5f))
-                playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, fgCol))
-                prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, fgCol))
-                nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, fgCol))
+                playBtn.setImageDrawable(BentoIconDrawable.forContext(context, icon, fgCol, iosStyle = true))
+                prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, fgCol, iosStyle = true))
+                nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, fgCol, iosStyle = true))
+                if (isAttachedToWindow) {
+                    playBtn.animate().cancel()
+                    playBtn.scaleX = 0.78f; playBtn.scaleY = 0.78f
+                    playBtn.animate().scaleX(1f).scaleY(1f).setDuration(200L)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(1.7f)).start()
+                }
                 iosAirPlayWaveDrawable.tintColor = fgCol
                 iosAirPlayWaveDrawable.isPlaying = isPlaying
                 outputBtn.setImageDrawable(iosAirPlayWaveDrawable)
@@ -959,8 +977,8 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                 artistView.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
             }
         }
-        prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, fg))
-        nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, fg))
+        prevBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.PREV, fg, iosStyle = isIosGlass))
+        nextBtn.setImageDrawable(BentoIconDrawable.forContext(context, BentoIcon.NEXT, fg, iosStyle = isIosGlass))
         if (isIosGlass) {
             iosAirPlayWaveDrawable.tintColor = fg
             iosAirPlayWaveDrawable.isPlaying = isPlaying
@@ -1193,18 +1211,37 @@ class MediaCardView(context: Context) : FrameLayout(context) {
                     overlayPaint.color = if (iosDark) Color.argb(66, 0, 0, 0) else Color.argb(72, 255, 255, 255)
                     canvas.drawRect(rect, overlayPaint)
                 }
-                iosSheenPaint.shader = LinearGradient(
-                    0f, 0f, 0f, h,
-                    intArrayOf(
-                        Color.argb(if (iosDark) 34 else 76, 255, 255, 255),
-                        Color.argb(if (iosDark) 6 else 14, 255, 255, 255),
-                        Color.argb(if (iosDark) 18 else 36, 255, 255, 255)
-                    ),
-                    floatArrayOf(0f, 0.52f, 1f),
-                    Shader.TileMode.CLAMP
-                )
+                if (w != lastIosCacheW || h != lastIosCacheH || iosDark != lastIosCacheDark) {
+                    lastIosCacheW = w; lastIosCacheH = h; lastIosCacheDark = iosDark
+                    val tokens = com.qsstudio.app.config.ThemePresets.Ios26
+                    val inset = (tokens.rimStrokeDp * density) * 0.5f
+                    buildSquirclePath(iosRimPath, inset, inset, w - inset, h - inset, (r - inset).coerceAtLeast(0f), 0.6f)
+                    iosSheenPaint.shader = LinearGradient(
+                        0f, 0f, 0f, h,
+                        intArrayOf(
+                            Color.argb(if (iosDark) 34 else 76, 255, 255, 255),
+                            Color.argb(if (iosDark) 6 else 14, 255, 255, 255),
+                            Color.argb(if (iosDark) 18 else 36, 255, 255, 255)
+                        ),
+                        floatArrayOf(0f, 0.52f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    val rimTop = if (iosDark) tokens.rimTopAlpha else (tokens.rimTopAlpha * 1.75f).toInt().coerceAtMost(195)
+                    val rimMid = if (iosDark) tokens.rimMidAlpha else (tokens.rimMidAlpha * 2.8f).toInt().coerceAtMost(64)
+                    val rimBot = if (iosDark) tokens.rimBottomAlpha else (tokens.rimBottomAlpha * 1.9f).toInt().coerceAtMost(112)
+                    iosRimPaint.strokeWidth = tokens.rimStrokeDp * density
+                    iosRimPaint.shader = LinearGradient(
+                        inset, inset, w - inset, h - inset,
+                        intArrayOf(
+                            Color.argb(rimTop, 255, 255, 255),
+                            Color.argb(rimMid, 255, 255, 255),
+                            Color.argb(rimBot, 255, 255, 255)
+                        ),
+                        floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
                 canvas.drawRect(rect, iosSheenPaint)
-                iosSheenPaint.shader = null
                 if (iosCardPressed) {
                     overlayPaint.color = Color.argb(if (iosDark) 32 else 48, 255, 255, 255)
                     canvas.drawRect(rect, overlayPaint)
@@ -1234,10 +1271,13 @@ class MediaCardView(context: Context) : FrameLayout(context) {
 
         canvas.restore()
         if (mediaStyle == 6) {
-            val tokens = com.qsstudio.app.config.ThemePresets.Ios26
-            val inset = (tokens.rimStrokeDp * density) * 0.5f
-            buildSquirclePath(clipPath, inset, inset, w - inset, h - inset, (r - inset).coerceAtLeast(0f), 0.6f)
-            drawGlassRim(canvas, clipPath, inset, inset, w - inset, h - inset, tokens, density, iosDark)
+            iosRimPaint.shader?.let { sh ->
+                iosRimMatrix.reset()
+                iosRimMatrix.setRotate(IosTiltLighting.lightX * 28f + IosTiltLighting.lightY * 12f, w * 0.5f, h * 0.5f)
+                iosRimMatrix.postTranslate(IosTiltLighting.lightX * w * 0.12f, IosTiltLighting.lightY * h * 0.12f)
+                sh.setLocalMatrix(iosRimMatrix)
+            }
+            canvas.drawPath(iosRimPath, iosRimPaint)
         }
     }
 
@@ -1462,16 +1502,28 @@ class MediaCardView(context: Context) : FrameLayout(context) {
         if (showSeekBar && isPlaying && seekBarView.visibility == View.VISIBLE) {
             seekBarView.invalidate()
         }
-        if (mediaStyle == 6 && isPlaying && isAttachedToWindow && isShown) {
-            outputBtn.invalidate()
-            outputBtn.postOnAnimation {
-                if (mediaStyle == 6 && isPlaying && isAttachedToWindow && isShown) {
-                    iosAirPlayWaveDrawable.invalidateSelf()
-                    outputBtn.invalidate()
-                    kickWaveAnimation()
-                }
+        if (mediaStyle == 6 && isPlaying && isAttachedToWindow && isShown && !waveLoopScheduled) {
+            waveLoopScheduled = true
+            outputBtn.postOnAnimation(waveTickRunnable)
+        }
+    }
+
+    private val waveTickRunnable = object : Runnable {
+        override fun run() {
+            if (mediaStyle == 6 && isPlaying && isAttachedToWindow && isShown) {
+                iosAirPlayWaveDrawable.invalidateSelf()
+                outputBtn.invalidate()
+                outputBtn.postOnAnimation(this)
+            } else {
+                waveLoopScheduled = false
             }
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        waveLoopScheduled = false
+        outputBtn.removeCallbacks(waveTickRunnable)
+        super.onDetachedFromWindow()
     }
 
     /** Authentic iOS AirPlay icon (when paused) morphing into a live 3-bar audio waveform (when playing). */
